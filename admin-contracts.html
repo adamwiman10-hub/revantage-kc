@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin: Contracts | Revantage KC</title>
+<meta name="description" content="Find government contract opportunities matched to your business, with deadlines, eligibility notes and links to the original solicitation.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b1f3a">
+<link rel="stylesheet" href="app.css">
+<script src="preview.js"></script>
+<script src="app.js" defer></script>
+</head>
+<body class="shell-body">
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="shell">
+  <aside class="side">
+    <div class="side-top"><a class="brand" href="admin.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#10a36e"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a><button class="menu-btn" type="button" data-menu="side-nav" aria-expanded="false" aria-controls="side-nav">Menu</button></div>
+    <nav id="side-nav" class="side-nav" aria-label="Administration">
+      <a href="admin.html" ><span>Overview</span></a><a href="admin-requests.html" ><span>Free requests</span><span class="count">1</span></a><a href="admin-crm.html" ><span>Prospects</span></a><a href="admin-contracts.html" aria-current="page"><span>Contracts</span></a><a href="admin-data.html" ><span>Data collection</span></a><a href="admin-customers.html" ><span>Customers</span></a><a href="admin-revenue.html" ><span>Revenue</span></a><a href="admin-plans.html" ><span>Pricing</span></a><a href="admin-email.html" ><span>Email</span></a><a href="admin-support.html" ><span>Support</span></a><a href="admin-analytics.html" ><span>Analytics and AI</span></a><a href="admin-system.html" ><span>System</span></a><a href="app-settings.html" ><span>My account</span></a>
+      <form><button class="side-out" type="submit">Log out</button></form>
+    </nav>
+  </aside>
+  <main id="main" class="stage">
+    
+    <div class="page-head"><h1>Contracts</h1><div class="actions"><a class="btn btn-primary" href="admin-contracts-new.html">Add contract</a></div></div>
+    
+<nav class="tabs"><a href="admin-contracts.html" aria-current="page">Published and open</a><a href="admin-contracts.html" >Awaiting verification</a><a href="admin-contracts.html" >Closed or expired</a><a href="admin-contracts.html" >Archived</a></nav>
+
+<form class="filters"><input type="hidden" name="show" value="published"><div class="field"><label for="f-q-138">Search title, agency or number <span class="opt">optional</span></label><input id="f-q-138" name="q"        type="text" value=""></div><div class="filter-actions"><button class="btn btn-primary" type="submit">Search</button></div></form>
+<div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">No.</th><th scope="col">Title</th><th scope="col">Agency</th><th scope="col">Deadline</th><th scope="col">Source</th><th scope="col">Checked</th><th scope="col">Status</th></tr></thead><tbody><tr><td>2</td><td><a href="#" data-unavailable="1">[Demo] School district summer floor refinishing and cleaning</a></td><td>Sample School District, Missouri (demo)</td><td>Dec 8, 2026</td><td>demo</td><td>Dec 2, 2026</td><td><span class="chip chip-warn">Due in 5 days</span></td></tr><tr><td>5</td><td><a href="#" data-unavailable="1">[Demo] On-call snow removal for municipal lots</a></td><td>City of Sample, Kansas (demo)</td><td>Dec 17, 2026</td><td>demo</td><td>Dec 2, 2026</td><td><span class="chip chip-good">Due in 14 days</span></td></tr><tr><td>1</td><td><a href="admin-contracts-1.html">[Demo] Janitorial services for county office buildings</a></td><td>Sample County, Kansas (demo)</td><td>Dec 23, 2026</td><td>demo</td><td>Dec 2, 2026</td><td><span class="chip chip-good">Due in 20 days</span></td></tr><tr><td>3</td><td><a href="#" data-unavailable="1">[Demo] Custodial services for city community center</a></td><td>City of Sample, Missouri (demo)</td><td>Jan 5, 2027</td><td>demo</td><td>Dec 2, 2026</td><td><span class="chip chip-good">Due in 33 days</span></td></tr><tr><td>4</td><td><a href="#" data-unavailable="1">[Demo] Roof replacement at maintenance facility</a></td><td>Sample State Agency, Kansas (demo)</td><td>Jan 16, 2027</td><td>demo</td><td>Dec 2, 2026</td><td><span class="chip chip-good">Due in 44 days</span></td></tr></tbody></table></div>
+
+<section class="panel"><h2>Import from CSV</h2><p class="muted">For lists gathered from state, local and school sources. Imported rows wait for verification. Dates are Central Time, for example 2026-12-31 14:00. <a href="#" data-unavailable="1">Download the template</a></p>
+<form class="form"><div class="field"><label for="f-file-139">CSV file</label><input id="f-file-139" name="file" required       type="file" value=""></div><button class="btn btn-secondary" type="submit">Import contracts</button></form></section>
+  </main>
+</div>
+<aside class="pv" aria-label="About this preview"><p><b>Preview only.</b> Made-up demo records. Buttons and forms do not work.</p><nav><a href="index.html">Public site</a><a href="app.html">Customer dashboard</a><a href="admin.html">Admin</a></nav><p class="pv-msg" role="status" id="pv-msg"></p></aside>
+</body>
+</html>

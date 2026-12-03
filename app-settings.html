@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account settings | Revantage KC</title>
+<meta name="description" content="Find government contract opportunities matched to your business, with deadlines, eligibility notes and links to the original solicitation.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b1f3a">
+<link rel="stylesheet" href="app.css">
+<script src="preview.js"></script>
+<script src="app.js" defer></script>
+</head>
+<body class="shell-body">
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="shell">
+  <aside class="side">
+    <div class="side-top"><a class="brand" href="app.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#10a36e"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a><button class="menu-btn" type="button" data-menu="side-nav" aria-expanded="false" aria-controls="side-nav">Menu</button></div>
+    <nav id="side-nav" class="side-nav" aria-label="Dashboard">
+      <a href="app.html" ><span>Overview</span></a><a href="app-contracts.html" ><span>Find contracts</span></a><a href="app-pipeline.html" ><span>My pipeline</span></a><a href="app-calendar.html" ><span>Calendar</span></a><a href="app-profile.html" ><span>Business profile</span></a><a href="app-billing.html" ><span>Subscription</span></a><a href="app-team.html" ><span>Team</span></a><a href="app-support.html" ><span>Support</span></a><a href="app-settings.html" aria-current="page"><span>Account settings</span></a>
+      <form><button class="side-out" type="submit">Log out</button></form>
+    </nav>
+  </aside>
+  <main id="main" class="stage">
+    
+    <div class="page-head"><h1>Account settings</h1></div>
+    
+<section class="panel"><h2>Sign-in details</h2><p>demo@example.com <span class="chip chip-good">Confirmed</span></p>
+
+<form class="form narrow-form"><div class="field"><label for="f-current-87">Current password</label><input disabled id="f-current-87" name="current" required autocomplete="current-password"      type="password" value=""></div><div class="field"><label for="f-password-88">New password</label><input disabled id="f-password-88" name="password" required autocomplete="new-password"    aria-describedby="f-password-88-h"  type="password" value=""><p class="hint" id="f-password-88-h">At least 10 characters.</p></div><button class="btn btn-secondary" type="submit">Change password</button></form></section>
+<section class="panel"><h2>Notification preferences</h2><form class="form narrow-form">
+<label class="check"><input type="checkbox" name="alerts" value="1" checked ><span>Email me new matching opportunities</span></label>
+<label class="check"><input type="checkbox" name="reminders" value="1" checked ><span>Email me deadline reminders (eligible plans)</span></label>
+<div class="field"><label for="f-frequency-89">How often</label>
+<select id="f-frequency-89" name="frequency"  ><option value="daily" selected>Daily when my plan includes it</option><option value="weekly" >Weekly</option></select>
+</div>
+<div class="field"><label for="f-min_score-90">Only send matches scoring at least</label>
+<select id="f-min_score-90" name="min_score"  ><option value="40" >40</option><option value="50" selected>50</option><option value="60" >60</option><option value="70" >70</option></select>
+</div>
+<button class="btn btn-primary" type="submit">Save preferences</button></form></section>
+<section class="panel"><h2>Your data</h2><p><a class="btn btn-secondary" href="#" data-unavailable="1">Download my data</a></p>
+<h3>Delete account</h3><p>This removes your business, team members, pipeline and documents. It cannot be undone.</p>
+<form class="form narrow-form" data-confirm="Permanently delete your account?"><div class="field"><label for="f-current-91">Current password</label><input disabled id="f-current-91" name="current" required       type="password" value=""></div><button class="btn btn-danger" type="submit">Delete account</button></form></section>
+  </main>
+</div>
+<aside class="pv" aria-label="About this preview"><p><b>Preview only.</b> Made-up demo records. Buttons and forms do not work.</p><nav><a href="index.html">Public site</a><a href="app.html">Customer dashboard</a><a href="admin.html">Admin</a></nav><p class="pv-msg" role="status" id="pv-msg"></p></aside>
+</body>
+</html>

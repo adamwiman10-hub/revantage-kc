@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find contracts | Revantage KC</title>
+<meta name="description" content="Find government contract opportunities matched to your business, with deadlines, eligibility notes and links to the original solicitation.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b1f3a">
+<link rel="stylesheet" href="app.css">
+<script src="preview.js"></script>
+<script src="app.js" defer></script>
+</head>
+<body class="shell-body">
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="shell">
+  <aside class="side">
+    <div class="side-top"><a class="brand" href="app.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#10a36e"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a><button class="menu-btn" type="button" data-menu="side-nav" aria-expanded="false" aria-controls="side-nav">Menu</button></div>
+    <nav id="side-nav" class="side-nav" aria-label="Dashboard">
+      <a href="app.html" ><span>Overview</span></a><a href="app-contracts.html" aria-current="page"><span>Find contracts</span></a><a href="app-pipeline.html" ><span>My pipeline</span></a><a href="app-calendar.html" ><span>Calendar</span></a><a href="app-profile.html" ><span>Business profile</span></a><a href="app-billing.html" ><span>Subscription</span></a><a href="app-team.html" ><span>Team</span></a><a href="app-support.html" ><span>Support</span></a><a href="app-settings.html" ><span>Account settings</span></a>
+      <form><button class="side-out" type="submit">Log out</button></form>
+    </nav>
+  </aside>
+  <main id="main" class="stage">
+    
+    <div class="page-head"><h1>Find contracts</h1></div>
+    
+<nav class="tabs" aria-label="Views"><a href="app-contracts.html" >Recommended</a><a href="app-contracts-view-all.html" aria-current="page">All open</a></nav>
+<form class="filters" role="search"><input type="hidden" name="view" value="all">
+<div class="field"><label for="f-q-57">Keywords <span class="opt">optional</span></label><input id="f-q-57" name="q"   maxlength="100"     type="text" value=""></div>
+<div class="field"><label for="f-state-58">State <span class="opt">optional</span></label>
+<select id="f-state-58" name="state"  ><option value="">All states</option><option value="AL" >Alabama</option><option value="AK" >Alaska</option><option value="AZ" >Arizona</option><option value="AR" >Arkansas</option><option value="CA" >California</option><option value="CO" >Colorado</option><option value="CT" >Connecticut</option><option value="DE" >Delaware</option><option value="DC" >District of Columbia</option><option value="FL" >Florida</option><option value="GA" >Georgia</option><option value="HI" >Hawaii</option><option value="ID" >Idaho</option><option value="IL" >Illinois</option><option value="IN" >Indiana</option><option value="IA" >Iowa</option><option value="KS" >Kansas</option><option value="KY" >Kentucky</option><option value="LA" >Louisiana</option><option value="ME" >Maine</option><option value="MD" >Maryland</option><option value="MA" >Massachusetts</option><option value="MI" >Michigan</option><option value="MN" >Minnesota</option><option value="MS" >Mississippi</option><option value="MO" >Missouri</option><option value="MT" >Montana</option><option value="NE" >Nebraska</option><option value="NV" >Nevada</option><option value="NH" >New Hampshire</option><option value="NJ" >New Jersey</option><option value="NM" >New Mexico</option><option value="NY" >New York</option><option value="NC" >North Carolina</option><option value="ND" >North Dakota</option><option value="OH" >Ohio</option><option value="OK" >Oklahoma</option><option value="OR" >Oregon</option><option value="PA" >Pennsylvania</option><option value="RI" >Rhode Island</option><option value="SC" >South Carolina</option><option value="SD" >South Dakota</option><option value="TN" >Tennessee</option><option value="TX" >Texas</option><option value="UT" >Utah</option><option value="VT" >Vermont</option><option value="VA" >Virginia</option><option value="WA" >Washington</option><option value="WV" >West Virginia</option><option value="WI" >Wisconsin</option><option value="WY" >Wyoming</option></select>
+</div>
+<div class="field"><label for="f-industry-59">Industry <span class="opt">optional</span></label>
+<select id="f-industry-59" name="industry"  ><option value="">All industries</option><option value="construction" >Construction and trades</option><option value="facilities" >Janitorial and facility services</option><option value="landscaping" >Landscaping and snow removal</option><option value="it" >Information technology</option><option value="professional" >Professional and consulting services</option><option value="engineering" >Architecture and engineering</option><option value="security" >Security services</option><option value="transportation" >Transportation and logistics</option><option value="supplies" >Supplies and equipment</option><option value="food" >Food service and catering</option><option value="health" >Health and social services</option><option value="marketing" >Marketing, print and media</option><option value="environmental" >Waste and environmental services</option><option value="other" >Other</option></select>
+</div>
+<div class="field"><label for="f-level-60">Buyer <span class="opt">optional</span></label>
+<select id="f-level-60" name="level"  ><option value="">All buyers</option><option value="federal" >Federal</option><option value="state" >State</option><option value="county" >County</option><option value="city" >City or municipal</option><option value="university" >Public university</option><option value="school" >School district</option><option value="other" >Other public agency</option></select>
+</div>
+<div class="field"><label for="f-due_within-61">Deadline <span class="opt">optional</span></label>
+<select id="f-due_within-61" name="due_within"  ><option value="">Any time</option><option value="7" >Next 7 days</option><option value="30" >Next 30 days</option><option value="90" >Next 90 days</option></select>
+</div>
+<div class="field"><label for="f-min_value-62">Published value at least ($) <span class="opt">optional</span></label><input id="f-min_value-62" name="min_value"   maxlength="15"  inputmode="numeric"   type="text" value=""></div>
+<div class="field"><label for="f-set_aside-63">Set-aside <span class="opt">optional</span></label>
+<select id="f-set_aside-63" name="set_aside"  ><option value="">Any</option><option value="yes" >Set-asides only</option><option value="no" >No set-aside</option></select>
+</div>
+<div class="field"><label for="f-sort-64">Sort by</label>
+<select id="f-sort-64" name="sort"  ><option value="score" selected>Best match</option><option value="deadline" >Soonest deadline</option></select>
+</div>
+<div class="field"><label for="f-states-65">Several states <span class="opt">optional</span></label><input id="f-states-65" name="states"   maxlength="100" placeholder="KS, MO, IA"    type="text" value=""></div><div class="field"><label for="f-miles-66">Within miles of you <span class="opt">optional</span></label><input id="f-miles-66" name="miles"   maxlength="5"  inputmode="numeric" aria-describedby="f-miles-66-h"  type="text" value=""><p class="hint" id="f-miles-66-h">Only listings in cities we can locate.</p></div>
+<div class="filter-actions"><button class="btn btn-primary" type="submit">Apply filters</button><a href="app-contracts-view-all.html">Clear</a></div></form>
+<p class="result-count" role="status">5 opportunities</p>
+
+<article class="record">
+  <div class="record-top">
+    <div><p class="agency">Sample School District, Missouri (demo)</p><h3><a href="app-contracts-2.html">[Demo] School district summer floor refinishing and cleaning</a></h3></div>
+    <div class="score" title="Match score out of 100"><strong>40</strong><span>match</span></div>
+  </div>
+  <p class="desc">Demonstration record. Summer floor stripping, waxing and deep cleaning.</p>
+  <dl class="facts">
+    <div><dt>Location</dt><dd>Independence, MO</dd></div>
+    <div><dt>Deadline</dt><dd>Dec 8, 2026</dd></div>
+    <div><dt>Published value</dt><dd>Not published</dd></div>
+    <div><dt>Eligibility</dt><dd>Check solicitation</dd></div>
+  </dl>
+  <div class="record-foot"><span class="chip chip-warn">Due in 5 days</span><span class="chip chip-bad">Likely not eligible</span><span class="chip chip-warn">Mandatory pre-bid meeting has passed</span><span class="chip chip-info">Lost</span></div>
+</article><article class="record">
+  <div class="record-top">
+    <div><p class="agency">City of Sample, Kansas (demo)</p><h3><a href="app-contracts-5.html">[Demo] On-call snow removal for municipal lots</a></h3></div>
+    <div class="score" title="Match score out of 100"><strong>60</strong><span>match</span></div>
+  </div>
+  <p class="desc">Demonstration record. Seasonal snow and ice removal.</p>
+  <dl class="facts">
+    <div><dt>Location</dt><dd>Overland Park, KS</dd></div>
+    <div><dt>Deadline</dt><dd>Dec 17, 2026</dd></div>
+    <div><dt>Published value</dt><dd>Not published</dd></div>
+    <div><dt>Eligibility</dt><dd>Check solicitation</dd></div>
+  </dl>
+  <div class="record-foot"><span class="chip chip-good">Due in 14 days</span><span class="chip chip-warn">Eligibility needs verification</span><span class="chip chip-info">Interested</span></div>
+</article><article class="record">
+  <div class="record-top">
+    <div><p class="agency">Sample County, Kansas (demo)</p><h3><a href="app-contracts-1.html">[Demo] Janitorial services for county office buildings</a></h3></div>
+    <div class="score" title="Match score out of 100"><strong>96</strong><span>match</span></div>
+  </div>
+  <p class="desc">Demonstration record. Nightly janitorial and floor care for county offices.</p>
+  <dl class="facts">
+    <div><dt>Location</dt><dd>Olathe, KS</dd></div>
+    <div><dt>Deadline</dt><dd>Dec 23, 2026</dd></div>
+    <div><dt>Published value</dt><dd>$80,000 to $120,000</dd></div>
+    <div><dt>Eligibility</dt><dd>Demonstration: three similar references.</dd></div>
+  </dl>
+  <div class="record-foot"><span class="chip chip-good">Due in 20 days</span><span class="chip chip-warn">Eligibility needs verification</span><span class="chip chip-info">Preparing bid</span></div>
+</article><article class="record">
+  <div class="record-top">
+    <div><p class="agency">City of Sample, Missouri (demo)</p><h3><a href="app-contracts-3.html">[Demo] Custodial services for city community center</a></h3></div>
+    <div class="score" title="Match score out of 100"><strong>79</strong><span>match</span></div>
+  </div>
+  <p class="desc">Demonstration record. Custodial cleaning services for a community center.</p>
+  <dl class="facts">
+    <div><dt>Location</dt><dd>Kansas City, MO</dd></div>
+    <div><dt>Deadline</dt><dd>Jan 5, 2027</dd></div>
+    <div><dt>Published value</dt><dd>Not published</dd></div>
+    <div><dt>Eligibility</dt><dd>Small business</dd></div>
+  </dl>
+  <div class="record-foot"><span class="chip chip-good">Due in 33 days</span><span class="chip chip-warn">Eligibility needs verification</span><span class="chip chip-warn">Mandatory pre-bid meeting</span><span class="chip chip-info">Saved</span></div>
+</article><article class="record">
+  <div class="record-top">
+    <div><p class="agency">Sample State Agency, Kansas (demo)</p><h3><a href="app-contracts-4.html">[Demo] Roof replacement at maintenance facility</a></h3></div>
+    <div class="score" title="Match score out of 100"><strong>29</strong><span>match</span></div>
+  </div>
+  <p class="desc">Demonstration record. Remove and replace roofing system.</p>
+  <dl class="facts">
+    <div><dt>Location</dt><dd>Topeka, KS</dd></div>
+    <div><dt>Deadline</dt><dd>Jan 16, 2027</dd></div>
+    <div><dt>Published value</dt><dd>Not published</dd></div>
+    <div><dt>Eligibility</dt><dd>Check solicitation</dd></div>
+  </dl>
+  <div class="record-foot"><span class="chip chip-good">Due in 44 days</span><span class="chip chip-warn">Eligibility needs verification</span></div>
+</article>
+
+  </main>
+</div>
+<aside class="pv" aria-label="About this preview"><p><b>Preview only.</b> Made-up demo records. Buttons and forms do not work.</p><nav><a href="index.html">Public site</a><a href="app.html">Customer dashboard</a><a href="admin.html">Admin</a></nav><p class="pv-msg" role="status" id="pv-msg"></p></aside>
+</body>
+</html>
