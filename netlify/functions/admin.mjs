@@ -134,7 +134,7 @@ export default async (req) => {
       const picked = rank(c.profile, await allOpps(), Date.now() - 2 * 86400e3).filter((r) => ids.has(r.opp.id));
       const order = [].concat(b.ids || []).map(String);
       picked.sort((a, z) => order.indexOf(a.opp.id) - order.indexOf(z.opp.id));
-      const rep = buildReport(c, picked, b.intro);
+      const rep = buildReport(c, picked, b.intro, new Date(), process.env.SITE_URL || new URL(req.url).origin);
       if (b.save) {
         const at = new Date().toISOString();
         await store.set(`report:${c.email}:${at}`, { at, oppIds: [...ids], count: picked.length, subject: rep.subject, html: rep.html });

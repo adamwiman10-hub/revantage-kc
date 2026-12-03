@@ -178,7 +178,7 @@ async function findMatches(c) {
       <div><p class="agency">${esc(o.agency)} · ${esc(o.level)}</p><h3>${esc(o.title)}</h3>
         <p class="meta">Due ${esc(fmt(o.deadline, true))} · ${esc([o.city, o.state].filter(Boolean).join(', ') || 'Place not published')}${o.naics ? ` · NAICS ${esc(o.naics)}` : ''}${o.setAside ? ` · ${esc(o.setAside)}` : ''}${r.sentBefore ? ' · <strong>Sent before</strong>' : ''}</p>
         <div class="parts">${r.parts.map((x) => `<span class="chip ${x.status === 'good' ? 'chip-good' : x.status === 'poor' ? 'chip-bad' : x.status === 'unknown' ? 'chip-neutral' : 'chip-info'}" title="${esc(x.factor)}: ${esc(x.points)} of ${esc(x.max)}">${esc(x.note)}</span>`).join('')}${r.barriers.map((b) => `<span class="chip chip-bad">${esc(b)}</span>`).join('')}</div>
-        ${o.url ? `<p class="small" style="margin:8px 0 0"><a href="${esc(o.url)}" target="_blank" rel="noopener">Open listing</a></p>` : ''}</div>
+        <p class="small row" style="margin:8px 0 0"><a href="../contract.html?id=${encodeURIComponent(o.id)}">Contract page</a>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">Official notice</a>` : ''}</p></div>
       <div class="score ${cls(r.score)}"><strong>${esc(r.score)}</strong><span>match</span></div></label></li>`; }).join('')}</ul>
     <div class="sticky-bar row between"><span id="picked" class="muted"></span><div class="row">
       <button class="btn btn-primary" id="build">Build report</button></div></div>`;
@@ -194,7 +194,7 @@ async function buildReport(c, ids, intro) {
   box.innerHTML = `<h2 id="rep-h" tabindex="-1">Report preview</h2>
     <div class="field"><label for="intro">Opening line <span class="opt">optional, replaces the standard one</span></label><textarea id="intro" rows="2">${esc(intro || '')}</textarea></div>
     <div class="field"><label for="subj">Email subject</label><input id="subj" value="${esc(rep.subject)}" readonly></div>
-    <iframe class="report-frame" title="Report preview" sandbox></iframe>
+    <iframe class="report-frame" title="Report preview" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
     <div class="sticky-bar row between"><div class="row">
       <button class="btn btn-secondary" id="redo">Update preview</button>
       <button class="btn btn-secondary" id="copy">Copy for email</button>

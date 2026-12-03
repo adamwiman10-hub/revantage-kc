@@ -2,6 +2,7 @@
 // the browser. Nothing is sent or charged; data stays in this browser.
 import submit from '../../netlify/functions/submit.mjs';
 import admin from '../../netlify/functions/admin.mjs';
+import oppApi from '../../netlify/functions/opp.mjs';
 import { db, upsertCustomer, resetDemo, signOut, id } from './core-browser.mjs';
 import { refreshFederal, manualOpp } from '../../netlify/lib/opps.mjs';
 
@@ -13,6 +14,8 @@ async function seed() {
   const s = db();
   if (await s.get('seeded')) return;
   await refreshFederal({ days: 30 });
+  const fed = await s.get('opps:federal'); // sample listings have no real notice to link to
+  await s.set('opps:federal', { ...fed, items: fed.items.map((o) => ({ ...o, url: '' })) });
   const dueIn = (n, h = 14) => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(h, 0, 0, 0); return d.toISOString(); };
   await s.set('opp:local1', manualOpp({ title: 'Custodial services for city hall and police headquarters', agency: 'City of Overland Park (sample)', level: 'City', city: 'Overland Park', state: 'KS', naics: '561720', deadline: dueIn(19), valueMin: '60000', valueMax: '90000', summary: 'Nightly janitorial cleaning, restroom care and floor care', url: '' }, 'local1'));
   await s.set('opp:local2', manualOpp({ title: 'Snow removal for school district parking lots', agency: 'Sample School District (sample)', level: 'School district', city: 'Independence', state: 'MO', naics: '561730', deadline: dueIn(6), meetingDate: dueIn(2, 10), bonding: 'yes', insuranceMin: '1000000', summary: 'On-call snow plowing and ice treatment for 14 school parking lots', url: '' }, 'local2'));
@@ -38,8 +41,10 @@ window.fetch = async (input, init = {}) => {
   await ready;
   const path = url.pathname.slice(i);
   if (path === '/api/config') return new Response(JSON.stringify({ stripe: { starter: root + 'welcome.html?plan=starter', professional: root + 'welcome.html?plan=professional', enterprise: root + 'welcome.html?plan=enterprise', portal: root + 'contact.html' } }));
+  if (path === '/api/opp') return oppApi(new Request('https://demo.local' + path + url.search));
   if (path.startsWith('/api/admin/')) {
     if (path === '/api/admin/logout') signOut();
+    process.env.SITE_URL = new URL(root || './', location.href).href.replace(/\/$/, '');
     return admin(new Request('https://demo.local' + path + url.search, { method: init.method || 'GET', headers: init.headers, body: init.body }));
   }
   return new Response('{}', { status: 404 });
@@ -74,6 +79,12 @@ document.addEventListener('DOMContentLoaded', () => {
     <nav><a href="${root}index.html">Public site</a><a href="${root}admin/index.html">Admin console</a><a href="#" id="demo-reset">Reset demo</a></nav>`;
   document.body.append(bar);
   bar.querySelector('#demo-reset').addEventListener('click', (e) => { e.preventDefault(); resetDemo(); signOut(); location.reload(); });
+  if (location.pathname.endsWith('contract.html')) {
+    const box = document.getElementById('c-official');
+    const note = document.createElement('div'); note.className = 'flash flash-warn';
+    note.innerHTML = '<strong>Demo:</strong> this is a sample listing, so there is no official notice to open. On the live site, a button here opens the exact notice on SAM.gov or the agency\'s website.';
+    box?.replaceChildren(note);
+  }
   if (location.pathname.endsWith('welcome.html')) {
     const plan = new URLSearchParams(location.search).get('plan');
     const flash = document.querySelector('.flash-ok');

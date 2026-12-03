@@ -17,6 +17,7 @@ const { fromSam } = await import('../netlify/lib/opps.mjs');
 const submit = (await import('../netlify/functions/submit.mjs')).default;
 const webhook = (await import('../netlify/functions/stripe-webhook.mjs')).default;
 const admin = (await import('../netlify/functions/admin.mjs')).default;
+const oppApi = (await import('../netlify/functions/opp.mjs')).default;
 const { db } = await import('../netlify/lib/core.mjs');
 
 const NOW = new Date('2026-12-03T12:00:00-06:00').getTime();
@@ -96,6 +97,11 @@ test('admin: password, matching and report', async () => {
   const rep = await (await call('report', { method: 'POST', cookie, body: { email: 'dana@example.com', ids: ['sam-a1b2c3', 'sam-m4n5o6'], save: true } })).json();
   assert.match(rep.html, /Janitorial Services for Federal Building/); assert.match(rep.subject, /2 government contract matches/);
   assert.ok(!/<script/i.test(rep.html));
+  assert.match(rep.html, /https:\/\/x\.test\/contract\.html\?id=sam-a1b2c3/); // details page link
+  assert.match(rep.html, /sam\.gov\/opp\/a1b2c3\/view/); // official notice link
+  const one = await oppApi(new Request('https://x.test/api/opp?id=sam-a1b2c3'));
+  assert.equal((await one.json()).solNumber, '47PF0026Q0011');
+  assert.equal((await oppApi(new Request('https://x.test/api/opp?id=../etc'))).status, 404);
   const c = await (await call('customer?email=dana%40example.com', { cookie })).json();
   assert.equal(c.reports.length, 1); assert.ok(c.customer.lastReportAt);
 });

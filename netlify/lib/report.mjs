@@ -8,7 +8,8 @@ const value = (o) => o.valueMin == null && o.valueMax == null ? 'Not published'
   : o.valueMax != null && o.valueMax !== o.valueMin ? `$${(o.valueMin ?? 0).toLocaleString('en-US')} to $${o.valueMax.toLocaleString('en-US')}` : `$${(o.valueMin ?? o.valueMax).toLocaleString('en-US')}`;
 const place = (o) => [o.city, o.state].filter(Boolean).join(', ') || 'Not published';
 
-export function buildReport(customer, matches, intro, now = new Date()) {
+export function buildReport(customer, matches, intro, now = new Date(), siteUrl = '') {
+  const detail = (o) => siteUrl ? `${siteUrl.replace(/\/$/, '')}/contract.html?id=${encodeURIComponent(o.id)}` : o.url;
   const p = customer.profile || {};
   const who = p.contact_name ? p.contact_name.split(' ')[0] : 'there';
   const biz = p.business_name || customer.email;
@@ -29,7 +30,7 @@ export function buildReport(customer, matches, intro, now = new Date()) {
 <p style="margin:0 0 12px;font-size:14px;color:#334155"><strong style="color:#0f172a">Match ${m.score}/100</strong> · Due ${esc(date(o.deadline, true))} · ${esc(place(o))} · Value: ${esc(value(o))}${o.solNumber ? ` · No. ${esc(o.solNumber)}` : ''}</p>
 ${good.length ? `<p style="margin:0 0 4px;font-size:13px;font-weight:600;color:#047857">Why it fits</p><ul style="margin:0 0 10px;padding-left:18px;font-size:14px">${good.map((t) => li(t, '#1e293b')).join('')}</ul>` : ''}
 ${check.length ? `<p style="margin:0 0 4px;font-size:13px;font-weight:600;color:#92400e">Check before you bid</p><ul style="margin:0 0 12px;padding-left:18px;font-size:14px">${check.map((t) => li(t, '#1e293b')).join('')}</ul>` : ''}
-${o.url ? `<a href="${esc(o.url)}" style="display:inline-block;background:#0369a1;color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:10px 16px;border-radius:8px">Open the original solicitation</a>` : ''}
+${detail(o) ? `<a href="${esc(detail(o))}" target="_blank" style="display:inline-block;background:#0369a1;color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:10px 16px;border-radius:8px">View contract details</a>` : ''}${o.url && siteUrl ? ` <a href="${esc(o.url)}" target="_blank" style="display:inline-block;margin-left:10px;font-size:13px;color:#0369a1">Official notice</a>` : ''}
 </td></tr></table>`;
   };
 
@@ -47,7 +48,7 @@ ${matches.map(card).join('\n')}
     ...matches.flatMap((m, i) => {
       const o = m.opp;
       return [`${i + 1}. ${o.title}`, `   ${o.agency} (${o.level})`, `   Match ${m.score}/100. Due ${date(o.deadline, true)}. ${place(o)}. Value: ${value(o)}.`,
-        ...[...m.barriers, ...m.verify].map((t) => `   Check: ${t}`), o.url ? `   ${o.url}` : '', ''];
+        ...[...m.barriers, ...m.verify].map((t) => `   Check: ${t}`), detail(o) ? `   Details: ${detail(o)}` : '', ''];
     }),
     'Match scores are informational, not eligibility rulings. Always confirm requirements in the original solicitation.'].join('\n');
   return { html, text, subject: `${matches.length} government contract match${matches.length === 1 ? '' : 'es'} for ${biz}` };

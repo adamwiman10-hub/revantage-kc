@@ -86,3 +86,7 @@ ADMIN_PASSWORD=dev SESSION_SECRET=dev RKC_SAM_FIXTURE=dev/sam-fixture.json SAM_A
 ```
 
 The last command starts a local copy on http://localhost:8888, using sample SAM.gov data and storage in `dev/.store/`.
+
+## Optional setting
+
+- `SITE_URL`: your site's address, for example `https://revantagekc.com`. Report emails use it for the "View contract details" links. If it's not set, the address you used to open the admin console is used instead.
