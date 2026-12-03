@@ -79,7 +79,7 @@ const SET_ASIDES = {
 
 const STOP = new Set('with from that this have will your their they into over under about other services service work works working company business provide providing including such also only each more than per year years county city state school district federal government public agency department office general various related support contract contracts project projects request proposal proposals bid bids notice'.split(' '));
 // Stemmed word -> the word as written, so notes can quote the listing.
-const words = (s) => { const m = new Map(); for (const raw of String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)) { const w = raw.replace(/(ing|es|s)$/, ''); if (w.length >= 4 && !STOP.has(w) && !m.has(w)) m.set(w, raw); } return m; };
+const words = (s) => { const m = new Map(); for (const raw of String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)) { const w = raw.replace(/(ing|ed|es|s|e)$/, ''); if (raw.length >= 4 && w.length >= 3 && !STOP.has(w) && !m.has(w)) m.set(w, raw); } return m; };
 const list = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,\s]+/)).map((x) => String(x).trim()).filter(Boolean);
 const money = (v) => { const n = Number(String(v ?? '').replace(/[$,\s]/g, '')); return Number.isFinite(n) && String(v ?? '').trim() !== '' ? n : null; };
 const daysUntil = (iso, now) => Math.ceil((new Date(iso).getTime() - now) / 86400e3);
@@ -95,8 +95,8 @@ export function score(profile, opp, now = Date.now()) {
   const on = String(opp.naics || '');
   if (!on) add('Industry', 30, 15, 'unknown', 'Industry code not published');
   else if (naics.includes(on)) add('Industry', 30, 30, 'good', `Matches your NAICS code ${on}`);
-  else if (naics.some((c) => c.slice(0, 4) === on.slice(0, 4))) add('Industry', 30, 24, 'good', `Close to your NAICS codes (${on})`);
-  else if (prefixes.some((x) => on.startsWith(x))) add('Industry', 30, 22, 'good', `Fits ${INDUSTRY_LABELS[p.industry] || 'your industry'}`);
+  else if (naics.some((c) => c.slice(0, 4) === on.slice(0, 4))) add('Industry', 30, 27, 'good', `Close to your NAICS codes (${on})`);
+  else if (prefixes.some((x) => on.startsWith(x))) add('Industry', 30, 27, 'good', `Fits ${INDUSTRY_LABELS[p.industry] || 'your industry'}`);
   else if (naics.some((c) => c.slice(0, 3) === on.slice(0, 3))) add('Industry', 30, 14, 'partial', `Related industry (${on})`);
   else if (opp.naicsGuessed) add('Industry', 30, 6, 'poor', 'Probably outside your industry');
   else add('Industry', 30, 0, 'poor', `Outside your industry (NAICS ${on})`);
@@ -107,7 +107,7 @@ export function score(profile, opp, now = Date.now()) {
   const hits = [...mine.keys()].filter((w) => theirs.has(w)).map((w) => theirs.get(w));
   if (!mine.size) add('Services', 20, 10, 'unknown', 'No services on your profile');
   else if (hits.length >= 2) add('Services', 20, 20, 'good', `Mentions ${hits.slice(0, 3).join(', ')}`);
-  else if (hits.length === 1) add('Services', 20, 13, 'partial', `Mentions ${hits[0]}`);
+  else if (hits.length === 1) add('Services', 20, 15, 'partial', `Mentions ${hits[0]}`);
   else add('Services', 20, 0, 'poor', 'Title does not mention your services');
 
   // Location (20)
@@ -125,7 +125,7 @@ export function score(profile, opp, now = Date.now()) {
   // Project size (10)
   const lo = money(p.pref_min), hi = money(p.pref_max);
   const vmin = money(opp.valueMin), vmax = money(opp.valueMax) ?? vmin;
-  if (vmin == null && vmax == null) add('Project size', 10, 5, 'unknown', 'Value not published');
+  if (vmin == null && vmax == null) add('Project size', 10, 8, 'unknown', 'Value not published');
   else if (lo == null && hi == null) add('Project size', 10, 7, 'partial', 'No preferred size on your profile');
   else if ((hi == null || (vmin ?? vmax) <= hi) && (lo == null || (vmax ?? vmin) >= lo)) add('Project size', 10, 10, 'good', 'Inside your preferred range');
   else add('Project size', 10, 2, 'poor', 'Outside your preferred range');
@@ -143,17 +143,17 @@ export function score(profile, opp, now = Date.now()) {
   // Insurance and bonding (5)
   const ins = money(p.insurance_amount), bond = money(p.bonding_capacity), insMin = money(opp.insuranceMin);
   let ib = 0, ibStatus = 'good', ibNote = [];
-  if (insMin == null) { ib += 1.5; ibStatus = 'unknown'; ibNote.push('insurance minimum not recorded'); }
+  if (insMin == null) { ib += 2.5; ibStatus = 'unknown'; ibNote.push('insurance minimum not recorded'); }
   else if (ins != null && ins >= insMin) { ib += 3; ibNote.push('insurance meets the minimum'); }
   else { ibStatus = 'poor'; ibNote.push(`needs $${insMin.toLocaleString('en-US')} liability coverage`); verify.push(`Liability coverage of $${insMin.toLocaleString('en-US')} is required`); }
-  if (!opp.bonding) { ib += opp.bonding === false ? 2 : 1; if (opp.bonding == null && ibStatus === 'good') ibStatus = 'unknown'; }
+  if (!opp.bonding) { ib += opp.bonding === false ? 2 : 1.5; if (opp.bonding == null && ibStatus === 'good') ibStatus = 'unknown'; }
   else if (bond && bond > 0) { ib += 2; ibNote.push('bonding required and you can be bonded'); }
   else { ibStatus = 'poor'; ibNote.push('bonding required'); verify.push('A bid or performance bond is required'); }
   add('Insurance and bonding', 5, ib, ibStatus, ibNote.join('; ') || 'No recorded requirements');
 
   // Experience (5)
   const xp = { extensive: [5, 'good', 'Extensive government experience'], some: [4, 'good', 'Some government experience'], sub: [3, 'partial', 'Subcontracting experience'], none: [2, 'partial', 'First government contract'] }[p.experience];
-  if (xp) add('Experience', 5, ...xp); else add('Experience', 5, 2.5, 'unknown', 'Experience not on your profile');
+  if (xp) add('Experience', 5, ...xp); else add('Experience', 5, 4, 'unknown', 'Experience not on your profile');
 
   // Dates
   if (opp.meetingDate) {
@@ -169,6 +169,8 @@ export function score(profile, opp, now = Date.now()) {
 
   let total = Math.round(parts.reduce((s, x) => s + x.points, 0));
   if (barriers.length) total = Math.min(total, 40);
+  const ind = parts[0], svc = parts[1];
+  if (ind.status !== 'good' && svc.points === 0) total = Math.min(total, 35); // neither the industry nor the services fit
   return { score: total, parts, barriers, verify };
 }
 
