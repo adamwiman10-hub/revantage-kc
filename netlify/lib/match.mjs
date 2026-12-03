@@ -98,6 +98,7 @@ export function score(profile, opp, now = Date.now()) {
   else if (naics.some((c) => c.slice(0, 4) === on.slice(0, 4))) add('Industry', 30, 24, 'good', `Close to your NAICS codes (${on})`);
   else if (prefixes.some((x) => on.startsWith(x))) add('Industry', 30, 22, 'good', `Fits ${INDUSTRY_LABELS[p.industry] || 'your industry'}`);
   else if (naics.some((c) => c.slice(0, 3) === on.slice(0, 3))) add('Industry', 30, 14, 'partial', `Related industry (${on})`);
+  else if (opp.naicsGuessed) add('Industry', 30, 6, 'poor', 'Probably outside your industry');
   else add('Industry', 30, 0, 'poor', `Outside your industry (NAICS ${on})`);
 
   // Services (20)

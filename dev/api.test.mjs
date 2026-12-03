@@ -130,3 +130,76 @@ test('report content follows the plan', () => {
   assert.match(free.subject, /^Your free contract matches/); assert.match(free.html, /See the plans/);
   assert.ok(!/NAICS/.test(st.html + pro.html), 'customer-facing text avoids NAICS jargon');
 });
+
+/* ---- local bid site importers (small copies of the real pages) ---- */
+const local = await import('../netlify/lib/local.mjs');
+const SRC = (key, extra = {}) => ({ key, name: `Test ${key}`, level: 'City', city: 'Kansas City', state: 'MO', ...extra });
+
+test('central time handles winter and summer', () => {
+  assert.equal(local.central(2026, 11, 7, 11, 0), '2026-12-07T17:00:00.000Z');
+  assert.equal(local.central(2026, 6, 1, 11, 0), '2026-07-01T16:00:00.000Z');
+});
+
+test('reads a Bonfire RSS feed (Kansas City, MO)', () => {
+  const xml = `<rss><channel><item>
+    <title>Reference #: EV4729. Name: EV4729 - Asset Management Implementation Support Services</title>
+    <description>Description: KC Water seeks professional consulting services to support its asset management program across water, wastewater, and stormwater operations. Project closes Dec 07, 2026 11:00 AM CST.</description>
+    <pubDate> Thu, 05 Nov 2026 09:30:00 -0600</pubDate>
+    <link>https://kcmo.bonfirehub.com/opportunities/255550</link></item></channel></rss>`;
+  const [o] = local.parseBonfire(xml, SRC('kcmo'));
+  assert.equal(o.id, 'loc-kcmo-ev4729');
+  assert.equal(o.title, 'Asset Management Implementation Support Services');
+  assert.equal(o.solNumber, 'EV4729');
+  assert.equal(o.deadline, '2026-12-07T17:00:00.000Z');
+  assert.equal(o.naics, '541611', 'consulting, not sewer work, even though the summary says stormwater');
+  assert.equal(o.naicsGuessed, true);
+  assert.doesNotMatch(o.summary, /Project closes/);
+});
+
+test("reads Lee's Summit solicitations", () => {
+  const html = `<article class="edn_article cols-article cols-solicitation edn_clearFix">
+  <h2 class="edn_articleTitle"><a href="https://cityofls.net/x/rfq-2027-039" target="_self">RFQ 2027-039 Facility Master Space Plan for Lees Summit City Hall</a></h2>
+  <div class="edn_metaDetails"><strong>Posted:</strong>&nbsp;Tuesday, December 1, 2026 1:49 PM<span> | </span><strong>Closes:</strong>&nbsp;Tuesday, January 5, 2027 5:00 PM<br /></div></article>`;
+  const [o] = local.parseLeesSummit(html, SRC('leessummit'));
+  assert.equal(o.solNumber, 'RFQ 2027-039');
+  assert.equal(o.title, 'Facility Master Space Plan for Lees Summit City Hall');
+  assert.equal(o.deadline, '2027-01-05T23:00:00.000Z');
+  assert.equal(o.url, 'https://cityofls.net/x/rfq-2027-039');
+});
+
+test('reads the Wyandotte County bid table with exact due times', () => {
+  const html = `<table><tr>
+    <td align="left">R42991</td><td><a href="Bid_Display.aspx?id=R42991"><font size="-1">Parking Lot Resurfacing</font></a>
+    <div id='absR42991'><div>Abstract:<br>Mill and overlay of two parking lots.</div></div></td><td align="left">Public Works</td><td align="left"><div align="left">1/14/2027</div></td></tr></table>
+    <script>BidArray[0][0] = "R42991";
+      BidArray[0][1] = "1/14/2027 10:00:00 AM";</script>`;
+  const [o] = local.parseWyco(html, SRC('wyco', { state: 'KS' }));
+  assert.equal(o.title, 'Parking Lot Resurfacing');
+  assert.equal(o.agency, 'Test wyco (Public Works)');
+  assert.equal(o.deadline, '2027-01-14T16:00:00.000Z');
+  assert.equal(o.naics, '237310');
+  assert.equal(o.summary, 'Mill and overlay of two parking lots.');
+  assert.match(o.url, /Bid_Display\.aspx\?id=R42991$/);
+});
+
+test('keeps only Kansas City area MoDOT jobs', () => {
+  const row = (call, jobs) => `<tr><td> ${call} <input type="checkbox"></td><td class="text-left"><span>${jobs}</span></td></tr>`;
+  const html = `<h2>Call for 261218 Letting</h2><table>
+    ${row('A01', '(1): Job J4P3456 Route 7 BATES County. Pavement resurfacing, the total length of improvement being 5.2 miles. (2): Job J4P3457 Route 52 BATES County. Bridge rehabilitation.')}
+    ${row('B02', '(1): Job J9P1111 Route 60 GREENE County. Guardrail upgrades.')}</table>`;
+  const out = local.parseModot(html, SRC('modot', { level: 'State', city: '' }));
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, 'loc-modot-261218-a01');
+  assert.equal(out[0].title, 'Pavement resurfacing (Route 7, Bates County) and 1 more job');
+  assert.equal(out[0].deadline, '2026-12-18T17:00:00.000Z');
+});
+
+test('local listings are matched, with a soft industry penalty for guessed codes', async () => {
+  const items = local.parseWyco(`<tr>
+<td align="left">R10001</td><td><font face="Verdana"><a href="Bid_Display.aspx?id=R10001"><font size="-1">Janitorial Services for City Hall</font></a></font></td><td align="left">Facilities</td><td align="left">2/1/2027</td></tr>`, SRC('wyco', { state: 'KS' }));
+  assert.equal(items[0].naics, '561720');
+  const good = score({ ...items[0] }, profile, NOW);
+  const off = score({ ...items[0], naics: '237310' }, profile, NOW);
+  assert.ok(good.score > off.score);
+  assert.ok(off.score > 0, 'a wrong guess does not zero out the listing');
+});

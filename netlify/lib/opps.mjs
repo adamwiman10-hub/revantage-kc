@@ -90,9 +90,8 @@ export async function refreshFederal({ days } = {}) {
 }
 
 export async function allOpps() {
-  const fed = (await db().get('opps:federal')) || { items: [] };
-  const manual = await getAll('opp:');
-  return [...manual, ...fed.items];
+  const [fed, local, manual] = await Promise.all([db().get('opps:federal'), db().get('opps:local'), getAll('opp:')]);
+  return [...manual, ...(local?.items || []), ...(fed?.items || [])];
 }
 
 const clean = (v, n = 300) => String(v ?? '').trim().slice(0, n);

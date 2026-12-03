@@ -9,6 +9,23 @@ const STATUS = { active: ['Active', 'chip-good'], trialing: ['Trial', 'chip-good
 const INDUSTRY = { concrete: 'Concrete and asphalt', cleaning: 'Commercial cleaning', landscaping: 'Landscaping', construction: 'General construction', electrical: 'Electrical', hvac: 'Plumbing and HVAC', roofing: 'Roofing', metal: 'Metal fabrication', masonry: 'Masonry and restoration', excavation: 'Excavation', security: 'Security', pest: 'Pest control', engineering: 'Engineering', rental: 'Equipment rental', printing: 'Commercial printing', catering: 'Catering', waste: 'Waste management', it: 'IT services', other: 'Other' };
 const INDUSTRY_OLD = { facilities: 'Janitorial and facility services', professional: 'Professional and consulting services', transportation: 'Transportation and logistics', supplies: 'Supplies and equipment', food: 'Food service and catering', health: 'Health and social services', marketing: 'Marketing, print and media', environmental: 'Waste and environmental services' };
 const CERTS = { small: 'Small business', sam: 'Active SAM.gov registration', wosb: 'WOSB', sdvosb: 'SDVOSB', edwosb: 'EDWOSB', iee: 'IEE / ISBEE', vosb: 'Veteran-owned', '8a': 'SBA 8(a)', hubzone: 'HUBZone', mbe: 'MBE', wbe: 'WBE', dbe: 'DBE', slbe: 'Local small business' };
+const NAICS_HINT = { 56171: 'Pest control', 56172: 'Commercial cleaning', 56173: 'Landscaping', 23816: 'Roofing', 23821: 'Electrical', 23822: 'Plumbing and HVAC', 23814: 'Masonry', 332: 'Metal fabrication', 23811: 'Concrete', 23731: 'Concrete and asphalt', 23711: 'Excavation', 236: 'General construction', 5616: 'Security', 5413: 'Engineering', 5324: 'Equipment rental', 3231: 'Printing', 722: 'Catering', 562: 'Waste management', 5415: 'IT services', 541611: 'Consulting or professional' };
+const MORE_SOURCES = [
+  ['Johnson County, KS', 'https://jocogov.org/business/bids-rfps', 'IonWave vendor account'],
+  ['City of Overland Park', 'https://www.opkansas.org', 'construction bids on QuestCDN'],
+  ['City of Olathe', 'https://olatheks.gov/government/procurement/bids-and-proposals', 'vendor portal linked on the page'],
+  ['City of Independence', 'https://www.independencemo.gov/government/city-departments/internal-services/finance-department/procurement-division/bidrfp-opportunities', 'Public Purchase vendor account'],
+  ['Kansas City Public Schools', 'https://www.kcpublicschools.org/about/departments/business-finance/purchasing', 'bid alerts sign-up'],
+  ['Kansas City, Kansas Public Schools', 'https://www.kckschools.org/operations/purchasing', 'BidNet Direct (Kansas Purchasing Group)'],
+  ['North Kansas City Schools', 'https://www.nkcschools.org/district/dept/purchasing', ''],
+  ['Olathe Public Schools', 'https://www.olatheschools.org/Page/9316', 'IonWave vendor account'],
+  ['KCATA (transit)', 'https://www.kcata.org/procurement', ''],
+  ['Johnson County Community College', 'https://www.jccc.edu/about/leadership-governance/administration/procurement-services/bid-opportunities.html', 'ProcureWare'],
+  ['Metropolitan Community College', 'https://mcckc.edu/procurement-services/', ''],
+  ['City of Kansas City, MO construction', 'https://www.kcmo.gov/city-hall/departments/general-services/bids', 'KCMO Plan Room for construction projects'],
+  ['State of Missouri (MissouriBUYS)', 'https://missouribuys.mo.gov/bidboard', 'register for automatic bid emails'],
+  ['Kansas DOT lettings', 'https://www.ksdot.gov/burconsmain/letdates.asp', 'road and bridge work in Kansas'],
+];
 const statusChip = (s) => { const [t, c] = STATUS[s] || [s || 'Unknown', 'chip-neutral']; return `<span class="chip ${c}">${esc(t)}</span>`; };
 
 let toastT;
@@ -88,7 +105,7 @@ async function today() {
     <div class="stat"><span>Reports due</span><strong>${due.length}</strong><small>Starter weekly, other plans daily</small></div>
     <div class="stat"><span>New in inbox</span><strong>${fresh.length}</strong><small>Free searches, profiles, messages</small></div>
     <div class="stat"><span>Paying customers</span><strong>${active.length}</strong><small>${esc(Object.entries(PLAN).map(([k, v]) => `${active.filter((c) => c.plan === k).length} ${v}`).join(' · '))}</small></div>
-    <div class="stat"><span>Federal listings</span><strong>${me.federal.count}</strong><small>Updated ${esc(ago(me.federal.fetchedAt))}</small></div>
+    <div class="stat"><span>Open listings</span><strong>${me.federal.count + me.local.count}</strong><small>${esc(me.local.count)} local · ${esc(me.federal.count)} federal</small></div>
   </div>
   <div class="two-col">
     <section><h2>Reports to send</h2>
@@ -319,9 +336,20 @@ async function opportunities() {
     </section>
     <section class="panel"><h2>Add a local listing</h2><p>City, county, state and school opportunities you find on their procurement pages. Everything you know improves the match score.</p><button class="btn btn-primary" id="addopp">Add a listing</button></section>
   </div>
+  <section class="panel"><div class="row between"><h2>Local and state listings</h2><button class="btn btn-secondary" id="refresh-local">Update now</button></div>
+    <p>${esc(data.local.length)} open listings, pulled automatically every morning. Updated ${esc(ago(data.localAt))}${data.localAt ? ` (${esc(fmt(data.localAt, true))})` : ''}.</p>
+    ${Object.keys(data.localSources).length ? `<ul class="plain small">${Object.values(data.localSources).map((s) => `<li>${s.ok ? '<span class="chip chip-good">Working</span>' : '<span class="chip chip-bad">Problem</span>'} <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>: ${esc(s.count)} open${s.ok ? '' : ` <span class="err">(${esc(s.error)}; showing listings from the last good update)</span>`}</li>`).join('')}</ul>` : '<p class="hint">Not loaded yet. Press Update now.</p>'}
+    <details><summary>More places to check by hand</summary>
+      <p class="hint">These agencies need a free vendor account to see or receive bids. Sign up with revantagekc@gmail.com and pick the categories your customers work in, so bid alerts come to your inbox. Add good ones under Add a listing.</p>
+      <ul class="plain small">${MORE_SOURCES.map(([n, u, how]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a> <span class="muted">${esc(how)}</span></li>`).join('')}</ul>
+    </details>
+  </section>
   <div id="oppform"></div>
   <h2>Listings you entered (${data.manual.length})</h2>
   ${data.manual.length ? `<div class="table-wrap"><table><thead><tr><th>Listing</th><th>Due</th><th>Place</th><th></th></tr></thead><tbody>${data.manual.map((o) => `<tr><td><strong>${esc(o.title)}</strong><br><span class="muted small">${esc(o.agency)} · ${esc(o.level)}</span></td><td>${esc(fmt(o.deadline, true))}</td><td>${esc([o.city, o.state].filter(Boolean).join(', '))}</td><td class="row"><button class="btn btn-secondary btn-sm" data-edit="${esc(o.id)}">Edit</button><button class="btn btn-danger btn-sm" data-del="${esc(o.id)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p>None yet.</p></div>'}
+  <h2>Local and state listings</h2>
+  <div class="filters-bar"><label class="sr" for="lq">Search local listings</label><input id="lq" type="search" placeholder="Search title, agency or city"><span class="muted small" id="lcount"></span></div>
+  <div class="table-wrap"><table><thead><tr><th>Listing</th><th>Due</th><th>Place</th><th>Likely industry</th></tr></thead><tbody id="lrows"></tbody></table></div>
   <h2>Federal listings</h2>
   <div class="filters-bar"><label class="sr" for="fq">Search federal listings</label><input id="fq" type="search" placeholder="Search title, agency, NAICS or city"><span class="muted small" id="fcount"></span></div>
   <div class="table-wrap"><table><thead><tr><th>Listing</th><th>Due</th><th>Place</th><th>NAICS</th></tr></thead><tbody id="frows"></tbody></table></div>`;
@@ -332,6 +360,19 @@ async function opportunities() {
     $('#frows').innerHTML = list.slice(0, 150).map((o) => `<tr><td><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.title)}</a><br><span class="muted small">${esc(o.agency)}${o.setAside ? ' · ' + esc(o.setAside) : ''}</span></td><td>${esc(fmt(o.deadline))}</td><td>${esc([o.city, o.state].filter(Boolean).join(', '))}</td><td>${esc(o.naics)}</td></tr>`).join('') || '<tr><td colspan="4">No federal listings loaded.</td></tr>';
   };
   $('#fq').addEventListener('input', draw); draw();
+  const naicsName = (code) => { const hit = Object.entries(NAICS_HINT).find(([k]) => code && code.startsWith(k)); return hit ? hit[1] : '—'; };
+  const drawLocal = () => {
+    const q = $('#lq').value.toLowerCase();
+    const list = data.local.filter((o) => !q || `${o.title} ${o.agency} ${o.city} ${o.summary}`.toLowerCase().includes(q));
+    $('#lcount').textContent = `Showing ${Math.min(list.length, 150)} of ${list.length}`;
+    $('#lrows').innerHTML = list.slice(0, 150).map((o) => `<tr><td><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.title)}</a><br><span class="muted small">${esc(o.agency)}${o.solNumber ? ' · ' + esc(o.solNumber) : ''}</span></td><td>${esc(fmt(o.deadline, true))}</td><td>${esc([o.city, o.state].filter(Boolean).join(', '))}</td><td>${esc(naicsName(o.naics))}</td></tr>`).join('') || '<tr><td colspan="4">No local listings loaded. Press Update now above.</td></tr>';
+  };
+  $('#lq').addEventListener('input', drawLocal); drawLocal();
+  $('#refresh-local').addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Updating…';
+    try { const r = await api('refresh-local', { method: 'POST', body: {} }); const bad = Object.values(r.sources).filter((s) => !s.ok).length; toast(`Updated: ${r.count} open local listings${bad ? `. ${bad} source${bad === 1 ? '' : 's'} had a problem.` : '.'}`, bad > 0); opportunities(); }
+    catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Update now'; }
+  });
   $('#refresh')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Updating…';
     try { const r = await api('refresh', { method: 'POST', body: {} }); toast(`Updated: ${r.count} open listings.`); opportunities(); }

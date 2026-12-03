@@ -4,6 +4,7 @@
 import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normEmail, validEmail, upsertCustomer, dueInfo, id, PROFILE_FIELDS, PLANS } from '../lib/core.mjs';
 import { rank } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
+import { refreshLocal } from '../lib/local.mjs';
 import { buildReport } from '../lib/report.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 
@@ -48,6 +49,7 @@ export default async (req) => {
           portal: !!process.env.STRIPE_PORTAL_LINK, phone: !!process.env.CONTACT_PHONE, alerts: !!process.env.RESEND_API_KEY || canSendGmail(), gmail: canSendGmail(), states: process.env.SAM_STATES || 'MO,KS',
         },
         federal: { count: fed.items?.length || 0, fetchedAt: fed.fetchedAt || null, requests: fed.requests || {} },
+        local: await store.get('opps:local').then((l) => ({ count: l?.items?.length || 0, fetchedAt: l?.fetchedAt || null })),
         daily: await store.get('log:sam-daily'),
         site: (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''),
         sender: process.env.SENDER_NAME || 'Adam',
@@ -102,7 +104,9 @@ export default async (req) => {
     if (route === 'opps' && m === 'GET') {
       const fed = (await store.get('opps:federal')) || { items: [] };
       const manual = (await getAll('opp:')).sort((a, b) => (a.deadline || '9').localeCompare(b.deadline || '9'));
-      return json({ manual, federal: fed.items.sort((a, b) => (a.deadline || '9').localeCompare(b.deadline || '9')), fetchedAt: fed.fetchedAt });
+      const local = (await store.get('opps:local')) || { items: [], sources: {} };
+      return json({ manual, federal: fed.items.sort((a, b) => (a.deadline || '9').localeCompare(b.deadline || '9')), fetchedAt: fed.fetchedAt,
+        local: local.items.sort((a, b) => (a.deadline || '9').localeCompare(b.deadline || '9')), localAt: local.fetchedAt || null, localSources: local.sources || {} });
     }
     if (route === 'opps' && m === 'POST') {
       const b = await body(req);
@@ -118,6 +122,7 @@ export default async (req) => {
       await store.del(`opp:${oid.slice(4)}`);
       return json({ ok: true });
     }
+    if (route === 'refresh-local' && m === 'POST') return json(await refreshLocal());
     if (route === 'refresh' && m === 'POST') {
       const b = await body(req);
       return json(await refreshFederal({ days: Math.min(Math.max(Number(b.days) || 0, 0), 90) || undefined }));

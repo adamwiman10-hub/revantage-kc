@@ -1,0 +1,176 @@
+// Local and state opportunities, pulled once a day from public bid pages:
+//   - Bonfire RSS feeds (City of Kansas City MO, Jackson County MO, others)
+//   - City of Lee's Summit open solicitations
+//   - Unified Government of Wyandotte County / Kansas City KS active bids
+//   - MoDOT highway lettings in Kansas City area counties
+// Each source is fetched once per run with a plain identifying user agent.
+// A source that fails keeps its previous listings until the next good run.
+import { db } from './core.mjs';
+import { guessNaics } from './guess.mjs';
+
+const UA = 'RevantageKC/1.0 (bid listings for Kansas City small businesses; +https://revantagekc.netlify.app)';
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11, january: 0, february: 1, march: 2, april: 3, june: 5, july: 6, august: 7, september: 8, october: 9, november: 10, december: 11 };
+
+const decode = (s) => String(s || '')
+  .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const text = (s) => decode(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+
+// Wall-clock time in Kansas City -> ISO string, handling daylight saving time.
+export function central(y, mo, d, h = 0, mi = 0) {
+  const guess = Date.UTC(y, mo, d, h + 6, mi); // assume CST
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', timeZoneName: 'short' }).formatToParts(new Date(guess)).find((p) => p.type === 'timeZoneName')?.value;
+  return new Date(name === 'CDT' ? guess - 3600e3 : guess).toISOString();
+}
+const hour12 = (h, ap) => (+h % 12) + (/p/i.test(ap || '') ? 12 : 0);
+
+async function get(url) {
+  const host = new URL(url).host;
+  let r;
+  try { r = await fetch(url, { headers: { 'user-agent': UA, accept: 'text/html,application/xml;q=0.9,*/*;q=0.8' }, signal: AbortSignal.timeout(15000), redirect: 'follow' }); }
+  catch (e) { throw new Error(e.name === 'TimeoutError' ? `${host} took too long to answer` : `could not reach ${host}${e.cause?.code ? ` (${e.cause.code})` : ''}`); }
+  if (!r.ok) throw new Error(`${host} answered ${r.status}`);
+  return r.text();
+}
+
+const base = (src, f) => {
+  return {
+    id: `loc-${src.key}-${slug(f.ref || f.title)}`, source: src.name, level: src.level, agency: f.agency || src.name,
+    title: f.title, solNumber: f.ref || '', type: 'Solicitation', posted: f.posted || null, deadline: f.deadline || null,
+    naics: guessNaics(f.title) || guessNaics(f.summary), naicsGuessed: true, setAside: '', setAsideCode: '', city: f.city ?? src.city ?? '', state: src.state,
+    url: f.url, summary: f.summary || '', valueMin: null, valueMax: null, meetingDate: null, insuranceMin: null, bonding: null,
+  };
+};
+
+/* ---- Bonfire: official public RSS feed of open opportunities ---- */
+export function parseBonfire(xml, src) {
+  const out = [];
+  for (const [, item] of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const tag = (n) => decode((item.match(new RegExp(`<${n}>([\\s\\S]*?)</${n}>`)) || [])[1] || '').trim();
+    const rawTitle = tag('title'), desc = tag('description').replace(/^Description:\s*/, '');
+    const ref = (rawTitle.match(/Reference #:\s*([^.]+?)(?:\.|\s+-\s)/) || [])[1]?.trim() || '';
+    let title = (rawTitle.match(/Name:\s*([\s\S]+)$/) || [])[1]?.trim() || rawTitle;
+    if (ref) title = title.replace(new RegExp(`^${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[-:]?\\s*`), '').trim() || title;
+    const c = desc.match(/Project closes (\w{3}) (\d{1,2}), (\d{4}) (\d{1,2}):(\d{2}) (AM|PM)/i);
+    const deadline = c ? central(+c[3], MONTHS[c[1].toLowerCase()], +c[2], hour12(c[4], c[6]), +c[5]) : null;
+    const pub = tag('pubDate');
+    out.push(base(src, { ref, title, summary: desc.replace(/\s*Project closes [^.]*\.?\s*$/, ''), deadline, posted: pub ? new Date(pub).toISOString() : null, url: tag('link') }));
+  }
+  return out;
+}
+
+/* ---- Lee's Summit: list of open solicitations ---- */
+const longDate = (s) => {
+  const m = String(s).match(/(\w+) (\d{1,2}), (\d{4})(?: (\d{1,2}):(\d{2}) ?(AM|PM))?/i);
+  return m && MONTHS[m[1].toLowerCase()] != null ? central(+m[3], MONTHS[m[1].toLowerCase()], +m[2], m[4] ? hour12(m[4], m[6]) : 17, m[5] ? +m[5] : 0) : null;
+};
+export function parseLeesSummit(html, src) {
+  const out = [];
+  for (const [, a] of html.matchAll(/<article class="edn_article[^"]*cols-solicitation[\s\S]*?>([\s\S]*?)<\/article>/g)) {
+    const link = a.match(/<h2 class="edn_articleTitle"><a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!link) continue;
+    const full = text(link[2]);
+    const ref = (full.match(/^((?:RFP|RFQ|BID|IFB)\s*[\d-]+|[\d]{4}-\d{3})/i) || [])[1] || '';
+    const posted = (a.match(/Posted:<\/strong>&nbsp;([^<]+)/) || [])[1];
+    const closes = (a.match(/Closes:<\/strong>&nbsp;([^<]+)/) || [])[1];
+    out.push(base(src, { ref, title: ref ? full.slice(ref.length).replace(/^[\s:-]+/, '') || full : full, posted: posted && longDate(decode(posted)), deadline: closes && longDate(decode(closes)), url: decode(link[1]) }));
+  }
+  return out;
+}
+
+/* ---- Wyandotte County / KCK: active bids table ---- */
+export function parseWyco(html, src) {
+  html = html.replace(/<\/?font\b[^>]*>/gi, ''); // the page sometimes wraps every cell in <font> tags
+  const times = Object.fromEntries([...html.matchAll(/BidArray\[(\d+)\]\[0\] = "([^"]+)";\s*BidArray\[\1\]\[1\] = "([^"]+)"/g)].map((m) => [m[2], m[3]]));
+  const out = [];
+  for (const m of html.matchAll(/<tr>\s*<td align="left">([A-Z]\d{4,6})<\/td>([\s\S]*?)<\/tr>/g)) {
+    const [, ref, rest] = m;
+    const title = text((rest.match(/<a [^>]*Bid_Display[^>]*>([\s\S]*?)<\/a>/i) || [])[1]);
+    const cells = [...rest.matchAll(/<td align="left">([\s\S]*?)<\/td>/g)].map((x) => text(x[1]));
+    const dept = cells[0] || '';
+    const t = (times[ref] || cells[1] || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?: (\d{1,2}):(\d{2}):\d{2} (AM|PM))?/);
+    const deadline = t ? central(+t[3], +t[1] - 1, +t[2], t[4] ? hour12(t[4], t[6]) : 17, t[5] ? +t[5] : 0) : null;
+    const abstract = text((rest.match(/Abstract:<br>([\s\S]*?)<\/div>/) || [])[1]);
+    const boiler = /provide all (labor|the necessary resources)|necessary to .* in accordance with the scope/i.test(abstract);
+    if (title) out.push(base(src, { ref, title, agency: dept ? `${src.name} (${dept})` : src.name, deadline, summary: boiler ? '' : abstract, url: `https://purchasing.wycokck.org/eProcurement/Bid_Display.aspx?id=${encodeURIComponent(ref)}` }));
+  }
+  return out;
+}
+
+/* ---- MoDOT: current highway letting, Kansas City area counties only ---- */
+const KC_COUNTIES = ['JACKSON', 'CLAY', 'PLATTE', 'CASS', 'RAY', 'LAFAYETTE', 'JOHNSON', 'CLINTON', 'BATES'];
+export function parseModot(html, src, counties = KC_COUNTIES) {
+  const code = (html.match(/Call for (\d{2})(\d{2})(\d{2})/) || []);
+  const deadline = code.length ? central(2000 + +code[1], +code[2] - 1, +code[3], 11, 0) : null; // bids due 11:00 a.m. local time
+  const want = new Set(counties.map((c) => c.toUpperCase()));
+  const out = [];
+  for (const m of html.matchAll(/<td>\s*([A-Z]\d{2})\s*<input[\s\S]*?<\/td>\s*<td class="text-left">([\s\S]*?)<\/td>/g)) {
+    const call = m[1];
+    const jobs = [...m[2].matchAll(/<span>([\s\S]*?)<\/span>/g)].flatMap((x) => text(x[1]).split(/\s+(?=\(\d+\): Job )/));
+    const parsed = jobs.map((j) => j.match(/^\(\d+\): Job (\S+) Route (.+?) ([A-Z][A-Z .,'-]+?) County\. (.*)$/)).filter(Boolean);
+    const inArea = parsed.filter((p) => p[3].split(/,\s*/).some((c) => want.has(c.trim())));
+    if (!inArea.length) continue;
+    const first = inArea[0];
+    const county = first[3].split(/,\s*/).map((c) => c[0] + c.slice(1).toLowerCase()).join(' and ');
+    const what = first[4].replace(/,? the total length of improvement being [\d.]+ miles?\.?$/i, '').replace(/\.$/, '');
+    out.push(base(src, {
+      ref: `Call ${call} (${parsed.map((p) => p[1]).join(', ')})`,
+      title: `${what} (Route ${first[2]}, ${county} County)${parsed.length > 1 ? ` and ${parsed.length - 1} more job${parsed.length > 2 ? 's' : ''}` : ''}`,
+      city: '', summary: parsed.map((p) => `${p[4].replace(/\.$/, '')} (Job ${p[1]}, Route ${p[2]}, ${p[3][0] + p[3].slice(1).toLowerCase()} County).`).join(' '), deadline,
+      url: 'https://modotweb.modot.mo.gov/BidLettingPlansRoom/Letting',
+    }));
+    out.at(-1).id = `loc-${src.key}-${code.slice(1).join('')}-${call.toLowerCase()}`;
+  }
+  return out;
+}
+
+/* ---- the list of sources ---- */
+export function sources() {
+  const list = [
+    { key: 'kcmo', name: 'City of Kansas City, Missouri', level: 'City', city: 'Kansas City', state: 'MO', kind: 'bonfire', org: 'kcmo' },
+    { key: 'jackson', name: 'Jackson County, Missouri', level: 'County', city: 'Kansas City', state: 'MO', kind: 'bonfire', org: 'jacksongov' },
+    { key: 'leessummit', name: "City of Lee's Summit", level: 'City', city: "Lee's Summit", state: 'MO', kind: 'leessummit', url: 'https://cityofls.net/procurement-contract-services/solicitation-information' },
+    { key: 'wyco', name: 'Unified Government of Wyandotte County/Kansas City, KS', level: 'County', city: 'Kansas City', state: 'KS', kind: 'wyco', url: 'https://purchasing.wycokck.org/eProcurement/Bid_Download.aspx' },
+    { key: 'modot', name: 'Missouri Department of Transportation', level: 'State', city: '', state: 'MO', kind: 'modot', url: 'https://modotweb.modot.mo.gov/BidLettingPlansRoom/Letting' },
+  ];
+  // More Bonfire agencies: BONFIRE_EXTRA="olatheks|City of Olathe|Olathe|KS|City; ..."
+  for (const e of String(process.env.BONFIRE_EXTRA || '').split(';').map((s) => s.trim()).filter(Boolean)) {
+    const [org, name, city, state, level] = e.split('|').map((s) => s.trim());
+    if (/^[a-z0-9-]{2,40}$/.test(org || '') && name) list.push({ key: `bf-${org}`, name, level: level || 'City', city: city || '', state: (state || 'MO').toUpperCase(), kind: 'bonfire', org });
+  }
+  return list;
+}
+
+async function pull(src) {
+  if (src.kind === 'bonfire') return parseBonfire(await get(`https://${src.org}.bonfirehub.com/opportunities/rss`), src);
+  if (src.kind === 'leessummit') return parseLeesSummit(await get(src.url), src);
+  if (src.kind === 'wyco') return parseWyco(await get(src.url), src);
+  if (src.kind === 'modot') return parseModot(await get(src.url), src, process.env.MODOT_COUNTIES ? process.env.MODOT_COUNTIES.split(',').map((s) => s.trim()) : undefined);
+  return [];
+}
+
+export async function refreshLocal() {
+  const store = db();
+  const cache = (await store.get('opps:local')) || { items: [], sources: {} };
+  const now = Date.now(), at = new Date().toISOString();
+  const items = [], status = {};
+  const list = sources();
+  const results = await Promise.allSettled(list.map(pull));
+  list.forEach((src, i) => {
+    const r = results[i];
+    if (r.status === 'fulfilled') {
+      items.push(...r.value);
+      status[src.key] = { name: src.name, url: src.url || `https://${src.org}.bonfirehub.com/portal/`, ok: true, count: r.value.length, at };
+    } else {
+      const kept = cache.items.filter((o) => o.id.startsWith(`loc-${src.key}-`));
+      items.push(...kept);
+      status[src.key] = { name: src.name, url: src.url || `https://${src.org}.bonfirehub.com/portal/`, ok: false, count: kept.length, error: String(r.reason?.message || r.reason).slice(0, 200), at, lastOk: cache.sources?.[src.key]?.ok ? cache.sources[src.key].at : cache.sources?.[src.key]?.lastOk || null };
+    }
+  });
+  const seen = new Set();
+  const open = items.filter((o) => (!o.deadline || new Date(o.deadline).getTime() >= now - 86400e3) && !seen.has(o.id) && seen.add(o.id));
+  await store.set('opps:local', { items: open, fetchedAt: at, sources: status });
+  return { count: open.length, sources: status };
+}

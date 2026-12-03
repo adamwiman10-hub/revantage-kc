@@ -35,6 +35,18 @@ Then go to **Deploys → Trigger deploy → Deploy site**. Sign in at `your-site
 
 Listings update every morning by themselves. You can also press **Update now** under Opportunities. A basic SAM.gov key allows only about 10 requests a day, so don't press it repeatedly.
 
+### Local and state listings (automatic, no setup needed)
+
+Every morning the site also collects open bids from these sites:
+
+- City of Kansas City, MO (Bonfire)
+- Jackson County, MO (Bonfire)
+- City of Lee's Summit
+- Wyandotte County / Kansas City, KS
+- MoDOT highway lettings, Kansas City area counties only
+
+These sites don't publish an industry code, so the site guesses one from the title. Listings appear under **Opportunities → Local and state listings**, and each source shows **Working** or **Problem**. If a source has a problem, its listings from the last good update are kept. The section also lists other agencies that need a free vendor account. Sign up there with the business Gmail so their bid alerts reach your inbox.
+
 ## 4. Take payments with Stripe (about 20 minutes)
 
 1. Create a Stripe account and complete the business details so you can receive payouts.
@@ -85,6 +97,8 @@ If you ever change the Gmail password, Google cancels app passwords. Create a ne
 | `SENDER_NAME` | The name that signs each report. Default: `Adam`. |
 | `FOLLOWUP_OFFER` | A line added to free-sample follow-up emails, e.g. `Reply this week and your first month is 20% off.` If you mention a discount, create the coupon in Stripe too. |
 | `SITE_URL` | Your site's address. Report links use it. |
+| `BONFIRE_EXTRA` | More agencies that use Bonfire, in the form `org\|Name\|City\|State\|Level`, separated by `;`. For example, `olatheks\|City of Olathe\|Olathe\|KS\|City`. The org is the first part of the agency's Bonfire address (`org.bonfirehub.com`). |
+| `MODOT_COUNTIES` | The Missouri counties to keep from MoDOT lettings. Default: `JACKSON,CLAY,PLATTE,CASS,RAY,LAFAYETTE,JOHNSON,CLINTON,BATES`. |
 
 ## How a normal day works
 
