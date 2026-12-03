@@ -78,8 +78,8 @@ const SET_ASIDES = {
 };
 
 const STOP = new Set('with from that this have will your their they into over under about other services service work works working company business provide providing including such also only each more than per year years county city state school district federal government public agency department office general various related support contract contracts project projects request proposal proposals bid bids notice'.split(' '));
-const words = (s) => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)
-  .map((w) => w.replace(/(ing|es|s)$/, '')).filter((w) => w.length >= 4 && !STOP.has(w)));
+// Stemmed word -> the word as written, so notes can quote the listing.
+const words = (s) => { const m = new Map(); for (const raw of String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)) { const w = raw.replace(/(ing|es|s)$/, ''); if (w.length >= 4 && !STOP.has(w) && !m.has(w)) m.set(w, raw); } return m; };
 const list = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,\s]+/)).map((x) => String(x).trim()).filter(Boolean);
 const money = (v) => { const n = Number(String(v ?? '').replace(/[$,\s]/g, '')); return Number.isFinite(n) && String(v ?? '').trim() !== '' ? n : null; };
 const daysUntil = (iso, now) => Math.ceil((new Date(iso).getTime() - now) / 86400e3);
@@ -103,7 +103,7 @@ export function score(profile, opp, now = Date.now()) {
   // Services (20)
   const mine = words(p.services);
   const theirs = words(`${opp.title} ${opp.summary || ''}`);
-  const hits = [...mine].filter((w) => theirs.has(w));
+  const hits = [...mine.keys()].filter((w) => theirs.has(w)).map((w) => theirs.get(w));
   if (!mine.size) add('Services', 20, 10, 'unknown', 'No services on your profile');
   else if (hits.length >= 2) add('Services', 20, 20, 'good', `Mentions ${hits.slice(0, 3).join(', ')}`);
   else if (hits.length === 1) add('Services', 20, 13, 'partial', `Mentions ${hits[0]}`);

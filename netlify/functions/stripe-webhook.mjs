@@ -1,5 +1,6 @@
 // Stripe tells us here when someone pays, changes plan, or cancels.
 // The customer record is updated so the admin console knows who to serve.
+import { notifyOwner } from '../lib/notify.mjs';
 import crypto from 'node:crypto';
 import { db, json, normEmail, upsertCustomer, safeEqual, id } from '../lib/core.mjs';
 
@@ -42,6 +43,9 @@ export default async (req) => {
       if (o.subscription) await store.set(`stripe-sub:${o.subscription}`, { email });
       const sid = id();
       await store.set(`sub:${sid}`, { id: sid, kind: 'payment', label: 'New subscription', created: new Date().toISOString(), status: 'new', email, fields: { plan, amount: (o.amount_total || 0) / 100 } });
+      const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+      const dollars = (o.amount_total || 0) / 100;
+      await notifyOwner(`New paying customer: ${plan || 'unknown'} plan, $${dollars} a month`, [['Email', email], ['Name', o.customer_details?.name], ['Plan', plan], ['Amount', `$${dollars} per month`]], `${site}/admin/#customer:${encodeURIComponent(email)}`);
     }
   } else if (event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted') {
     const link = await store.get(`stripe-sub:${o.id}`);

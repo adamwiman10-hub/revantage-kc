@@ -1,4 +1,6 @@
 // Receives every form on the public site, saves it, and sends the visitor on.
+import { notifyOwner } from '../lib/notify.mjs';
+import { INDUSTRY_LABELS } from '../lib/match.mjs';
 import { db, id, normEmail, validEmail, upsertCustomer, redirect, htmlPage, esc, PROFILE_FIELDS } from '../lib/core.mjs';
 
 const FORMS = {
@@ -47,6 +49,16 @@ export default async (req) => {
       event: `${form.label} received`,
     });
   }
+  // Alert the owner so new requests do not sit unanswered.
+  const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+  const f = fields;
+  const where = [f.city, f.state].filter(Boolean).join(', ');
+  const subject = kind === 'contact' ? `New message from ${f.name}: ${f.subject}`
+    : kind === 'subscriber-profile' ? `New customer profile: ${f.business_name}`
+    : `New free search: ${f.business_name} (${INDUSTRY_LABELS[f.industry] || f.industry}, ${where})`;
+  const rows = kind === 'contact' ? [['Name', f.name], ['Email', f.email], ['Phone', f.phone], ['Subject', f.subject], ['Message', f.message]]
+    : [['Business', f.business_name], ['Contact', f.contact_name], ['Email', f.email], ['Phone', f.phone], ['Industry', INDUSTRY_LABELS[f.industry] || f.industry], ['Services', f.services], ['Location', where], ['Certifications', (f.certifications || []).join(', ')], ['NAICS', f.naics], ['Notes', f.notes], ['Received', new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' })]];
+  await notifyOwner(subject, rows, kind === 'contact' ? `${site}/admin/#inbox` : `${site}/admin/#customer:${encodeURIComponent(f.email)}`);
   return redirect(form.to);
 };
 export const config = { path: '/api/submit' };

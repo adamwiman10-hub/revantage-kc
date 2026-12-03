@@ -20,8 +20,11 @@ window.addEventListener('pageshow', () => { for (const f of document.querySelect
 // Point the pricing buttons at the Stripe checkout links set in Netlify.
 // Without them (or without JavaScript) the buttons fall back to the contact page.
 const stripeButtons = document.querySelectorAll('[data-stripe]');
-if (stripeButtons.length) {
+const phoneSlots = document.querySelectorAll('[data-phone]');
+if (stripeButtons.length || phoneSlots.length) {
   fetch('/api/config').then((r) => r.ok ? r.json() : null).then((cfg) => {
     for (const a of stripeButtons) { const link = cfg?.stripe?.[a.dataset.stripe]; if (link) a.href = link; }
+    // Show the phone number wherever a slot exists, once it is set in Netlify.
+    if (cfg?.phone) for (const el of phoneSlots) { const a = el.matches('a') ? el : el.querySelector('a'); if (a) { a.href = 'tel:' + cfg.phone.replace(/[^\d+]/g, ''); a.textContent = cfg.phone; } el.hidden = false; }
   }).catch(() => {});
 }

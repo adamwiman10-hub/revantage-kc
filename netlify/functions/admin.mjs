@@ -6,6 +6,7 @@ import { rank } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
 import { buildReport } from '../lib/report.mjs';
 
+const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_');
 const fails = new Map(); // simple in-memory brake on password guessing
 
 async function body(req) { try { return await req.json(); } catch { return {}; } }
@@ -43,10 +44,13 @@ export default async (req) => {
         setup: {
           sam: !!process.env.SAM_API_KEY, stripeWebhook: !!process.env.STRIPE_WEBHOOK_SECRET,
           stripeLinks: ['STRIPE_LINK_STARTER', 'STRIPE_LINK_PROFESSIONAL', 'STRIPE_LINK_ENTERPRISE'].every((k) => process.env[k]),
-          portal: !!process.env.STRIPE_PORTAL_LINK, states: process.env.SAM_STATES || 'MO,KS',
+          portal: !!process.env.STRIPE_PORTAL_LINK, phone: !!process.env.CONTACT_PHONE, alerts: !!process.env.RESEND_API_KEY, states: process.env.SAM_STATES || 'MO,KS',
         },
         federal: { count: fed.items?.length || 0, fetchedAt: fed.fetchedAt || null, requests: fed.requests || {} },
         daily: await store.get('log:sam-daily'),
+        site: (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''),
+        sender: process.env.SENDER_NAME || 'Adam',
+        offer: process.env.FOLLOWUP_OFFER || '',
       });
     }
 
@@ -130,17 +134,59 @@ export default async (req) => {
       const b = await body(req);
       const c = await store.get(`cust:${normEmail(b.email)}`);
       if (!c) return json({ error: 'Not found' }, 404);
-      const ids = new Set([].concat(b.ids || []).map(String));
-      const picked = rank(c.profile, await allOpps(), Date.now() - 2 * 86400e3).filter((r) => ids.has(r.opp.id));
-      const order = [].concat(b.ids || []).map(String);
+      const order = [].concat(b.ids || []).map(String).slice(0, 40);
+      const ids = new Set(order);
+      const opps = await allOpps();
+      const picked = rank(c.profile, opps, Date.now() - 2 * 86400e3).filter((r) => ids.has(r.opp.id));
       picked.sort((a, z) => order.indexOf(a.opp.id) - order.indexOf(z.opp.id));
-      const rep = buildReport(c, picked, b.intro, new Date(), process.env.SITE_URL || new URL(req.url).origin);
+
+      // "What they want" summaries are saved per listing, so one written for
+      // one customer is reused for everyone else who gets that contract.
+      const notes = {};
+      for (const oid of order) {
+        if (b.notes && oid in b.notes) {
+          const v = String(b.notes[oid] || '').trim().slice(0, 1500);
+          if (v) await store.set(`oppnote:${oid}`, v); else await store.del(`oppnote:${oid}`);
+        }
+        const v = await store.get(`oppnote:${oid}`);
+        if (v) notes[oid] = v;
+      }
+
+      // Contracts sent in earlier reports that are still open.
+      const sentAt = new Map();
+      for (const r of (await getAll(`report:${c.email}:`)).sort((a, z) => a.at.localeCompare(z.at))) for (const oid of r.oppIds || []) sentAt.set(oid, r.at);
+      const byId = new Map(opps.map((o) => [o.id, o]));
+      const now = Date.now();
+      const earlier = [...sentAt].filter(([oid]) => !ids.has(oid) && byId.get(oid)?.deadline).map(([oid, at]) => { const o = byId.get(oid); return { id: oid, title: o.title, deadline: o.deadline, sentAt: at, days: (new Date(o.deadline).getTime() - now) / 86400e3 }; })
+        .filter((r) => r.days >= -0.5).sort((a, z) => a.deadline.localeCompare(z.deadline));
+      const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+
+      const shareToken = /^[A-Za-z0-9_-]{32}$/.test(b.shareToken || '') ? b.shareToken : token();
+      const rep = buildReport(c, picked, {
+        intro: b.intro, now: new Date(), siteUrl: site, notes,
+        reminders: earlier.filter((r) => r.days <= 7).map((r) => ({ ...r, url: `${site}/contract.html?id=${encodeURIComponent(r.id)}` })),
+        upcoming: earlier.filter((r) => r.days <= 45),
+        shareUrl: `${site}/r/${shareToken}`,
+        portalUrl: process.env.STRIPE_PORTAL_LINK || '',
+        sender: { name: process.env.SENDER_NAME || 'Adam', phone: process.env.CONTACT_PHONE || '', email: process.env.CONTACT_EMAIL || 'revantagekc@gmail.com' },
+      });
       if (b.save) {
         const at = new Date().toISOString();
-        await store.set(`report:${c.email}:${at}`, { at, oppIds: [...ids], count: picked.length, subject: rep.subject, html: rep.html });
+        await store.set(`report:${c.email}:${at}`, { at, oppIds: [...ids], count: picked.length, subject: rep.subject, html: rep.html, share: shareToken });
+        await store.set(`share:${shareToken}`, { at, email: c.email, subject: rep.subject, html: rep.html });
         await upsertCustomer(c.email, { lastReportAt: at, event: `Report sent with ${picked.length} match${picked.length === 1 ? '' : 'es'}` });
       }
-      return json(rep);
+      const summaries = Object.fromEntries(picked.map((r) => [r.opp.id, notes[r.opp.id] || '']));
+      const team = String(c.profile?.team || '').split(/[\s,;]+/).filter((e) => e.includes('@')).slice(0, 10);
+      return json({ ...rep, shareToken, summaries, recipients: c.plan === 'enterprise' ? [c.email, ...team] : [c.email] });
+    }
+
+    /* ---- free-search follow-ups ---- */
+    if (route === 'followup' && m === 'POST') {
+      const b = await body(req);
+      const c = await store.get(`cust:${normEmail(b.email)}`);
+      if (!c) return json({ error: 'Not found' }, 404);
+      return json({ customer: await upsertCustomer(c.email, { followedUpAt: b.undo ? null : new Date().toISOString(), event: b.undo ? 'Follow-up unmarked' : 'Followed up after free sample' }) });
     }
     return json({ error: 'Not found' }, 404);
   } catch (e) {

@@ -18,6 +18,9 @@ const submit = (await import('../netlify/functions/submit.mjs')).default;
 const webhook = (await import('../netlify/functions/stripe-webhook.mjs')).default;
 const admin = (await import('../netlify/functions/admin.mjs')).default;
 const oppApi = (await import('../netlify/functions/opp.mjs')).default;
+const share = (await import('../netlify/functions/share.mjs')).default;
+const { buildReport } = await import('../netlify/lib/report.mjs');
+const { rank } = await import('../netlify/lib/match.mjs');
 const { db } = await import('../netlify/lib/core.mjs');
 
 const NOW = new Date('2026-12-03T12:00:00-06:00').getTime();
@@ -94,8 +97,14 @@ test('admin: password, matching and report', async () => {
   const m = await (await call('match?email=dana%40example.com', { cookie })).json();
   assert.deepEqual(m.rows.slice(0, 2).map((r) => r.opp.id).sort(), ['sam-a1b2c3', 'sam-m4n5o6']);
   assert.ok(m.rows.at(-1).score <= 40); // SDVOSB set-aside they do not hold
-  const rep = await (await call('report', { method: 'POST', cookie, body: { email: 'dana@example.com', ids: ['sam-a1b2c3', 'sam-m4n5o6'], save: true } })).json();
-  assert.match(rep.html, /Janitorial Services for Federal Building/); assert.match(rep.subject, /2 government contract matches/);
+  const rep = await (await call('report', { method: 'POST', cookie, body: { email: 'dana@example.com', ids: ['sam-a1b2c3', 'sam-m4n5o6'], notes: { 'sam-a1b2c3': 'Nightly cleaning of a 6-story federal building.' }, save: true } })).json();
+  assert.match(rep.html, /Janitorial Services for Federal Building/); assert.match(rep.subject, /^2 new contracts for Bright Floors LLC/);
+  assert.match(rep.html, /Nightly cleaning of a 6-story federal building/); // summary used
+  assert.match(rep.html, /Can you bid\?/); assert.match(rep.html, /Score breakdown/); // Professional extras
+  assert.equal(await db().get('oppnote:sam-a1b2c3'), 'Nightly cleaning of a 6-story federal building.'); // saved for reuse
+  const page = await share(new Request('https://x.test/r/' + rep.shareToken));
+  assert.equal(page.status, 200); assert.match(await page.text(), /Download as PDF/); // share link works once sent
+  assert.equal((await share(new Request('https://x.test/r/' + 'x'.repeat(32)))).status, 404);
   assert.ok(!/<script/i.test(rep.html));
   assert.match(rep.html, /https:\/\/x\.test\/contract\.html\?id=sam-a1b2c3/); // details page link
   assert.match(rep.html, /sam\.gov\/opp\/a1b2c3\/view/); // official notice link
@@ -104,4 +113,20 @@ test('admin: password, matching and report', async () => {
   assert.equal((await oppApi(new Request('https://x.test/api/opp?id=../etc'))).status, 404);
   const c = await (await call('customer?email=dana%40example.com', { cookie })).json();
   assert.equal(c.reports.length, 1); assert.ok(c.customer.lastReportAt);
+});
+
+test('report content follows the plan', () => {
+  const now = new Date(NOW);
+  const picked = rank(profile, fixture, NOW).slice(0, 2);
+  const cust = (plan) => ({ email: 'a@b.co', plan, profile: { ...profile, contact_name: 'Dana Lee', business_name: 'Bright Floors', team: 'jen@b.co, tom@b.co' } });
+  const st = buildReport(cust('starter'), picked, { now, siteUrl: 'https://x.test', upcoming: [{ title: 'Older contract', deadline: '2026-12-20T12:00:00Z' }] });
+  assert.match(st.html, /Deadline list/); assert.match(st.html, /Older contract/); assert.ok(!/Score breakdown/.test(st.html));
+  assert.match(st.subject, /^Your weekly contracts: 2 for Bright Floors/);
+  const pro = buildReport(cust('professional'), picked, { now, siteUrl: 'https://x.test', reminders: [{ title: 'Roof job', deadline: '2026-12-05T12:00:00Z' }] });
+  assert.match(pro.html, /Deadline reminders/); assert.match(pro.html, /Roof job/); assert.ok(!/jen@b\.co/.test(pro.html));
+  const ent = buildReport(cust('enterprise'), picked, { now, siteUrl: 'https://x.test', shareUrl: 'https://x.test/r/abc' });
+  assert.match(ent.html, /jen@b\.co/); assert.match(ent.html, /https:\/\/x\.test\/r\/abc/); assert.match(ent.html, /Priority support/);
+  const free = buildReport(cust(null), picked, { now, siteUrl: 'https://x.test' });
+  assert.match(free.subject, /^Your free contract matches/); assert.match(free.html, /See the plans/);
+  assert.ok(!/NAICS/.test(st.html + pro.html), 'customer-facing text avoids NAICS jargon');
 });

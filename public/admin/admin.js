@@ -77,7 +77,10 @@ async function today() {
     [s.stripeLinks, 'Stripe checkout links on the pricing page', 'Add the three STRIPE_LINK_ values so visitors can pay'],
     [s.stripeWebhook, 'Stripe tells this console about payments and cancellations', 'Add STRIPE_WEBHOOK_SECRET so payments appear here automatically'],
     [s.portal, 'Customers can manage their own subscription', 'Add STRIPE_PORTAL_LINK so customers can update cards and cancel'],
+    [s.alerts, 'You get an email for every new request', 'Add RESEND_API_KEY to get an email for every free search'],
+    [s.phone, 'Your phone number appears in reports', 'Add CONTACT_PHONE to show your number in reports'],
   ];
+  const followups = cus.rows.filter((c) => !PLAN[c.plan] && ['lead', 'profile-only'].includes(c.status) && c.lastReportAt && !c.followedUpAt && Date.now() - new Date(c.lastReportAt) >= 3 * 86400e3);
   main.innerHTML = `
   <div class="page-head"><h1>Today</h1><p class="muted">${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p></div>
   <div class="stats">
@@ -92,6 +95,9 @@ async function today() {
         : `<div class="empty"><p>No reports due right now.</p></div>`}
       <h2>Free searches waiting</h2>
       ${(() => { const leads = fresh.filter((r) => r.kind.startsWith('free-search')); return leads.length ? `<ul class="list">${leads.map((r) => `<li><div class="row between"><div><h3>${esc(r.fields.business_name)}</h3><p class="meta">${esc(r.fields.contact_name)} · ${esc((INDUSTRY[r.fields.industry] || INDUSTRY_OLD[r.fields.industry]) || r.fields.industry)} · ${esc(r.fields.city)}, ${esc(r.fields.state)} · ${esc(fmt(r.created, true))}</p></div><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(r.email)}">Find matches</a></div></li>`).join('')}</ul>` : '<div class="empty"><p>No new free-search requests.</p></div>'; })()}
+      <h2>Follow-ups due</h2>
+      <p class="sub">Free-sample leads who got their report 3 or more days ago and have not subscribed.</p>
+      ${followups.length ? `<ul class="list">${followups.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(c.profile.contact_name || '')} · ${esc(c.email)} · sample sent ${esc(ago(c.lastReportAt))}</p></div><div class="row"><button class="btn btn-secondary btn-sm" data-copyfu="${esc(c.email)}">Copy follow-up email</button><button class="btn btn-primary btn-sm" data-fu="${esc(c.email)}">Mark followed up</button></div></div></li>`).join('')}</ul>` : '<div class="empty"><p>No follow-ups due.</p></div>'}
     </section>
     <aside>
       <section class="panel"><h2>Setup</h2><ul class="plain setup">${setup.map(([ok, y, n]) => `<li class="${ok ? '' : 'no'}">${esc(ok ? y : n)}</li>`).join('')}</ul>
@@ -99,6 +105,16 @@ async function today() {
       ${me.daily ? `<p class="hint">Daily federal update ${esc(fmt(me.daily.at, true))}: ${me.daily.ok ? `${esc(me.daily.count)} open listings` : `<span class="err">${esc(me.daily.error)}</span>`}</p>` : ''}</section>
     </aside>
   </div>`;
+  main.querySelectorAll('[data-copyfu]').forEach((b) => b.addEventListener('click', async () => {
+    const c = followups.find((x) => x.email === b.dataset.copyfu);
+    const first = (c.profile.contact_name || '').trim().split(/\s+/)[0] || 'there';
+    const biz = c.profile.business_name || 'your business';
+    const msg = `To: ${c.email}\nSubject: Any of those contracts worth a bid?\n\nHi ${first},\n\nA few days ago I sent you a free list of government contracts that fit ${biz}. Did any of them look worth bidding on?\n\nIf you would like matches like these sent to you every week, checked by hand the same way, plans start at $49 a month:\n${me.site}/pricing.html\n${me.offer ? `\n${me.offer}\n` : ''}\nHappy to answer any questions about the contracts or how bidding works. Just reply to this email.\n\n${me.sender}\nRevantage KC`;
+    try { await navigator.clipboard.writeText(msg); toast('Follow-up email copied. Paste it into a new email.'); } catch { toast('Copy was blocked by the browser.', true); }
+  }));
+  main.querySelectorAll('[data-fu]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; try { await api('followup', { method: 'POST', body: { email: b.dataset.fu } }); toast('Marked as followed up.'); today(); } catch (e) { toast(e.message, true); b.disabled = false; }
+  }));
 }
 
 /* ---------- Inbox ---------- */
@@ -157,7 +173,7 @@ async function customer(email) {
     </section>
     <aside>
       <section class="panel"><h2>Profile</h2><dl class="kv">
-        ${[['Contact', p.contact_name], ['Email', c.email], ['Phone', p.phone], ['Industry', INDUSTRY[p.industry] || INDUSTRY_OLD[p.industry]], ['Services', p.services], ['Location', [p.city, p.state].filter(Boolean).join(', ')], ['Travel radius', p.travel_radius && p.travel_radius + ' miles'], ['Other states', p.service_states], ['Nationwide', p.nationwide ? 'Yes' : ''], ['NAICS', p.naics], ['Certifications', [].concat(p.certifications || []).map((x) => CERTS[x] || x).join(', ')], ['Contract size', (p.pref_min || p.pref_max) && `$${p.pref_min || 0} to ${p.pref_max ? '$' + p.pref_max : 'any'}`], ['Liability coverage', p.insurance_amount && '$' + p.insurance_amount], ['Bonding', p.bonding_capacity && '$' + p.bonding_capacity], ['Experience', p.experience], ['Their notes', p.notes], ['Your notes', c.adminNotes]].filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
+        ${[['Contact', p.contact_name], ['Email', c.email], ['Phone', p.phone], ['Industry', INDUSTRY[p.industry] || INDUSTRY_OLD[p.industry]], ['Services', p.services], ['Location', [p.city, p.state].filter(Boolean).join(', ')], ['Travel radius', p.travel_radius && p.travel_radius + ' miles'], ['Other states', p.service_states], ['Nationwide', p.nationwide ? 'Yes' : ''], ['NAICS', p.naics], ['Certifications', [].concat(p.certifications || []).map((x) => CERTS[x] || x).join(', ')], ['Contract size', (p.pref_min || p.pref_max) && `$${p.pref_min || 0} to ${p.pref_max ? '$' + p.pref_max : 'any'}`], ['Liability coverage', p.insurance_amount && '$' + p.insurance_amount], ['Bonding', p.bonding_capacity && '$' + p.bonding_capacity], ['Experience', p.experience], ['Team (Enterprise)', p.team], ['Their notes', p.notes], ['Your notes', c.adminNotes]].filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
       </dl></section>
       <section class="panel"><h2>Reports sent</h2>${reports.length ? `<ul class="plain">${reports.map((r) => `<li>${esc(fmt(r.at, true))}: ${esc(r.count)} match${r.count === 1 ? '' : 'es'}</li>`).join('')}</ul>` : '<p class="muted">None yet.</p>'}</section>
       <section class="panel"><h2>History</h2><ul class="plain small">${(c.history || []).slice().reverse().map((h) => `<li><span class="muted">${esc(fmt(h.at, true))}</span> ${esc(h.text)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ul></section>
@@ -185,26 +201,36 @@ async function findMatches(c) {
       <button class="btn btn-primary" id="build">Build report</button></div></div>`;
   const count = () => { $('#picked').textContent = `${box.querySelectorAll('input:checked').length} selected for the report`; };
   box.addEventListener('change', count); count();
-  $('#build').addEventListener('click', () => buildReport(c, [...box.querySelectorAll('input:checked')].map((i) => i.value)));
+  const titles = Object.fromEntries(rows.map((r) => [r.opp.id, r.opp.title]));
+  $('#build').addEventListener('click', () => buildReport(c, [...box.querySelectorAll('input:checked')].map((i) => i.value), '', titles));
 }
 
-async function buildReport(c, ids, intro) {
+async function buildReport(c, ids, intro, titles, notes, shareToken) {
   const box = $('#report');
   box.innerHTML = '<p class="muted">Building…</p>';
-  const rep = await api('report', { method: 'POST', body: { email: c.email, ids, intro } });
+  const rep = await api('report', { method: 'POST', body: { email: c.email, ids, intro, notes, shareToken } });
+  const ent = c.plan === 'enterprise';
   box.innerHTML = `<h2 id="rep-h" tabindex="-1">Report preview</h2>
     <div class="field"><label for="intro">Opening line <span class="opt">optional, replaces the standard one</span></label><textarea id="intro" rows="2">${esc(intro || '')}</textarea></div>
+    ${ids.length ? `<details class="panel" ${Object.values(rep.summaries).some((v) => !v) ? 'open' : ''}><summary><strong>Contract summaries</strong> <span class="muted small">${Object.values(rep.summaries).filter(Boolean).length} of ${ids.length} written</span></summary>
+      <p class="hint">In plain English: what the job is, when it happens and anything unusual. Each summary is saved with the contract and reused for every customer who gets it.</p>
+      ${ids.map((id, i) => `<div class="field"><label for="sum-${i}">${esc(titles?.[id] || id)}</label><textarea id="sum-${i}" data-sum="${esc(id)}" rows="2">${esc(rep.summaries[id] || '')}</textarea></div>`).join('')}
+    </details>` : ''}
     <div class="field"><label for="subj">Email subject</label><input id="subj" value="${esc(rep.subject)}" readonly></div>
+    <div class="field"><label for="to">Send to</label><div class="row"><input id="to" value="${esc(rep.recipients.join(', '))}" readonly style="flex:1"><button class="btn btn-secondary btn-sm" id="copyto">Copy addresses</button></div>${ent && rep.recipients.length === 1 ? '<p class="hint">Enterprise plan: add their team emails under Edit profile and plan.</p>' : ''}</div>
+    ${ent ? `<p class="hint">Share and PDF link in this report: <code>${esc(location.origin)}/r/${esc(rep.shareToken)}</code>. It starts working when you press Mark as sent.</p>` : ''}
     <iframe class="report-frame" title="Report preview" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
     <div class="sticky-bar row between"><div class="row">
       <button class="btn btn-secondary" id="redo">Update preview</button>
       <button class="btn btn-secondary" id="copy">Copy for email</button>
       <button class="btn btn-secondary" id="copytxt">Copy as plain text</button></div>
       <button class="btn btn-primary" id="sent">Mark as sent</button></div>
-    <p class="hint">Copy the report, paste it into a new email to ${esc(c.email)}, send it, then press Mark as sent so the next report date is set.</p>`;
+    <p class="hint">Copy the report, paste it into a new email to ${esc(rep.recipients.join(', '))}, send it, then press Mark as sent so the next report date is set.</p>`;
   box.querySelector('iframe').srcdoc = `<!doctype html><meta charset="utf-8"><body style="margin:16px">${rep.html}</body>`;
   $('#rep-h').focus();
-  $('#redo').addEventListener('click', () => buildReport(c, ids, $('#intro').value));
+  const sums = () => Object.fromEntries([...box.querySelectorAll('[data-sum]')].map((el) => [el.dataset.sum, el.value]));
+  $('#redo').addEventListener('click', () => buildReport(c, ids, $('#intro').value, titles, sums(), rep.shareToken));
+  $('#copyto').addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.recipients.join(', ')); toast('Addresses copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
   $('#copy').addEventListener('click', async () => {
     try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rep.html], { type: 'text/html' }), 'text/plain': new Blob([rep.text], { type: 'text/plain' }) })]); toast('Copied. Paste it into your email.'); }
     catch { try { await navigator.clipboard.writeText(rep.text); toast('Copied as plain text (this browser blocked the formatted copy).'); } catch { toast('Copy was blocked by the browser.', true); } }
@@ -212,7 +238,7 @@ async function buildReport(c, ids, intro) {
   $('#copytxt').addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.text); toast('Plain text copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
   $('#sent').addEventListener('click', async (e) => {
     e.target.disabled = true;
-    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, save: true } }); toast('Saved. Next report date updated.'); customer(c.email); }
+    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, save: true } }); toast('Saved. Next report date updated.'); customer(c.email); }
     catch (err) { toast(err.message, true); e.target.disabled = false; }
   });
 }
@@ -242,6 +268,7 @@ function profileForm(c) {
     <fieldset><legend>Qualifications</legend><div class="check-grid">${Object.entries(CERTS).map(([k, v]) => `<label class="check"><input type="checkbox" name="certifications" value="${k}" ${certs.has(k) ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('')}</div>
       <div class="grid-2">${f('pref_min', 'Smallest contract ($)', 'inputmode="numeric"')}${f('pref_max', 'Largest contract ($)', 'inputmode="numeric"')}${f('insurance_amount', 'Liability coverage ($)', 'inputmode="numeric"')}${f('bonding_capacity', 'Bonding capacity ($)', 'inputmode="numeric"')}
       <div class="field"><label for="pf-experience">Government experience</label><select id="pf-experience" name="experience">${opt({ none: 'None yet', sub: 'As a subcontractor', some: 'A few contracts', extensive: 'Many contracts' }, p.experience, 'Not given')}</select></div></div></fieldset>
+    <fieldset><legend>Team</legend><div class="field"><label for="pf-team">Team members who also get reports <span class="opt">Enterprise plan, up to 10 emails separated by commas</span></label><textarea id="pf-team" name="team" rows="2" placeholder="jen@example.com, tom@example.com">${esc(p.team || '')}</textarea></div></fieldset>
     <fieldset><legend>Notes</legend><div class="field"><label for="pf-notes">Their notes</label><textarea id="pf-notes" name="notes" rows="2">${esc(p.notes || '')}</textarea></div>
       <div class="field"><label for="pf-admin">Your private notes</label><textarea id="pf-admin" name="adminNotes" rows="3">${esc(c?.adminNotes || '')}</textarea></div></fieldset>
     <div class="row between"><button class="btn btn-primary" type="submit">Save</button>${c ? '<button class="btn btn-danger" type="button" id="del">Delete customer</button>' : ''}</div>
@@ -250,7 +277,7 @@ function profileForm(c) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const profile = {};
-    for (const k of ['contact_name', 'business_name', 'phone', 'website', 'industry', 'naics', 'services', 'city', 'state', 'travel_radius', 'service_states', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'notes']) profile[k] = fd.get(k) || '';
+    for (const k of ['contact_name', 'business_name', 'phone', 'website', 'industry', 'naics', 'services', 'city', 'state', 'travel_radius', 'service_states', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'notes', 'team']) profile[k] = fd.get(k) || '';
     profile.state = profile.state.toUpperCase();
     profile.nationwide = fd.get('nationwide') ? '1' : '';
     profile.certifications = fd.getAll('certifications');

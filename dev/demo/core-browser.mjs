@@ -34,7 +34,7 @@ export const sessionCookie = () => { signedIn = true; ss?.setItem('rkc-demo-admi
 export const clearCookie = 'demo-clear';
 export const signOut = () => { signedIn = false; ss?.removeItem('rkc-demo-admin'); };
 export const PLANS = { starter: { label: 'Starter', every: 7 }, professional: { label: 'Professional', every: 1 }, enterprise: { label: 'Enterprise', every: 1 } };
-export const PROFILE_FIELDS = ['contact_name', 'business_name', 'phone', 'website', 'industry', 'size', 'services', 'city', 'state', 'travel_radius', 'service_states', 'nationwide', 'certifications', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'naics', 'notes'];
+export const PROFILE_FIELDS = ['contact_name', 'business_name', 'phone', 'website', 'industry', 'size', 'services', 'city', 'state', 'travel_radius', 'service_states', 'nationwide', 'certifications', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'naics', 'notes', 'team'];
 export async function upsertCustomer(email, patch) {
   email = normEmail(email);
   const store = db(); const k = `cust:${email}`; const now = new Date().toISOString();

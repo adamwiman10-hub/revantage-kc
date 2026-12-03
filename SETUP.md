@@ -57,14 +57,54 @@ Listings update every morning by themselves. You can also press **Update now** u
    Copy the **signing secret** (it starts with `whsec_`) and add it as `STRIPE_WEBHOOK_SECRET`.
 7. Redeploy. Test with Stripe's test mode first, using card number 4242 4242 4242 4242, before switching to live.
 
+## 5. Get an email for every new request (about 5 minutes, free)
+
+This sends an alert to revantagekc@gmail.com whenever someone requests a free search, fills in their customer profile, sends a message or pays. You don't need your own domain.
+
+1. Go to resend.com and **sign up using revantagekc@gmail.com**. It must be that address: without your own domain, Resend only delivers to the email you signed up with.
+2. Go to **API Keys → Create API key**. Name it "Revantage alerts", choose **Sending access**, and click **Add**.
+3. Copy the key (it starts with `re_`). Don't send it to anyone.
+4. In Netlify, add it as `RESEND_API_KEY`, then redeploy.
+5. Test it: submit the free search form on your site with your own details. The alert should arrive within a minute. If it's not in your inbox, check Spam and mark it "Not spam".
+
+## 6. Optional settings
+
+| Name | What it does |
+|---|---|
+| `CONTACT_PHONE` | Your business phone, e.g. `(816) 555-1234`. It appears on the website footer, About and Contact pages, and in report emails. |
+| `SENDER_NAME` | The name that signs each report. Default: `Adam`. |
+| `FOLLOWUP_OFFER` | A line added to free-sample follow-up emails, e.g. `Reply this week and your first month is 20% off.` If you mention a discount, create the coupon in Stripe too. |
+| `SITE_URL` | Your site's address. Report links use it. |
+
 ## How a normal day works
 
-1. Open `/admin/`. **Today** shows the reports due (Starter weekly, the other plans daily) and any new free-search requests.
-2. Click **Prepare report** next to a customer, then **Find matches now**. The best matches are already ticked. Untick anything that isn't a fit.
-3. Click **Build report**, then **Copy for email**. Paste it into a new email to the customer and send it.
-4. Click **Mark as sent**, which schedules their next report.
-5. Found a city, county or school bid on a local procurement page? Add it under **Opportunities → Add a listing**, and it is included in everyone's matching.
-6. A free-search lead works the same way: find matches, build the report and send it as their free sample.
+1. Check your email. Each free search sends you an alert with a button that opens that customer in the console.
+2. Open `/admin/`. **Today** shows:
+   - reports due (Starter weekly, the other plans daily)
+   - new free searches
+   - **Follow-ups due**: free-sample leads who got their report 3 or more days ago and haven't subscribed
+3. Click **Prepare report** next to a customer, then **Find matches now**. The best matches are already ticked. Untick anything that isn't a fit.
+4. Click **Build report**. The email is laid out to match the customer's plan:
+   - **Starter:** short contract cards and a deadline list
+   - **Professional:** adds "Can you bid?" checks, score breakdowns and reminders for contracts sent earlier that are due within 7 days
+   - **Enterprise:** everything in Professional, plus contracts grouped by state, their team list and a link to view or download the report as a PDF
+   - **No plan yet (free search):** a free sample that ends with a link to the plans
+5. Open **Contract summaries** and write a sentence or two about each job in plain English. Each summary is saved with the contract, so you write it once and it's reused for every customer.
+6. Click **Update preview**, then **Copy addresses** and **Copy for email**. Paste both into a new email and send it.
+7. Click **Mark as sent**. That schedules the next report and turns on the Enterprise share link.
+8. For each follow-up due, click **Copy follow-up email**, send it, then click **Mark followed up**.
+9. Found a city, county or school bid? Add it under **Opportunities → Add a listing**. It's included in everyone's matching.
+
+## Get found on Google (free, about 15 minutes, then a few days for verification)
+
+1. Go to business.google.com and sign in with revantagekc@gmail.com.
+2. Add your business:
+   - name: **Revantage KC**
+   - category: **Business management consultant** or **Consultant**
+3. Choose **"I deliver goods and services to my customers"** and add the Kansas City metro as your service area. That keeps your home address hidden.
+4. Add your phone number and website: `https://revantagekc.netlify.app`.
+5. Complete Google's verification, usually a video or a phone call.
+6. Add a short description, your photo or logo, and ask your first happy customers for a review.
 
 ## Later
 
@@ -87,6 +127,3 @@ ADMIN_PASSWORD=dev SESSION_SECRET=dev RKC_SAM_FIXTURE=dev/sam-fixture.json SAM_A
 
 The last command starts a local copy on http://localhost:8888, using sample SAM.gov data and storage in `dev/.store/`.
 
-## Optional setting
-
-- `SITE_URL`: your site's address, for example `https://revantagekc.com`. Report emails use it for the "View contract details" links. If it's not set, the address you used to open the admin console is used instead.
