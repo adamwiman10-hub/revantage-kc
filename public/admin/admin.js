@@ -77,7 +77,8 @@ async function today() {
     [s.stripeLinks, 'Stripe checkout links on the pricing page', 'Add the three STRIPE_LINK_ values so visitors can pay'],
     [s.stripeWebhook, 'Stripe tells this console about payments and cancellations', 'Add STRIPE_WEBHOOK_SECRET so payments appear here automatically'],
     [s.portal, 'Customers can manage their own subscription', 'Add STRIPE_PORTAL_LINK so customers can update cards and cancel'],
-    [s.alerts, 'You get an email for every new request', 'Add RESEND_API_KEY to get an email for every free search'],
+    [s.gmail, 'Reports and alerts send from your Gmail', 'Add GMAIL_APP_PASSWORD to send reports and get an email for every free search'],
+    ...(s.gmail ? [] : [[s.alerts, 'You get an email for every new request', '']]).filter(([ok]) => ok),
     [s.phone, 'Your phone number appears in reports', 'Add CONTACT_PHONE to show your number in reports'],
   ];
   const followups = cus.rows.filter((c) => !PLAN[c.plan] && ['lead', 'profile-only'].includes(c.status) && c.lastReportAt && !c.followedUpAt && Date.now() - new Date(c.lastReportAt) >= 3 * 86400e3);
@@ -97,7 +98,7 @@ async function today() {
       ${(() => { const leads = fresh.filter((r) => r.kind.startsWith('free-search')); return leads.length ? `<ul class="list">${leads.map((r) => `<li><div class="row between"><div><h3>${esc(r.fields.business_name)}</h3><p class="meta">${esc(r.fields.contact_name)} · ${esc((INDUSTRY[r.fields.industry] || INDUSTRY_OLD[r.fields.industry]) || r.fields.industry)} · ${esc(r.fields.city)}, ${esc(r.fields.state)} · ${esc(fmt(r.created, true))}</p></div><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(r.email)}">Find matches</a></div></li>`).join('')}</ul>` : '<div class="empty"><p>No new free-search requests.</p></div>'; })()}
       <h2>Follow-ups due</h2>
       <p class="sub">Free-sample leads who got their report 3 or more days ago and have not subscribed.</p>
-      ${followups.length ? `<ul class="list">${followups.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(c.profile.contact_name || '')} · ${esc(c.email)} · sample sent ${esc(ago(c.lastReportAt))}</p></div><div class="row"><button class="btn btn-secondary btn-sm" data-copyfu="${esc(c.email)}">Copy follow-up email</button><button class="btn btn-primary btn-sm" data-fu="${esc(c.email)}">Mark followed up</button></div></div></li>`).join('')}</ul>` : '<div class="empty"><p>No follow-ups due.</p></div>'}
+      ${followups.length ? `<ul class="list">${followups.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(c.profile.contact_name || '')} · ${esc(c.email)} · sample sent ${esc(ago(c.lastReportAt))}</p></div><div class="row">${s.gmail ? `<button class="btn btn-primary btn-sm" data-sendfu="${esc(c.email)}">Send follow-up</button><button class="btn btn-secondary btn-sm" data-fu="${esc(c.email)}">I followed up another way</button>` : `<button class="btn btn-secondary btn-sm" data-copyfu="${esc(c.email)}">Copy follow-up email</button><button class="btn btn-primary btn-sm" data-fu="${esc(c.email)}">Mark followed up</button>`}</div></div></li>`).join('')}</ul>` : '<div class="empty"><p>No follow-ups due.</p></div>'}
     </section>
     <aside>
       <section class="panel"><h2>Setup</h2><ul class="plain setup">${setup.map(([ok, y, n]) => `<li class="${ok ? '' : 'no'}">${esc(ok ? y : n)}</li>`).join('')}</ul>
@@ -105,12 +106,16 @@ async function today() {
       ${me.daily ? `<p class="hint">Daily federal update ${esc(fmt(me.daily.at, true))}: ${me.daily.ok ? `${esc(me.daily.count)} open listings` : `<span class="err">${esc(me.daily.error)}</span>`}</p>` : ''}</section>
     </aside>
   </div>`;
+  const fuSubject = 'Any of those contracts worth a bid?';
+  const fuText = (c) => { const first = (c.profile.contact_name || '').trim().split(/\s+/)[0] || 'there'; const biz = c.profile.business_name || 'your business'; return `Hi ${first},\n\nA few days ago I sent you a free list of government contracts that fit ${biz}. Did any of them look worth bidding on?\n\nIf you would like matches like these sent to you every week, checked by hand the same way, plans start at $49 a month:\n${me.site}/pricing.html\n${me.offer ? `\n${me.offer}\n` : ''}\nHappy to answer any questions about the contracts or how bidding works. Just reply to this email.\n\n${me.sender}\nRevantage KC`; };
   main.querySelectorAll('[data-copyfu]').forEach((b) => b.addEventListener('click', async () => {
     const c = followups.find((x) => x.email === b.dataset.copyfu);
-    const first = (c.profile.contact_name || '').trim().split(/\s+/)[0] || 'there';
-    const biz = c.profile.business_name || 'your business';
-    const msg = `To: ${c.email}\nSubject: Any of those contracts worth a bid?\n\nHi ${first},\n\nA few days ago I sent you a free list of government contracts that fit ${biz}. Did any of them look worth bidding on?\n\nIf you would like matches like these sent to you every week, checked by hand the same way, plans start at $49 a month:\n${me.site}/pricing.html\n${me.offer ? `\n${me.offer}\n` : ''}\nHappy to answer any questions about the contracts or how bidding works. Just reply to this email.\n\n${me.sender}\nRevantage KC`;
-    try { await navigator.clipboard.writeText(msg); toast('Follow-up email copied. Paste it into a new email.'); } catch { toast('Copy was blocked by the browser.', true); }
+    try { await navigator.clipboard.writeText(`To: ${c.email}\nSubject: ${fuSubject}\n\n${fuText(c)}`); toast('Follow-up email copied. Paste it into a new email.'); } catch { toast('Copy was blocked by the browser.', true); }
+  }));
+  main.querySelectorAll('[data-sendfu]').forEach((b) => b.addEventListener('click', async () => {
+    const c = followups.find((x) => x.email === b.dataset.sendfu);
+    if (!confirm(`Send this follow-up to ${c.email}?\n\nSubject: ${fuSubject}\n\n${fuText(c)}`)) return;
+    b.disabled = true; try { await api('followup', { method: 'POST', body: { email: c.email, send: true, subject: fuSubject, text: fuText(c) } }); toast('Follow-up sent from your Gmail.'); today(); } catch (e) { toast(e.message, true); b.disabled = false; }
   }));
   main.querySelectorAll('[data-fu]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true; try { await api('followup', { method: 'POST', body: { email: b.dataset.fu } }); toast('Marked as followed up.'); today(); } catch (e) { toast(e.message, true); b.disabled = false; }
@@ -222,20 +227,28 @@ async function buildReport(c, ids, intro, titles, notes, shareToken) {
     <iframe class="report-frame" title="Report preview" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
     <div class="sticky-bar row between"><div class="row">
       <button class="btn btn-secondary" id="redo">Update preview</button>
-      <button class="btn btn-secondary" id="copy">Copy for email</button>
-      <button class="btn btn-secondary" id="copytxt">Copy as plain text</button></div>
-      <button class="btn btn-primary" id="sent">Mark as sent</button></div>
-    <p class="hint">Copy the report, paste it into a new email to ${esc(rep.recipients.join(', '))}, send it, then press Mark as sent so the next report date is set.</p>`;
+      <button class="btn btn-secondary" id="gmail">Copy and open Gmail</button>
+      ${rep.canSend ? '<button class="btn btn-secondary" id="sent">I sent it myself</button>' : '<button class="btn btn-secondary" id="copytxt">Copy as plain text</button>'}</div>
+      ${rep.canSend ? `<button class="btn btn-primary" id="send">Send email</button>` : '<button class="btn btn-primary" id="sent">Mark as sent</button>'}</div>
+    <p class="hint">${rep.canSend ? `Send email delivers this report from your Gmail to ${esc(rep.recipients.join(', '))} and schedules the next one. Press Update preview first if you changed anything.` : `Press Copy and open Gmail, paste into the new email, send it, then press Mark as sent. To send with one click, add GMAIL_APP_PASSWORD in Netlify (see SETUP.md).`}</p>`;
   box.querySelector('iframe').srcdoc = `<!doctype html><meta charset="utf-8"><body style="margin:16px">${rep.html}</body>`;
   $('#rep-h').focus();
   const sums = () => Object.fromEntries([...box.querySelectorAll('[data-sum]')].map((el) => [el.dataset.sum, el.value]));
   $('#redo').addEventListener('click', () => buildReport(c, ids, $('#intro').value, titles, sums(), rep.shareToken));
   $('#copyto').addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.recipients.join(', ')); toast('Addresses copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
-  $('#copy').addEventListener('click', async () => {
-    try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rep.html], { type: 'text/html' }), 'text/plain': new Blob([rep.text], { type: 'text/plain' }) })]); toast('Copied. Paste it into your email.'); }
+  $('#gmail').addEventListener('click', async () => {
+    // Open the draft first, while the click still counts as the user's action, then copy.
+    const w = window.open(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(rep.recipients[0])}${rep.recipients.length > 1 ? `&cc=${encodeURIComponent(rep.recipients.slice(1).join(','))}` : ''}&su=${encodeURIComponent(rep.subject)}`, '_blank', 'noopener');
+    try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rep.html], { type: 'text/html' }), 'text/plain': new Blob([rep.text], { type: 'text/plain' }) })]); toast('Report copied. Paste it into the Gmail draft.'); }
     catch { try { await navigator.clipboard.writeText(rep.text); toast('Copied as plain text (this browser blocked the formatted copy).'); } catch { toast('Copy was blocked by the browser.', true); } }
   });
-  $('#copytxt').addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.text); toast('Plain text copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
+  $('#copytxt')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.text); toast('Plain text copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
+  $('#send')?.addEventListener('click', async (e) => {
+    if (!confirm(`Send this report to ${rep.recipients.join(', ')}?\n\nSubject: ${rep.subject}`)) return;
+    e.target.disabled = true; e.target.textContent = 'Sending…';
+    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, send: true } }); toast(`Report sent to ${rep.recipients.join(', ')}.`); customer(c.email); }
+    catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Send email'; }
+  });
   $('#sent').addEventListener('click', async (e) => {
     e.target.disabled = true;
     try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, save: true } }); toast('Saved. Next report date updated.'); customer(c.email); }

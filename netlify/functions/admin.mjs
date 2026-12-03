@@ -5,6 +5,7 @@ import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normE
 import { rank } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
 import { buildReport } from '../lib/report.mjs';
+import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_');
 const fails = new Map(); // simple in-memory brake on password guessing
@@ -44,7 +45,7 @@ export default async (req) => {
         setup: {
           sam: !!process.env.SAM_API_KEY, stripeWebhook: !!process.env.STRIPE_WEBHOOK_SECRET,
           stripeLinks: ['STRIPE_LINK_STARTER', 'STRIPE_LINK_PROFESSIONAL', 'STRIPE_LINK_ENTERPRISE'].every((k) => process.env[k]),
-          portal: !!process.env.STRIPE_PORTAL_LINK, phone: !!process.env.CONTACT_PHONE, alerts: !!process.env.RESEND_API_KEY, states: process.env.SAM_STATES || 'MO,KS',
+          portal: !!process.env.STRIPE_PORTAL_LINK, phone: !!process.env.CONTACT_PHONE, alerts: !!process.env.RESEND_API_KEY || canSendGmail(), gmail: canSendGmail(), states: process.env.SAM_STATES || 'MO,KS',
         },
         federal: { count: fed.items?.length || 0, fetchedAt: fed.fetchedAt || null, requests: fed.requests || {} },
         daily: await store.get('log:sam-daily'),
@@ -170,15 +171,20 @@ export default async (req) => {
         portalUrl: process.env.STRIPE_PORTAL_LINK || '',
         sender: { name: process.env.SENDER_NAME || 'Adam', phone: process.env.CONTACT_PHONE || '', email: process.env.CONTACT_EMAIL || 'revantagekc@gmail.com' },
       });
+      const team = String(c.profile?.team || '').split(/[\s,;]+/).filter((e) => validEmail(normEmail(e))).map(normEmail).slice(0, 10);
+      const recipients = c.plan === 'enterprise' ? [c.email, ...team.filter((e) => e !== c.email)] : [c.email];
+      if (b.send) {
+        await sendGmail({ to: recipients[0], cc: recipients.slice(1), subject: rep.subject, html: rep.html, text: rep.text });
+        b.save = true;
+      }
       if (b.save) {
         const at = new Date().toISOString();
         await store.set(`report:${c.email}:${at}`, { at, oppIds: [...ids], count: picked.length, subject: rep.subject, html: rep.html, share: shareToken });
         await store.set(`share:${shareToken}`, { at, email: c.email, subject: rep.subject, html: rep.html });
-        await upsertCustomer(c.email, { lastReportAt: at, event: `Report sent with ${picked.length} match${picked.length === 1 ? '' : 'es'}` });
+        await upsertCustomer(c.email, { lastReportAt: at, event: `Report ${b.send ? 'emailed' : 'sent'} with ${picked.length} match${picked.length === 1 ? '' : 'es'}${b.send ? ` to ${recipients.join(', ')}` : ''}` });
       }
       const summaries = Object.fromEntries(picked.map((r) => [r.opp.id, notes[r.opp.id] || '']));
-      const team = String(c.profile?.team || '').split(/[\s,;]+/).filter((e) => e.includes('@')).slice(0, 10);
-      return json({ ...rep, shareToken, summaries, recipients: c.plan === 'enterprise' ? [c.email, ...team] : [c.email] });
+      return json({ ...rep, shareToken, summaries, recipients, canSend: canSendGmail(), sent: !!b.send });
     }
 
     /* ---- free-search follow-ups ---- */
@@ -186,7 +192,12 @@ export default async (req) => {
       const b = await body(req);
       const c = await store.get(`cust:${normEmail(b.email)}`);
       if (!c) return json({ error: 'Not found' }, 404);
-      return json({ customer: await upsertCustomer(c.email, { followedUpAt: b.undo ? null : new Date().toISOString(), event: b.undo ? 'Follow-up unmarked' : 'Followed up after free sample' }) });
+      if (b.send) {
+        const subject = String(b.subject || '').slice(0, 200), text = String(b.text || '').slice(0, 5000);
+        if (!subject || !text) return json({ error: 'The follow-up email is empty.' }, 400);
+        await sendGmail({ to: c.email, subject, text, html: `<div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:1.55;color:#1e293b;white-space:pre-wrap">${text.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]))}</div>` });
+      }
+      return json({ customer: await upsertCustomer(c.email, { followedUpAt: b.undo ? null : new Date().toISOString(), event: b.undo ? 'Follow-up unmarked' : b.send ? 'Follow-up emailed after free sample' : 'Followed up after free sample' }) });
     }
     return json({ error: 'Not found' }, 404);
   } catch (e) {

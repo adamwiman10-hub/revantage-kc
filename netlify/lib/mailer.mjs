@@ -1,0 +1,26 @@
+// Sends email from the business Gmail account using a Google App Password
+// (GMAIL_APP_PASSWORD). No domain of your own is needed. Messages show up in
+// that Gmail's Sent folder, and replies come back to it.
+import nodemailer from 'nodemailer';
+
+export const gmailUser = () => (process.env.GMAIL_USER || process.env.CONTACT_EMAIL || 'revantagekc@gmail.com').trim();
+export const canSendGmail = () => !!process.env.GMAIL_APP_PASSWORD;
+
+let transport;
+export async function sendGmail({ to, cc = [], subject, html, text }) {
+  if (!canSendGmail()) throw new Error('Email sending is not set up yet. Add GMAIL_APP_PASSWORD in Netlify.');
+  transport ||= nodemailer.createTransport({
+    host: 'smtp.gmail.com', port: 465, secure: true,
+    auth: { user: gmailUser(), pass: process.env.GMAIL_APP_PASSWORD.replace(/\s+/g, '') },
+    connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 15000,
+  });
+  const name = `${process.env.SENDER_NAME || 'Adam'} at Revantage KC`.replace(/["\r\n]/g, '');
+  try {
+    const info = await transport.sendMail({ from: { name, address: gmailUser() }, to, cc, subject: String(subject).replace(/[\r\n]+/g, ' '), html, text });
+    return { id: info.messageId, accepted: info.accepted };
+  } catch (e) {
+    transport = null;
+    if (/Invalid login|535|Username and Password not accepted/i.test(e.message)) throw new Error('Gmail rejected the app password. Create a new one and update GMAIL_APP_PASSWORD in Netlify.');
+    throw new Error(`Gmail could not send the email: ${e.message}`);
+  }
+}

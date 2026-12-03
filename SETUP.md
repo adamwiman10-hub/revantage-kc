@@ -57,15 +57,25 @@ Listings update every morning by themselves. You can also press **Update now** u
    Copy the **signing secret** (it starts with `whsec_`) and add it as `STRIPE_WEBHOOK_SECRET`.
 7. Redeploy. Test with Stripe's test mode first, using card number 4242 4242 4242 4242, before switching to live.
 
-## 5. Get an email for every new request (about 5 minutes, free)
+## 5. Send reports and get alerts from your Gmail (about 5 minutes, free)
 
-This sends an alert to revantagekc@gmail.com whenever someone requests a free search, fills in their customer profile, sends a message or pays. You don't need your own domain.
+One setting turns on two things:
+- a **Send email** button that delivers reports straight from revantagekc@gmail.com
+- an email alert to you for every free search, profile, message and payment
 
-1. Go to resend.com and **sign up using revantagekc@gmail.com**. It must be that address: without your own domain, Resend only delivers to the email you signed up with.
-2. Go to **API Keys → Create API key**. Name it "Revantage alerts", choose **Sending access**, and click **Add**.
-3. Copy the key (it starts with `re_`). Don't send it to anyone.
-4. In Netlify, add it as `RESEND_API_KEY`, then redeploy.
-5. Test it: submit the free search form on your site with your own details. The alert should arrive within a minute. If it's not in your inbox, check Spam and mark it "Not spam".
+1. Sign in to revantagekc@gmail.com, then go to **myaccount.google.com → Security**.
+2. Turn on **2-Step Verification** if it's off. Google requires it for app passwords.
+3. Go to **myaccount.google.com/apppasswords**, or search "App passwords" in the account settings.
+4. Type a name like **Revantage site** and click **Create**.
+5. Google shows a 16-letter code. Copy it. Don't send it to anyone.
+6. In Netlify, add it as `GMAIL_APP_PASSWORD`, then redeploy.
+7. Test it: submit the free search form with your own details. An alert should arrive within a minute. If it's not in your inbox, check Spam.
+
+Reports you send appear in your Gmail **Sent** folder, and customer replies come back to the same inbox. Gmail allows about 500 emails a day.
+
+If you ever change the Gmail password, Google cancels app passwords. Create a new one and update it in Netlify.
+
+*Alternative for alerts only:* add a Resend key as `RESEND_API_KEY`, created at resend.com with an account signed up under revantagekc@gmail.com.
 
 ## 6. Optional settings
 
@@ -90,10 +100,10 @@ This sends an alert to revantagekc@gmail.com whenever someone requests a free se
    - **Enterprise:** everything in Professional, plus contracts grouped by state, their team list and a link to view or download the report as a PDF
    - **No plan yet (free search):** a free sample that ends with a link to the plans
 5. Open **Contract summaries** and write a sentence or two about each job in plain English. Each summary is saved with the contract, so you write it once and it's reused for every customer.
-6. Click **Update preview**, then **Copy addresses** and **Copy for email**. Paste both into a new email and send it.
-7. Click **Mark as sent**. That schedules the next report and turns on the Enterprise share link.
-8. For each follow-up due, click **Copy follow-up email**, send it, then click **Mark followed up**.
-9. Found a city, county or school bid? Add it under **Opportunities → Add a listing**. It's included in everyone's matching.
+6. Click **Update preview**, then **Send email**. The report goes out from your Gmail, the next report is scheduled and the Enterprise share link turns on.
+   - No Gmail app password yet? Click **Copy and open Gmail**, paste into the draft, send it, then click **Mark as sent**.
+7. For each follow-up due, click **Send follow-up**.
+8. Found a city, county or school bid? Add it under **Opportunities → Add a listing**. It's included in everyone's matching.
 
 ## Get found on Google (free, about 15 minutes, then a few days for verification)
 
