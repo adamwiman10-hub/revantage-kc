@@ -1,0 +1,10 @@
+// Public settings the site needs in the browser: the Stripe checkout links.
+export default async () => new Response(JSON.stringify({
+  stripe: {
+    starter: process.env.STRIPE_LINK_STARTER || '',
+    professional: process.env.STRIPE_LINK_PROFESSIONAL || '',
+    enterprise: process.env.STRIPE_LINK_ENTERPRISE || '',
+    portal: process.env.STRIPE_PORTAL_LINK || '',
+  },
+}), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' } });
+export const config = { path: '/api/config' };

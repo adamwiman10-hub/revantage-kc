@@ -1,0 +1,52 @@
+// Receives every form on the public site, saves it, and sends the visitor on.
+import { db, id, normEmail, validEmail, upsertCustomer, redirect, htmlPage, esc, PROFILE_FIELDS } from '../lib/core.mjs';
+
+const FORMS = {
+  'free-search':        { to: '/free-search-thanks.html', label: 'Free contract search', required: ['contact_name', 'business_name', 'email', 'industry', 'services', 'city', 'state'] },
+  'free-search-quick':  { to: '/free-search-thanks.html', label: 'Free contract search (short form)', required: ['contact_name', 'business_name', 'email', 'industry', 'services', 'city', 'state'] },
+  'subscriber-profile': { to: '/received.html?profile', label: 'Subscriber profile', required: ['contact_name', 'business_name', 'email', 'industry', 'services', 'city', 'state'] },
+  contact:              { to: '/received.html', label: 'Contact message', required: ['name', 'email', 'subject', 'message'] },
+};
+const NAMES = { contact_name: 'Your name', business_name: 'Business name', email: 'Email', industry: 'Main industry', services: 'What your business does', city: 'Business city', state: 'State', name: 'Your name', subject: 'Subject', message: 'Message' };
+
+export default async (req) => {
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
+  let fd;
+  try { fd = await req.formData(); } catch { return htmlPage('Something went wrong', '<h1>We could not read that form</h1><p><a href="javascript:history.back()">Go back</a> and try again.</p>', 400); }
+  const kind = String(fd.get('form-name') || '');
+  const form = FORMS[kind];
+  if (!form) return htmlPage('Unknown form', '<h1>Unknown form</h1><p><a href="/">Back to the home page</a></p>', 400);
+  if (String(fd.get('company_fax') || '').trim()) return redirect(form.to); // spam trap: pretend it worked
+
+  const fields = {};
+  for (const [k, v] of fd) {
+    if (typeof v !== 'string' || ['form-name', 'company_fax', 'form'].includes(k)) continue;
+    const val = v.trim().slice(0, k === 'message' || k === 'notes' || k === 'services' ? 4000 : 400);
+    if (k === 'certifications') (fields.certifications ||= []).push(val.slice(0, 20));
+    else if (val) fields[k] = val;
+  }
+  fields.email = normEmail(fields.email);
+  const missing = form.required.filter((k) => !fields[k]);
+  if (fields.email && !validEmail(fields.email)) missing.push('email');
+  if (missing.length) {
+    return htmlPage('Please check the form', `<h1>A few details are missing</h1><p>Please go back and fill in:</p><ul>${[...new Set(missing)].map((k) => `<li>${esc(NAMES[k] || k)}${k === 'email' && fields.email ? ' (that address does not look right)' : ''}</li>`).join('')}</ul><p><a class="btn btn-primary" href="javascript:history.back()">Go back to the form</a></p>`, 422);
+  }
+
+  const sub = { id: id(), kind, label: form.label, created: new Date().toISOString(), status: 'new', email: fields.email, fields };
+  await db().set(`sub:${sub.id}`, sub);
+
+  if (kind !== 'contact') {
+    const profile = {};
+    for (const k of PROFILE_FIELDS) if (fields[k] != null) profile[k] = fields[k];
+    if (kind === 'free-search' || kind === 'free-search-quick') profile.certifications ||= [];
+    const cur = await db().get(`cust:${fields.email}`);
+    await upsertCustomer(fields.email, {
+      profile,
+      marketing: fields.marketing === '1' || cur?.marketing || false,
+      ...(cur ? {} : { status: kind === 'subscriber-profile' ? 'profile-only' : 'lead' }),
+      event: `${form.label} received`,
+    });
+  }
+  return redirect(form.to);
+};
+export const config = { path: '/api/submit' };

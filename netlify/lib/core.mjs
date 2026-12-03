@@ -1,0 +1,110 @@
+// Shared helpers: storage, responses, admin sessions, customers.
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { getStore } from '@netlify/blobs';
+
+/* ---------- storage ----------
+   On Netlify this uses Netlify Blobs (built in, nothing to set up).
+   Locally, set RKC_LOCAL_STORE to a folder and JSON files are used instead. */
+function localStore(dir) {
+  const file = (k) => path.join(dir, encodeURIComponent(k) + '.json');
+  return {
+    async get(k) { try { return JSON.parse(await fs.readFile(file(k), 'utf8')); } catch { return null; } },
+    async set(k, v) { await fs.mkdir(dir, { recursive: true }); await fs.writeFile(file(k), JSON.stringify(v)); },
+    async del(k) { await fs.rm(file(k), { force: true }); },
+    async keys(prefix) {
+      try { return (await fs.readdir(dir)).map((f) => decodeURIComponent(f.replace(/\.json$/, ''))).filter((k) => k.startsWith(prefix)); }
+      catch { return []; }
+    },
+  };
+}
+function blobStore() {
+  const s = getStore({ name: 'revantage', consistency: 'strong' });
+  return {
+    get: (k) => s.get(k, { type: 'json' }),
+    set: (k, v) => s.setJSON(k, v),
+    del: (k) => s.delete(k),
+    async keys(prefix) { const { blobs } = await s.list({ prefix }); return blobs.map((b) => b.key); },
+  };
+}
+let _db;
+export function db() {
+  if (!_db) _db = process.env.RKC_LOCAL_STORE ? localStore(process.env.RKC_LOCAL_STORE) : blobStore();
+  return _db;
+}
+export async function getAll(prefix) {
+  const store = db();
+  const keys = await store.keys(prefix);
+  const rows = await Promise.all(keys.map((k) => store.get(k)));
+  return rows.filter(Boolean);
+}
+
+/* ---------- responses ---------- */
+export const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
+export const redirect = (to) => new Response(null, { status: 303, headers: { location: to } });
+export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export function htmlPage(title, body, status = 200) {
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} | Revantage KC</title><link rel="stylesheet" href="/app.css"></head><body><main id="main" class="section"><div class="mid panel">${body}</div></main></body></html>`,
+    { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
+}
+export const id = () => Date.now().toString(36) + '-' + crypto.randomBytes(4).toString('hex');
+export const normEmail = (e) => String(e || '').trim().toLowerCase();
+export const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 254;
+
+/* ---------- admin sessions ----------
+   One password (ADMIN_PASSWORD). The cookie holds an expiry signed with
+   SESSION_SECRET, so changing either value signs everyone out. */
+const SESSION_HOURS = 12;
+const key = () => `${process.env.SESSION_SECRET || ''}|${process.env.ADMIN_PASSWORD || ''}`;
+const sign = (exp) => `${exp}.${crypto.createHmac('sha256', key()).update(String(exp)).digest('base64url')}`;
+export function safeEqual(a, b) {
+  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+function cookie(req, name) {
+  const m = (req.headers.get('cookie') || '').match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+export function isAdmin(req) {
+  if (!process.env.ADMIN_PASSWORD) return false;
+  const c = cookie(req, 'rkc_admin');
+  if (!c) return false;
+  const exp = Number(c.split('.')[0]);
+  return exp > Date.now() && safeEqual(c, sign(exp));
+}
+export function sessionCookie(req) {
+  const exp = Date.now() + SESSION_HOURS * 3600e3;
+  const secure = new URL(req.url).protocol === 'https:' ? '; Secure' : '';
+  return `rkc_admin=${encodeURIComponent(sign(exp))}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}${secure}`;
+}
+export const clearCookie = 'rkc_admin=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0';
+
+/* ---------- customers ----------
+   One record per email address. Free searches, profiles and Stripe payments
+   all update the same record. */
+export const PLANS = { starter: { label: 'Starter', every: 7 }, professional: { label: 'Professional', every: 1 }, enterprise: { label: 'Enterprise', every: 1 } };
+export const PROFILE_FIELDS = ['contact_name', 'business_name', 'phone', 'website', 'industry', 'size', 'services', 'city', 'state', 'travel_radius', 'service_states', 'nationwide', 'certifications', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'naics', 'notes'];
+
+export async function upsertCustomer(email, patch) {
+  email = normEmail(email);
+  const store = db();
+  const k = `cust:${email}`;
+  const now = new Date().toISOString();
+  const cur = (await store.get(k)) || { email, created: now, plan: null, status: 'lead', profile: {}, lastReportAt: null, history: [] };
+  const next = { ...cur, ...patch, profile: { ...cur.profile, ...(patch.profile || {}) }, updated: now };
+  if (patch.event) next.history = [...(cur.history || []), { at: now, text: patch.event }].slice(-50);
+  delete next.event;
+  await store.set(k, next);
+  return next;
+}
+
+/* When is this customer's next report due? Starter weekly, others daily. */
+export function dueInfo(c, now = Date.now()) {
+  const plan = PLANS[c.plan];
+  if (!plan || !['active', 'trialing', 'past_due'].includes(c.status)) return { due: false };
+  if (!c.lastReportAt) return { due: true, reason: 'First report not sent yet' };
+  const next = new Date(c.lastReportAt).getTime() + plan.every * 86400e3 - 3 * 3600e3; // 3h grace
+  return next <= now ? { due: true, reason: plan.every === 1 ? 'Daily report due' : 'Weekly report due' } : { due: false, nextAt: new Date(next + 3 * 3600e3).toISOString() };
+}

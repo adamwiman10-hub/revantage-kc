@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome | Revantage KC</title>
+<meta name="description" content="Government contract opportunities matched to your business and reviewed by a person, with deadlines, requirements and links to the original solicitation.">
+<meta name="theme-color" content="#0f172a">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+<meta name="robots" content="noindex">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-head">
+  <div class="wrap head-row">
+    <a class="brand" href="index.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0369a1"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a>
+    <button class="menu-btn" type="button" data-menu="site-nav" aria-expanded="false" aria-controls="site-nav">Menu</button>
+    <nav id="site-nav" class="site-nav" aria-label="Main">
+      <a class="nav-link" href="how-it-works.html">How it works</a><a class="nav-link" href="industries.html">Industries</a><a class="nav-link" href="pricing.html">Pricing</a><a class="nav-link" href="about.html">About</a><a class="nav-link" href="contact.html">Contact</a>
+      <a class="btn btn-primary btn-sm" href="free-search.html">Free contract search</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<section class="band"><div class="wrap"><h1>Welcome to Revantage KC</h1><p>Your subscription is active. One last step: tell us about your business so we can start matching contracts to it.</p></div></section>
+<section class="section"><div class="mid">
+
+<div class="flash flash-ok"><strong>Payment received.</strong> Please use the same email address you used at checkout, so we can connect this profile to your subscription.</div>
+<form class="form" name="subscriber-profile" method="POST" action="/api/submit">
+<input type="hidden" name="form-name" value="subscriber-profile">
+<div class="hp" aria-hidden="true"><label>Leave this empty<input type="text" name="company_fax" tabindex="-1" autocomplete="off"></label></div>
+<fieldset><legend>Contact</legend><div class="grid-2">
+<div class="field"><label for="f-contact_name-21">Your name</label><input id="f-contact_name-21" name="contact_name" required autocomplete="name" maxlength="100"     type="text" value=""></div>
+<div class="field"><label for="f-business_name-22">Business name</label><input id="f-business_name-22" name="business_name" required autocomplete="organization" maxlength="150"     type="text" value=""></div>
+<div class="field"><label for="f-email-23">Email</label><input id="f-email-23" name="email" required autocomplete="email" maxlength="254"     type="email" value=""></div>
+</div></fieldset>
+
+<fieldset><legend>Your business</legend><div class="grid-2">
+<div class="field"><label for="f-phone-24">Phone number <span class="opt">optional</span></label><input id="f-phone-24" name="phone"  autocomplete="tel" maxlength="40"     type="tel" value=""></div>
+<div class="field"><label for="f-website-25">Business website <span class="opt">optional</span></label><input id="f-website-25" name="website"  autocomplete="url" maxlength="200" placeholder="example.com"    type="text" value=""></div>
+<div class="field"><label for="f-industry-26">Main industry</label>
+<select id="f-industry-26" name="industry" required ><option value="">Choose one</option><option value="construction" >Construction and trades</option><option value="facilities" >Janitorial and facility services</option><option value="landscaping" >Landscaping and snow removal</option><option value="it" >Information technology</option><option value="professional" >Professional and consulting services</option><option value="engineering" >Architecture and engineering</option><option value="security" >Security services</option><option value="transportation" >Transportation and logistics</option><option value="supplies" >Supplies and equipment</option><option value="food" >Food service and catering</option><option value="health" >Health and social services</option><option value="marketing" >Marketing, print and media</option><option value="environmental" >Waste and environmental services</option><option value="other" >Other</option></select>
+</div>
+<div class="field"><label for="f-size-27">Business size <span class="opt">optional</span></label>
+<select id="f-size-27" name="size"  ><option value="">Choose one</option><option value="1" >Just me</option><option value="2-10" >2 to 10 people</option><option value="11-50" >11 to 50 people</option><option value="51-200" >51 to 200 people</option><option value="200+" >More than 200 people</option></select>
+</div>
+</div>
+<div class="field"><label for="f-services-28">Services you offer</label><textarea id="f-services-28" name="services" required  maxlength="2000"   aria-describedby="f-services-28-h"  rows="3"></textarea><p class="hint" id="f-services-28-h">Use the words a buyer would use, such as &quot;commercial roofing, gutter repair&quot;.</p></div>
+</fieldset>
+<fieldset><legend>Where you work</legend><div class="grid-3">
+<div class="field"><label for="f-city-29">Business city</label><input id="f-city-29" name="city" required autocomplete="address-level2" maxlength="80"     type="text" value=""></div>
+<div class="field"><label for="f-state-30">State</label>
+<select id="f-state-30" name="state" required ><option value="">Choose</option><option value="AL" >Alabama</option><option value="AK" >Alaska</option><option value="AZ" >Arizona</option><option value="AR" >Arkansas</option><option value="CA" >California</option><option value="CO" >Colorado</option><option value="CT" >Connecticut</option><option value="DE" >Delaware</option><option value="DC" >District of Columbia</option><option value="FL" >Florida</option><option value="GA" >Georgia</option><option value="HI" >Hawaii</option><option value="ID" >Idaho</option><option value="IL" >Illinois</option><option value="IN" >Indiana</option><option value="IA" >Iowa</option><option value="KS" >Kansas</option><option value="KY" >Kentucky</option><option value="LA" >Louisiana</option><option value="ME" >Maine</option><option value="MD" >Maryland</option><option value="MA" >Massachusetts</option><option value="MI" >Michigan</option><option value="MN" >Minnesota</option><option value="MS" >Mississippi</option><option value="MO" >Missouri</option><option value="MT" >Montana</option><option value="NE" >Nebraska</option><option value="NV" >Nevada</option><option value="NH" >New Hampshire</option><option value="NJ" >New Jersey</option><option value="NM" >New Mexico</option><option value="NY" >New York</option><option value="NC" >North Carolina</option><option value="ND" >North Dakota</option><option value="OH" >Ohio</option><option value="OK" >Oklahoma</option><option value="OR" >Oregon</option><option value="PA" >Pennsylvania</option><option value="RI" >Rhode Island</option><option value="SC" >South Carolina</option><option value="SD" >South Dakota</option><option value="TN" >Tennessee</option><option value="TX" >Texas</option><option value="UT" >Utah</option><option value="VT" >Vermont</option><option value="VA" >Virginia</option><option value="WA" >Washington</option><option value="WV" >West Virginia</option><option value="WI" >Wisconsin</option><option value="WY" >Wyoming</option></select>
+</div>
+<div class="field"><label for="f-travel_radius-31">Travel radius in miles <span class="opt">optional</span></label><input id="f-travel_radius-31" name="travel_radius"   maxlength="6"  inputmode="numeric"   type="text" value=""></div>
+</div>
+<div class="field"><label for="f-service_states-32">Other states you serve <span class="opt">optional</span></label><input id="f-service_states-32" name="service_states"   maxlength="400" placeholder="KS, MO"  aria-describedby="f-service_states-32-h"  type="text" value=""><p class="hint" id="f-service_states-32-h">Two-letter codes separated by commas.</p></div>
+<label class="check"><input type="checkbox" name="nationwide" value="1"  ><span>We can take on work anywhere in the United States</span></label>
+</fieldset>
+<fieldset><legend>Qualifications</legend>
+<p class="hint">Tick only what you currently hold. This is used to screen opportunities and is not verified by us.</p>
+<div class="check-grid"><label class="check"><input type="checkbox" name="certifications" value="small"  ><span>Small business (SBA size standard)</span></label><label class="check"><input type="checkbox" name="certifications" value="sam"  ><span>Active SAM.gov registration</span></label><label class="check"><input type="checkbox" name="certifications" value="wosb"  ><span>Woman-owned small business (WOSB)</span></label><label class="check"><input type="checkbox" name="certifications" value="sdvosb"  ><span>Service-disabled veteran-owned (SDVOSB)</span></label><label class="check"><input type="checkbox" name="certifications" value="edwosb"  ><span>Economically disadvantaged woman-owned (EDWOSB)</span></label><label class="check"><input type="checkbox" name="certifications" value="iee"  ><span>Indian economic enterprise (IEE or ISBEE)</span></label><label class="check"><input type="checkbox" name="certifications" value="vosb"  ><span>Veteran-owned (VOSB)</span></label><label class="check"><input type="checkbox" name="certifications" value="8a"  ><span>SBA 8(a)</span></label><label class="check"><input type="checkbox" name="certifications" value="hubzone"  ><span>HUBZone</span></label><label class="check"><input type="checkbox" name="certifications" value="mbe"  ><span>Minority business enterprise (MBE)</span></label><label class="check"><input type="checkbox" name="certifications" value="wbe"  ><span>Women business enterprise (WBE)</span></label><label class="check"><input type="checkbox" name="certifications" value="dbe"  ><span>Disadvantaged business enterprise (DBE)</span></label><label class="check"><input type="checkbox" name="certifications" value="slbe"  ><span>Local small business (SLBE)</span></label></div>
+<div class="grid-2">
+<div class="field"><label for="f-pref_min-33">Smallest contract you want ($) <span class="opt">optional</span></label><input id="f-pref_min-33" name="pref_min"   maxlength="20"  inputmode="numeric"   type="text" value=""></div>
+<div class="field"><label for="f-pref_max-34">Largest contract you want ($) <span class="opt">optional</span></label><input id="f-pref_max-34" name="pref_max"   maxlength="20"  inputmode="numeric"   type="text" value=""></div>
+<div class="field"><label for="f-insurance_amount-35">General liability coverage ($) <span class="opt">optional</span></label><input id="f-insurance_amount-35" name="insurance_amount"   maxlength="20"  inputmode="numeric"   type="text" value=""></div>
+<div class="field"><label for="f-bonding_capacity-36">Bonding capacity ($) <span class="opt">optional</span></label><input id="f-bonding_capacity-36" name="bonding_capacity"   maxlength="20"  inputmode="numeric" aria-describedby="f-bonding_capacity-36-h"  type="text" value=""><p class="hint" id="f-bonding_capacity-36-h">Enter 0 if you cannot be bonded.</p></div>
+<div class="field"><label for="f-experience-37">Government contract experience <span class="opt">optional</span></label>
+<select id="f-experience-37" name="experience"  ><option value="">Choose one</option><option value="none" >No government contracts yet</option><option value="sub" >Subcontractor experience</option><option value="some" >A few government contracts</option><option value="extensive" >Regular government contractor</option></select>
+</div>
+<div class="field"><label for="f-naics-38">NAICS codes <span class="opt">optional</span></label><input id="f-naics-38" name="naics"   maxlength="200" placeholder="238160, 561720"  aria-describedby="f-naics-38-h"  type="text" value=""><p class="hint" id="f-naics-38-h">If you know them. They sharpen matching.</p></div>
+</div>
+
+</fieldset>
+<div class="field"><label for="f-notes-39">Anything else we should know? <span class="opt">optional</span></label><textarea id="f-notes-39" name="notes"   maxlength="2000"     rows="3"></textarea></div>
+<label class="check"><input type="checkbox" name="marketing" value="1"  ><span>Also send me occasional Revantage KC news and offers. Optional. We will ask you to confirm by email.</span></label>
+<button class="btn btn-primary btn-lg" type="submit">Send my business profile</button>
+<p class="hint">We use these details to find and screen opportunities for you. You can change them any time by replying to one of our emails. See our <a href="privacy.html">privacy policy</a>.</p>
+</form></div></section></main>
+<footer class="site-foot">
+  <div class="wrap foot-grid">
+    <div><a class="brand" href="index.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0369a1"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a><p>Government contract discovery and bid assistance for businesses in Kansas City and beyond.</p></div>
+    <div><h2>Product</h2><a href="how-it-works.html">How it works</a><a href="industries.html">Industries</a><a href="pricing.html">Pricing</a><a href="free-search.html">Free contract search</a></div>
+    <div><h2>Company</h2><a href="about.html">About</a><a href="contact.html">Contact</a><a href="pricing.html#manage">Manage your subscription</a></div>
+    <div><h2>Reach us</h2><a href="mailto:revantagekc@gmail.com">revantagekc@gmail.com</a><span>Kansas City</span><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of service</a></div>
+  </div>
+  <div class="wrap fine"><p>Revantage KC is a private company. It is not a government agency and is not affiliated with SAM.gov or any listed agency. Always confirm requirements in the original solicitation.</p><p>© 2026 Revantage KC</p></div>
+</footer>
+</body>
+</html>

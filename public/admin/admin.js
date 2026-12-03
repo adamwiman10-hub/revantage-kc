@@ -1,0 +1,337 @@
+{
+const $ = (s, el = document) => el.querySelector(s);
+const main = $('#main');
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (iso, time) => iso ? new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric', ...(time ? { hour: 'numeric', minute: '2-digit' } : {}) }) : '—';
+const ago = (iso) => { if (!iso) return 'never'; const d = Math.round((Date.now() - new Date(iso)) / 86400e3); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
+const PLAN = { starter: 'Starter', professional: 'Professional', enterprise: 'Enterprise' };
+const STATUS = { active: ['Active', 'chip-good'], trialing: ['Trial', 'chip-good'], past_due: ['Payment failed', 'chip-bad'], canceled: ['Canceled', 'chip-neutral'], lead: ['Free-search lead', 'chip-info'], 'profile-only': ['Profile, no payment yet', 'chip-warn'], paused: ['Paused', 'chip-neutral'], incomplete: ['Payment incomplete', 'chip-warn'], unpaid: ['Unpaid', 'chip-bad'] };
+const INDUSTRY = { construction: 'Construction and trades', facilities: 'Janitorial and facility services', landscaping: 'Landscaping and snow removal', it: 'Information technology', professional: 'Professional and consulting', engineering: 'Architecture and engineering', security: 'Security services', transportation: 'Transportation and logistics', supplies: 'Supplies and equipment', food: 'Food service and catering', health: 'Health and social services', marketing: 'Marketing, print and media', environmental: 'Waste and environmental', other: 'Other' };
+const CERTS = { small: 'Small business', sam: 'Active SAM.gov registration', wosb: 'WOSB', sdvosb: 'SDVOSB', edwosb: 'EDWOSB', iee: 'IEE / ISBEE', vosb: 'Veteran-owned', '8a': 'SBA 8(a)', hubzone: 'HUBZone', mbe: 'MBE', wbe: 'WBE', dbe: 'DBE', slbe: 'Local small business' };
+const statusChip = (s) => { const [t, c] = STATUS[s] || [s || 'Unknown', 'chip-neutral']; return `<span class="chip ${c}">${esc(t)}</span>`; };
+
+let toastT;
+function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'toast on' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => (t.className = 'toast'), 4200); }
+
+async function api(path, opts = {}) {
+  const r = await fetch('/api/admin/' + path, { method: opts.method || 'GET', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
+  let data = {}; try { data = await r.json(); } catch {}
+  if (r.status === 401 && path !== 'login') { showLogin(); throw new Error('Signed out'); }
+  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+  return data;
+}
+
+/* ---------- sign in ---------- */
+function showLogin() { $('#app').hidden = true; $('#login').hidden = false; $('#pw').focus(); }
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#login-err').textContent = '';
+  const b = e.submitter; b.disabled = true;
+  try { await api('login', { method: 'POST', body: { password: $('#pw').value } }); $('#pw').value = ''; start(); }
+  catch (err) { $('#login-err').textContent = err.message; }
+  b.disabled = false;
+});
+$('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
+
+/* ---------- routing ---------- */
+const views = { today, inbox, customers, opportunities };
+async function route() {
+  const h = decodeURIComponent(location.hash.slice(1)) || 'today';
+  const [name, arg] = h.split(':');
+  for (const a of document.querySelectorAll('[data-nav]')) a.toggleAttribute('aria-current', a.dataset.nav === (name === 'customer' ? 'customers' : name));
+  $('#side-nav').classList.remove('open');
+  main.innerHTML = '<p class="muted">Loading…</p>';
+  try { if (name === 'customer') await customer(arg); else await (views[name] || today)(); }
+  catch (err) { if (err.message !== 'Signed out') main.innerHTML = `<div class="flash flash-error">${esc(err.message)}</div>`; }
+  main.focus({ preventScroll: true });
+  badges();
+}
+window.addEventListener('hashchange', route);
+
+async function badges() {
+  try {
+    const [inb, cus] = await Promise.all([api('inbox'), api('customers')]);
+    const n = inb.rows.filter((r) => r.status === 'new').length, d = cus.rows.filter((c) => c.due.due).length;
+    const set = (el, v) => { el.hidden = !v; el.textContent = v; };
+    set($('#n-inbox'), n); set($('#n-due'), d);
+  } catch {}
+}
+
+async function start() {
+  try { await api('me'); } catch { return; }
+  $('#login').hidden = true; $('#app').hidden = false;
+  route();
+}
+
+/* ---------- Today ---------- */
+async function today() {
+  const [me, cus, inb] = await Promise.all([api('me'), api('customers'), api('inbox')]);
+  const due = cus.rows.filter((c) => c.due.due);
+  const active = cus.rows.filter((c) => ['active', 'trialing', 'past_due'].includes(c.status));
+  const fresh = inb.rows.filter((r) => r.status === 'new');
+  const s = me.setup;
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const setup = [
+    [s.sam, 'SAM.gov key added, so federal listings load automatically', 'Add SAM_API_KEY to pull federal listings'],
+    [s.stripeLinks, 'Stripe checkout links on the pricing page', 'Add the three STRIPE_LINK_ values so visitors can pay'],
+    [s.stripeWebhook, 'Stripe tells this console about payments and cancellations', 'Add STRIPE_WEBHOOK_SECRET so payments appear here automatically'],
+    [s.portal, 'Customers can manage their own subscription', 'Add STRIPE_PORTAL_LINK so customers can update cards and cancel'],
+  ];
+  main.innerHTML = `
+  <div class="page-head"><h1>Today</h1><p class="muted">${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p></div>
+  <div class="stats">
+    <div class="stat"><span>Reports due</span><strong>${due.length}</strong><small>Starter weekly, other plans daily</small></div>
+    <div class="stat"><span>New in inbox</span><strong>${fresh.length}</strong><small>Free searches, profiles, messages</small></div>
+    <div class="stat"><span>Paying customers</span><strong>${active.length}</strong><small>${esc(Object.entries(PLAN).map(([k, v]) => `${active.filter((c) => c.plan === k).length} ${v}`).join(' · '))}</small></div>
+    <div class="stat"><span>Federal listings</span><strong>${me.federal.count}</strong><small>Updated ${esc(ago(me.federal.fetchedAt))}</small></div>
+  </div>
+  <div class="two-col">
+    <section><h2>Reports to send</h2>
+      ${due.length ? `<ul class="list">${due.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(PLAN[c.plan] || c.plan || 'No plan')} · last report ${esc(ago(c.lastReportAt))} · ${esc(c.due.reason)}</p></div><a class="btn btn-primary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Prepare report</a></div></li>`).join('')}</ul>`
+        : `<div class="empty"><p>No reports due right now.</p></div>`}
+      <h2>Free searches waiting</h2>
+      ${(() => { const leads = fresh.filter((r) => r.kind.startsWith('free-search')); return leads.length ? `<ul class="list">${leads.map((r) => `<li><div class="row between"><div><h3>${esc(r.fields.business_name)}</h3><p class="meta">${esc(r.fields.contact_name)} · ${esc(INDUSTRY[r.fields.industry] || r.fields.industry)} · ${esc(r.fields.city)}, ${esc(r.fields.state)} · ${esc(fmt(r.created, true))}</p></div><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(r.email)}">Find matches</a></div></li>`).join('')}</ul>` : '<div class="empty"><p>No new free-search requests.</p></div>'; })()}
+    </section>
+    <aside>
+      <section class="panel"><h2>Setup</h2><ul class="plain setup">${setup.map(([ok, y, n]) => `<li class="${ok ? '' : 'no'}">${esc(ok ? y : n)}</li>`).join('')}</ul>
+      <p class="hint">Federal states: ${esc(s.states)}. SAM.gov requests today: ${esc(me.federal.requests[todayKey] || 0)}.</p>
+      ${me.daily ? `<p class="hint">Daily federal update ${esc(fmt(me.daily.at, true))}: ${me.daily.ok ? `${esc(me.daily.count)} open listings` : `<span class="err">${esc(me.daily.error)}</span>`}</p>` : ''}</section>
+    </aside>
+  </div>`;
+}
+
+/* ---------- Inbox ---------- */
+const LABEL = { contact_name: 'Name', business_name: 'Business', name: 'Name', email: 'Email', phone: 'Phone', website: 'Website', industry: 'Industry', size: 'Size', services: 'Services', city: 'City', state: 'State', travel_radius: 'Travel radius (mi)', service_states: 'Other states', nationwide: 'Nationwide', certifications: 'Certifications', pref_min: 'Smallest contract', pref_max: 'Largest contract', insurance_amount: 'Liability coverage', bonding_capacity: 'Bonding capacity', experience: 'Experience', naics: 'NAICS', notes: 'Notes', subject: 'Subject', message: 'Message', marketing: 'News opt-in', plan: 'Plan', amount: 'Amount ($/mo)', contact: 'Prefers' };
+const show = (k, v) => k === 'industry' ? INDUSTRY[v] || v : k === 'certifications' ? [].concat(v).map((c) => CERTS[c] || c).join(', ') || 'None' : k === 'marketing' || k === 'nationwide' ? 'Yes' : v;
+let inboxFilter = 'new';
+async function inbox() {
+  const { rows } = await api('inbox');
+  const list = rows.filter((r) => inboxFilter === 'all' || r.status === 'new');
+  main.innerHTML = `
+  <div class="page-head"><h1>Inbox</h1></div>
+  <div class="tabs"><a href="#inbox" data-f="new" ${inboxFilter === 'new' ? 'aria-current="page"' : ''}>New (${rows.filter((r) => r.status === 'new').length})</a><a href="#inbox" data-f="all" ${inboxFilter === 'all' ? 'aria-current="page"' : ''}>Everything (${rows.length})</a></div>
+  ${list.length ? `<ul class="list">${list.map((r) => `<li class="${r.status === 'done' ? 'done' : ''}">
+    <div class="row between"><div><h3>${esc(r.label)}${r.fields.business_name ? `: ${esc(r.fields.business_name)}` : ''}</h3><p class="meta">${esc(fmt(r.created, true))} · ${esc(r.email)}</p></div>
+    <div class="row">${r.kind !== 'contact' ? `<a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(r.email)}">Open customer</a>` : `<a class="btn btn-secondary btn-sm" href="mailto:${esc(r.email)}">Reply by email</a>`}
+    <button class="btn btn-sm ${r.status === 'new' ? 'btn-primary' : 'btn-secondary'}" data-mark="${esc(r.id)}" data-to="${r.status === 'new' ? 'done' : 'new'}">${r.status === 'new' ? 'Mark done' : 'Mark as new'}</button></div></div>
+    <details><summary>Details</summary><dl class="kv">${Object.entries(r.fields).filter(([k]) => k !== 'email').map(([k, v]) => `<dt>${esc(LABEL[k] || k)}</dt><dd>${esc(show(k, v))}</dd>`).join('')}</dl></details></li>`).join('')}</ul>`
+    : `<div class="empty"><p>${inboxFilter === 'new' ? 'Nothing new. Form submissions from the website appear here.' : 'No submissions yet.'}</p></div>`}`;
+  main.querySelectorAll('[data-f]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); inboxFilter = a.dataset.f; inbox(); }));
+  main.querySelectorAll('[data-mark]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; try { await api('inbox', { method: 'POST', body: { id: b.dataset.mark, status: b.dataset.to } }); await inbox(); badges(); } catch (e) { toast(e.message, true); b.disabled = false; }
+  }));
+}
+
+/* ---------- Customers ---------- */
+async function customers() {
+  const { rows } = await api('customers');
+  main.innerHTML = `
+  <div class="page-head"><h1>Customers</h1><button class="btn btn-primary btn-sm" id="add">Add a customer by hand</button></div>
+  <div class="filters-bar"><label class="sr" for="q">Search customers</label><input id="q" type="search" placeholder="Search by name, business or email"></div>
+  <div class="table-wrap"><table><thead><tr><th>Business</th><th>Status</th><th>Plan</th><th>Last report</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>`;
+  const draw = () => {
+    const q = $('#q').value.toLowerCase();
+    const list = rows.filter((c) => !q || `${c.email} ${c.profile.business_name || ''} ${c.profile.contact_name || ''}`.toLowerCase().includes(q));
+    $('#rows').innerHTML = list.length ? list.map((c) => `<tr><td><strong>${esc(c.profile.business_name || '—')}</strong><br><span class="muted small">${esc(c.profile.contact_name || '')} ${esc(c.email)}</span></td><td>${statusChip(c.status)}${c.due.due ? ' <span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? ' <span class="chip chip-neutral">Cancels at period end</span>' : ''}</td><td>${esc(PLAN[c.plan] || '—')}</td><td>${esc(ago(c.lastReportAt))}</td><td><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Open</a></td></tr>`).join('')
+      : `<tr><td colspan="5">${rows.length ? 'No customers match that search.' : 'No customers yet. They appear when someone requests a free search, fills in a profile or pays.'}</td></tr>`;
+  };
+  $('#q').addEventListener('input', draw); draw();
+  $('#add').addEventListener('click', () => profileForm(null));
+}
+
+/* ---------- One customer ---------- */
+async function customer(email) {
+  const { customer: c, reports } = await api('customer?email=' + encodeURIComponent(email));
+  const p = c.profile || {};
+  main.innerHTML = `
+  <p><a href="#customers">← All customers</a></p>
+  <div class="page-head"><div><h1>${esc(p.business_name || c.email)}</h1><p class="row">${statusChip(c.status)} <span class="chip">${esc(PLAN[c.plan] || 'No plan')}</span>${c.due.due ? '<span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? `<span class="chip chip-neutral">Cancels ${esc(fmt(c.periodEnd))}</span>` : ''}</p></div>
+  <div class="row"><a class="btn btn-secondary btn-sm" href="mailto:${esc(c.email)}">Email ${esc(p.contact_name ? p.contact_name.split(' ')[0] : 'them')}</a><button class="btn btn-secondary btn-sm" id="edit">Edit profile and plan</button></div></div>
+  <div class="two-col">
+    <section>
+      <div class="row between"><h2>Matches</h2><button class="btn btn-primary" id="find">Find matches now</button></div>
+      <p class="sub">Scored against every open federal listing and the local listings you have entered. Tick the ones worth sending, then build the report.</p>
+      <div id="matches"></div>
+      <div id="report"></div>
+    </section>
+    <aside>
+      <section class="panel"><h2>Profile</h2><dl class="kv">
+        ${[['Contact', p.contact_name], ['Email', c.email], ['Phone', p.phone], ['Industry', INDUSTRY[p.industry]], ['Services', p.services], ['Location', [p.city, p.state].filter(Boolean).join(', ')], ['Travel radius', p.travel_radius && p.travel_radius + ' miles'], ['Other states', p.service_states], ['Nationwide', p.nationwide ? 'Yes' : ''], ['NAICS', p.naics], ['Certifications', [].concat(p.certifications || []).map((x) => CERTS[x] || x).join(', ')], ['Contract size', (p.pref_min || p.pref_max) && `$${p.pref_min || 0} to ${p.pref_max ? '$' + p.pref_max : 'any'}`], ['Liability coverage', p.insurance_amount && '$' + p.insurance_amount], ['Bonding', p.bonding_capacity && '$' + p.bonding_capacity], ['Experience', p.experience], ['Their notes', p.notes], ['Your notes', c.adminNotes]].filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
+      </dl></section>
+      <section class="panel"><h2>Reports sent</h2>${reports.length ? `<ul class="plain">${reports.map((r) => `<li>${esc(fmt(r.at, true))}: ${esc(r.count)} match${r.count === 1 ? '' : 'es'}</li>`).join('')}</ul>` : '<p class="muted">None yet.</p>'}</section>
+      <section class="panel"><h2>History</h2><ul class="plain small">${(c.history || []).slice().reverse().map((h) => `<li><span class="muted">${esc(fmt(h.at, true))}</span> ${esc(h.text)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ul></section>
+    </aside>
+  </div>`;
+  $('#edit').addEventListener('click', () => profileForm(c));
+  $('#find').addEventListener('click', () => findMatches(c));
+}
+
+async function findMatches(c) {
+  const box = $('#matches'); $('#report').innerHTML = '';
+  box.innerHTML = '<p class="muted">Scoring listings…</p>';
+  const { rows } = await api('match?email=' + encodeURIComponent(c.email));
+  if (!rows.length) { box.innerHTML = '<div class="empty"><p>No open listings to score yet. Add local listings under Opportunities, or load federal listings once the SAM.gov key is set.</p><p><a class="btn btn-secondary" href="#opportunities">Go to opportunities</a></p></div>'; return; }
+  const cls = (s) => (s >= 70 ? '' : s >= 50 ? 'mid' : 'lo');
+  const pre = new Set(rows.filter((r) => r.score >= 60 && !r.sentBefore).slice(0, 8).map((r) => r.opp.id));
+  box.innerHTML = `<ul class="list">${rows.map((r, i) => { const o = r.opp; return `<li><label class="match" for="m-${i}">
+      <input type="checkbox" id="m-${i}" value="${esc(o.id)}" ${pre.has(o.id) ? 'checked' : ''}>
+      <div><p class="agency">${esc(o.agency)} · ${esc(o.level)}</p><h3>${esc(o.title)}</h3>
+        <p class="meta">Due ${esc(fmt(o.deadline, true))} · ${esc([o.city, o.state].filter(Boolean).join(', ') || 'Place not published')}${o.naics ? ` · NAICS ${esc(o.naics)}` : ''}${o.setAside ? ` · ${esc(o.setAside)}` : ''}${r.sentBefore ? ' · <strong>Sent before</strong>' : ''}</p>
+        <div class="parts">${r.parts.map((x) => `<span class="chip ${x.status === 'good' ? 'chip-good' : x.status === 'poor' ? 'chip-bad' : x.status === 'unknown' ? 'chip-neutral' : 'chip-info'}" title="${esc(x.factor)}: ${esc(x.points)} of ${esc(x.max)}">${esc(x.note)}</span>`).join('')}${r.barriers.map((b) => `<span class="chip chip-bad">${esc(b)}</span>`).join('')}</div>
+        ${o.url ? `<p class="small" style="margin:8px 0 0"><a href="${esc(o.url)}" target="_blank" rel="noopener">Open listing</a></p>` : ''}</div>
+      <div class="score ${cls(r.score)}"><strong>${esc(r.score)}</strong><span>match</span></div></label></li>`; }).join('')}</ul>
+    <div class="sticky-bar row between"><span id="picked" class="muted"></span><div class="row">
+      <button class="btn btn-primary" id="build">Build report</button></div></div>`;
+  const count = () => { $('#picked').textContent = `${box.querySelectorAll('input:checked').length} selected for the report`; };
+  box.addEventListener('change', count); count();
+  $('#build').addEventListener('click', () => buildReport(c, [...box.querySelectorAll('input:checked')].map((i) => i.value)));
+}
+
+async function buildReport(c, ids, intro) {
+  const box = $('#report');
+  box.innerHTML = '<p class="muted">Building…</p>';
+  const rep = await api('report', { method: 'POST', body: { email: c.email, ids, intro } });
+  box.innerHTML = `<h2 id="rep-h" tabindex="-1">Report preview</h2>
+    <div class="field"><label for="intro">Opening line <span class="opt">optional, replaces the standard one</span></label><textarea id="intro" rows="2">${esc(intro || '')}</textarea></div>
+    <div class="field"><label for="subj">Email subject</label><input id="subj" value="${esc(rep.subject)}" readonly></div>
+    <iframe class="report-frame" title="Report preview" sandbox></iframe>
+    <div class="sticky-bar row between"><div class="row">
+      <button class="btn btn-secondary" id="redo">Update preview</button>
+      <button class="btn btn-secondary" id="copy">Copy for email</button>
+      <button class="btn btn-secondary" id="copytxt">Copy as plain text</button></div>
+      <button class="btn btn-primary" id="sent">Mark as sent</button></div>
+    <p class="hint">Copy the report, paste it into a new email to ${esc(c.email)}, send it, then press Mark as sent so the next report date is set.</p>`;
+  box.querySelector('iframe').srcdoc = `<!doctype html><meta charset="utf-8"><body style="margin:16px">${rep.html}</body>`;
+  $('#rep-h').focus();
+  $('#redo').addEventListener('click', () => buildReport(c, ids, $('#intro').value));
+  $('#copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rep.html], { type: 'text/html' }), 'text/plain': new Blob([rep.text], { type: 'text/plain' }) })]); toast('Copied. Paste it into your email.'); }
+    catch { try { await navigator.clipboard.writeText(rep.text); toast('Copied as plain text (this browser blocked the formatted copy).'); } catch { toast('Copy was blocked by the browser.', true); } }
+  });
+  $('#copytxt').addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.text); toast('Plain text copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
+  $('#sent').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, save: true } }); toast('Saved. Next report date updated.'); customer(c.email); }
+    catch (err) { toast(err.message, true); e.target.disabled = false; }
+  });
+}
+
+function profileForm(c) {
+  const p = c?.profile || {};
+  const certs = new Set([].concat(p.certifications || []));
+  const opt = (obj, cur, blank) => `${blank ? `<option value="">${esc(blank)}</option>` : ''}${Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(v)}</option>`).join('')}`;
+  const f = (k, label, extra = '') => `<div class="field"><label for="pf-${k}">${esc(label)}</label><input id="pf-${k}" name="${k}" value="${esc(p[k] || '')}" ${extra}></div>`;
+  main.innerHTML = `
+  <p><a href="${c ? '#customer:' + encodeURIComponent(c.email) : '#customers'}">← Back</a></p>
+  <div class="page-head"><h1>${c ? 'Edit ' + esc(p.business_name || c.email) : 'Add a customer'}</h1></div>
+  <form class="panel form wide" id="pf">
+    <fieldset><legend>Account</legend><div class="grid-3">
+      <div class="field"><label for="pf-email">Email</label><input id="pf-email" name="email" type="email" required value="${esc(c?.email || '')}" ${c ? 'readonly' : ''}></div>
+      <div class="field"><label for="pf-plan">Plan</label><select id="pf-plan" name="plan">${opt(PLAN, c?.plan, 'No plan')}</select></div>
+      <div class="field"><label for="pf-status">Status</label><select id="pf-status" name="status">${opt(Object.fromEntries(Object.entries(STATUS).filter(([k]) => ['lead', 'active', 'past_due', 'canceled', 'paused', 'profile-only'].includes(k)).map(([k, v]) => [k, v[0]])), c?.status || 'lead')}</select></div>
+    </div><p class="hint">Stripe updates plan and status on its own when someone pays or cancels. Change them here only for customers handled outside Stripe.</p></fieldset>
+    <fieldset><legend>Business</legend><div class="grid-2">
+      ${f('contact_name', 'Contact name')}${f('business_name', 'Business name')}${f('phone', 'Phone')}${f('website', 'Website')}
+      <div class="field"><label for="pf-industry">Main industry</label><select id="pf-industry" name="industry">${opt(INDUSTRY, p.industry, 'Choose')}</select></div>
+      ${f('naics', 'NAICS codes', 'placeholder="561720, 561730"')}
+    </div>
+    <div class="field"><label for="pf-services">Services</label><textarea id="pf-services" name="services" rows="3">${esc(p.services || '')}</textarea></div></fieldset>
+    <fieldset><legend>Area</legend><div class="grid-3">${f('city', 'City')}${f('state', 'State', 'maxlength="2" placeholder="MO"')}${f('travel_radius', 'Travel radius (miles)', 'inputmode="numeric"')}</div>
+      <div class="grid-2">${f('service_states', 'Other states served', 'placeholder="KS, MO"')}<div class="field"><span class="label">Nationwide</span><label class="check"><input type="checkbox" name="nationwide" value="1" ${p.nationwide ? 'checked' : ''}><span>Takes work anywhere in the US</span></label></div></div></fieldset>
+    <fieldset><legend>Qualifications</legend><div class="check-grid">${Object.entries(CERTS).map(([k, v]) => `<label class="check"><input type="checkbox" name="certifications" value="${k}" ${certs.has(k) ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('')}</div>
+      <div class="grid-2">${f('pref_min', 'Smallest contract ($)', 'inputmode="numeric"')}${f('pref_max', 'Largest contract ($)', 'inputmode="numeric"')}${f('insurance_amount', 'Liability coverage ($)', 'inputmode="numeric"')}${f('bonding_capacity', 'Bonding capacity ($)', 'inputmode="numeric"')}
+      <div class="field"><label for="pf-experience">Government experience</label><select id="pf-experience" name="experience">${opt({ none: 'None yet', sub: 'As a subcontractor', some: 'A few contracts', extensive: 'Many contracts' }, p.experience, 'Not given')}</select></div></div></fieldset>
+    <fieldset><legend>Notes</legend><div class="field"><label for="pf-notes">Their notes</label><textarea id="pf-notes" name="notes" rows="2">${esc(p.notes || '')}</textarea></div>
+      <div class="field"><label for="pf-admin">Your private notes</label><textarea id="pf-admin" name="adminNotes" rows="3">${esc(c?.adminNotes || '')}</textarea></div></fieldset>
+    <div class="row between"><button class="btn btn-primary" type="submit">Save</button>${c ? '<button class="btn btn-danger" type="button" id="del">Delete customer</button>' : ''}</div>
+  </form>`;
+  $('#pf').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const profile = {};
+    for (const k of ['contact_name', 'business_name', 'phone', 'website', 'industry', 'naics', 'services', 'city', 'state', 'travel_radius', 'service_states', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'notes']) profile[k] = fd.get(k) || '';
+    profile.state = profile.state.toUpperCase();
+    profile.nationwide = fd.get('nationwide') ? '1' : '';
+    profile.certifications = fd.getAll('certifications');
+    try {
+      const r = await api('customer', { method: 'POST', body: { email: fd.get('email'), isNew: !c, plan: fd.get('plan'), status: fd.get('status'), adminNotes: fd.get('adminNotes'), profile } });
+      toast('Saved.'); location.hash = 'customer:' + encodeURIComponent(r.customer.email); if (c) customer(c.email);
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#del')?.addEventListener('click', async () => {
+    if ($('#del').dataset.sure !== '1') { $('#del').dataset.sure = '1'; $('#del').textContent = 'Press again to delete for good'; return; }
+    try { await api('customer?email=' + encodeURIComponent(c.email), { method: 'DELETE' }); toast('Customer deleted.'); location.hash = 'customers'; } catch (err) { toast(err.message, true); }
+  });
+}
+
+/* ---------- Opportunities ---------- */
+async function opportunities() {
+  const [data, me] = await Promise.all([api('opps'), api('me')]);
+  const todayKey = new Date().toISOString().slice(0, 10);
+  main.innerHTML = `
+  <div class="page-head"><h1>Opportunities</h1></div>
+  <div class="two-even">
+    <section class="panel"><h2>Federal listings from SAM.gov</h2>
+      <p>${esc(data.federal.length)} open listings in ${esc(me.setup.states)}. Updated ${esc(ago(data.fetchedAt))}${data.fetchedAt ? ` (${esc(fmt(data.fetchedAt, true))})` : ''}.</p>
+      <p class="hint">They update every morning by themselves. Basic SAM.gov keys allow only about 10 requests a day; ${esc(me.federal.requests[todayKey] || 0)} used today.</p>
+      ${me.setup.sam ? '<button class="btn btn-secondary" id="refresh">Update now</button>' : '<div class="flash flash-warn">Add your SAM.gov key (SAM_API_KEY) in Netlify to load federal listings.</div>'}
+    </section>
+    <section class="panel"><h2>Add a local listing</h2><p>City, county, state and school opportunities you find on their procurement pages. Everything you know improves the match score.</p><button class="btn btn-primary" id="addopp">Add a listing</button></section>
+  </div>
+  <div id="oppform"></div>
+  <h2>Listings you entered (${data.manual.length})</h2>
+  ${data.manual.length ? `<div class="table-wrap"><table><thead><tr><th>Listing</th><th>Due</th><th>Place</th><th></th></tr></thead><tbody>${data.manual.map((o) => `<tr><td><strong>${esc(o.title)}</strong><br><span class="muted small">${esc(o.agency)} · ${esc(o.level)}</span></td><td>${esc(fmt(o.deadline, true))}</td><td>${esc([o.city, o.state].filter(Boolean).join(', '))}</td><td class="row"><button class="btn btn-secondary btn-sm" data-edit="${esc(o.id)}">Edit</button><button class="btn btn-danger btn-sm" data-del="${esc(o.id)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p>None yet.</p></div>'}
+  <h2>Federal listings</h2>
+  <div class="filters-bar"><label class="sr" for="fq">Search federal listings</label><input id="fq" type="search" placeholder="Search title, agency, NAICS or city"><span class="muted small" id="fcount"></span></div>
+  <div class="table-wrap"><table><thead><tr><th>Listing</th><th>Due</th><th>Place</th><th>NAICS</th></tr></thead><tbody id="frows"></tbody></table></div>`;
+  const draw = () => {
+    const q = $('#fq').value.toLowerCase();
+    const list = data.federal.filter((o) => !q || `${o.title} ${o.agency} ${o.naics} ${o.city} ${o.setAside}`.toLowerCase().includes(q));
+    $('#fcount').textContent = `Showing ${Math.min(list.length, 150)} of ${list.length}`;
+    $('#frows').innerHTML = list.slice(0, 150).map((o) => `<tr><td><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.title)}</a><br><span class="muted small">${esc(o.agency)}${o.setAside ? ' · ' + esc(o.setAside) : ''}</span></td><td>${esc(fmt(o.deadline))}</td><td>${esc([o.city, o.state].filter(Boolean).join(', '))}</td><td>${esc(o.naics)}</td></tr>`).join('') || '<tr><td colspan="4">No federal listings loaded.</td></tr>';
+  };
+  $('#fq').addEventListener('input', draw); draw();
+  $('#refresh')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Updating…';
+    try { const r = await api('refresh', { method: 'POST', body: {} }); toast(`Updated: ${r.count} open listings.`); opportunities(); }
+    catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Update now'; }
+  });
+  $('#addopp').addEventListener('click', () => oppForm());
+  main.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => oppForm(data.manual.find((o) => o.id === b.dataset.edit))));
+  main.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Press again'; return; }
+    try { await api('opps?id=' + encodeURIComponent(b.dataset.del), { method: 'DELETE' }); toast('Listing deleted.'); opportunities(); } catch (err) { toast(err.message, true); }
+  }));
+}
+
+function oppForm(o = {}) {
+  const local = (iso) => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  const f = (k, label, extra = '', v = o[k]) => `<div class="field"><label for="of-${k}">${label}</label><input id="of-${k}" name="${k}" value="${esc(v ?? '')}" ${extra}></div>`;
+  const box = $('#oppform');
+  box.innerHTML = `<form class="panel form" id="of"><h2>${o.id ? 'Edit listing' : 'Add a local listing'}</h2>
+    <div class="grid-2">${f('title', 'Title', 'required')}${f('agency', 'Agency', 'required placeholder="City of Overland Park"')}
+    <div class="field"><label for="of-level">Level</label><select id="of-level" name="level">${['City', 'County', 'State', 'School district', 'University', 'Other local'].map((l) => `<option ${o.level === l ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${f('solNumber', 'Solicitation number <span class="opt">optional</span>')}
+    ${f('deadline', 'Response deadline', 'type="datetime-local"', local(o.deadline))}${f('meetingDate', 'Mandatory pre-bid meeting <span class="opt">optional</span>', 'type="datetime-local"', local(o.meetingDate))}
+    ${f('city', 'City')}${f('state', 'State', 'maxlength="2" placeholder="KS"')}
+    ${f('naics', 'NAICS code <span class="opt">optional, improves matching</span>', 'inputmode="numeric" maxlength="6"')}${f('url', 'Link to the solicitation', 'type="url" placeholder="https://"')}
+    ${f('valueMin', 'Value from ($) <span class="opt">optional</span>', 'inputmode="numeric"')}${f('valueMax', 'Value to ($) <span class="opt">optional</span>', 'inputmode="numeric"')}
+    ${f('insuranceMin', 'Liability coverage required ($) <span class="opt">optional</span>', 'inputmode="numeric"')}
+    <div class="field"><label for="of-bonding">Bond required?</label><select id="of-bonding" name="bonding"><option value="">Not stated</option><option value="yes" ${o.bonding === true ? 'selected' : ''}>Yes</option><option value="no" ${o.bonding === false ? 'selected' : ''}>No</option></select></div>
+    ${f('setAside', 'Set-aside or preference <span class="opt">optional</span>', 'placeholder="Local small business"')}
+    <div class="field"><label for="of-setAsideCode">Set-aside type</label><select id="of-setAsideCode" name="setAsideCode"><option value="">None, open to all</option>${[['SBA', 'Small business'], ['LOCAL', 'Local small business'], ['MBE', 'MBE'], ['WBE', 'WBE'], ['DBE', 'DBE'], ['WOSB', 'WOSB'], ['SDVOSBC', 'SDVOSB'], ['VSA', 'Veteran-owned'], ['8A', '8(a)'], ['HZC', 'HUBZone']].map(([k, v]) => `<option value="${k}" ${o.setAsideCode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+    <div class="field"><label for="of-summary">Scope summary <span class="opt">optional, words here are matched against services</span></label><textarea id="of-summary" name="summary" rows="3">${esc(o.summary || '')}</textarea></div>
+    <div class="row"><button class="btn btn-primary" type="submit">Save listing</button><button class="btn btn-secondary" type="button" id="ofc">Cancel</button></div></form>`;
+  $('#of-title').focus();
+  $('#ofc').addEventListener('click', () => (box.innerHTML = ''));
+  $('#of').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = Object.fromEntries(new FormData(e.target));
+    for (const k of ['deadline', 'meetingDate']) b[k] = b[k] ? new Date(b[k]).toISOString() : '';
+    if (o.id) b.id = o.id;
+    try { await api('opps', { method: 'POST', body: b }); toast('Listing saved.'); opportunities(); } catch (err) { toast(err.message, true); }
+  });
+}
+
+start().catch(() => showLogin());
+}
