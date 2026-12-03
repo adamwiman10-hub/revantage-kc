@@ -22,7 +22,7 @@ const { db } = await import('../netlify/lib/core.mjs');
 
 const NOW = new Date('2026-12-03T12:00:00-06:00').getTime();
 const fixture = JSON.parse(await fs.readFile(process.env.RKC_SAM_FIXTURE, 'utf8')).opportunitiesData.map(fromSam);
-const profile = { industry: 'facilities', services: 'commercial janitorial cleaning, floor care, carpet cleaning', city: 'Kansas City', state: 'MO', service_states: 'KS', certifications: ['small', 'sam'], experience: 'some', naics: '561720' };
+const profile = { industry: 'cleaning', services: 'commercial janitorial cleaning, floor care, carpet cleaning', city: 'Kansas City', state: 'MO', service_states: 'KS', certifications: ['small', 'sam'], experience: 'some', naics: '561720' };
 
 test('scores a close janitorial match high, and explains why', () => {
   const r = score(profile, fixture[0], NOW);
@@ -46,7 +46,7 @@ test('unknown information gets half credit, not zero', () => {
 });
 
 const form = (fields) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) [].concat(v).forEach((x) => fd.append(k, x)); return new Request('https://x.test/api/submit', { method: 'POST', body: fd }); };
-const FS = { 'form-name': 'free-search', contact_name: 'Dana Lee', business_name: 'Bright Floors LLC', email: 'Dana@Example.com', industry: 'facilities', services: profile.services, city: 'Kansas City', state: 'MO', certifications: ['small', 'sam'], naics: '561720', experience: 'some' };
+const FS = { 'form-name': 'free-search', contact_name: 'Dana Lee', business_name: 'Bright Floors LLC', email: 'Dana@Example.com', industry: 'cleaning', services: profile.services, city: 'Kansas City', state: 'MO', certifications: ['small', 'sam'], naics: '561720', experience: 'some' };
 
 test('free search is saved and creates a lead', async () => {
   const r = await submit(form(FS));
