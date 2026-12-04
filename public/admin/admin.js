@@ -11,12 +11,11 @@ const INDUSTRY_OLD = { facilities: 'Janitorial and facility services', professio
 const CERTS = { small: 'Small business', sam: 'Active SAM.gov registration', wosb: 'WOSB', sdvosb: 'SDVOSB', edwosb: 'EDWOSB', iee: 'IEE / ISBEE', vosb: 'Veteran-owned', '8a': 'SBA 8(a)', hubzone: 'HUBZone', mbe: 'MBE', wbe: 'WBE', dbe: 'DBE', slbe: 'Local small business' };
 const NAICS_HINT = { 56171: 'Pest control', 56172: 'Commercial cleaning', 56173: 'Landscaping', 23816: 'Roofing', 23821: 'Electrical', 23822: 'Plumbing and HVAC', 23814: 'Masonry', 332: 'Metal fabrication', 23811: 'Concrete', 23731: 'Concrete and asphalt', 23711: 'Excavation', 236: 'General construction', 5616: 'Security', 5413: 'Engineering', 5324: 'Equipment rental', 3231: 'Printing', 722: 'Catering', 562: 'Waste management', 5415: 'IT services', 541611: 'Consulting or professional' };
 const MORE_SOURCES = [
-  ['City of Overland Park', 'https://www.opkansas.org', 'construction bids on QuestCDN'],
+  ['City of Overland Park', 'https://www.opkansas.gov', 'bids go out on QuestCDN; register there for alerts'],
   ['City of Independence', 'https://www.independencemo.gov/government/city-departments/internal-services/finance-department/procurement-division/bidrfp-opportunities', 'Public Purchase vendor account'],
   ['Kansas City Public Schools', 'https://www.kcpublicschools.org/about/departments/business-finance/purchasing', 'bid alerts sign-up'],
   ['Kansas City, Kansas Public Schools', 'https://www.kckschools.org/operations/purchasing', 'BidNet Direct (Kansas Purchasing Group)'],
   ['North Kansas City Schools', 'https://www.nkcschools.org/district/dept/purchasing', ''],
-  ['KCATA (transit)', 'https://www.kcata.org/procurement', ''],
   ['Johnson County Community College', 'https://www.jccc.edu/about/leadership-governance/administration/procurement-services/bid-opportunities.html', 'ProcureWare'],
   ['Metropolitan Community College', 'https://mcckc.edu/procurement-services/', ''],
   ['City of Kansas City, MO construction', 'https://www.kcmo.gov/city-hall/departments/general-services/bids', 'KCMO Plan Room for construction projects'],

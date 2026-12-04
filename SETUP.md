@@ -44,6 +44,7 @@ Every morning the site also collects open bids from these sites:
 - City of Olathe (Bonfire)
 - Johnson County, KS (IonWave)
 - Olathe Public Schools (IonWave)
+- KCATA (RideKC transit)
 - City of Lee's Summit
 - Wyandotte County / Kansas City, KS
 - MoDOT highway lettings, Kansas City area counties only

@@ -116,6 +116,34 @@ export function parseIonwave(html, src) {
   return out;
 }
 
+/* ---- KCATA (RideKC): list of bids, newest first; many listed ones are already closed ---- */
+const loose = (s) => { // "December 18, 2026 at 2:00 p.m." or "Dec 8, 2025 2:00 pm"
+  const m = String(s || '').replace(/&nbsp;/g, ' ').match(/([A-Z][a-z]{2,8})\.? (\d{1,2}),? (\d{4})(?:,? (?:at )?(\d{1,2}):(\d{2}) ?([ap])\.?m)?/i);
+  const mo = m ? (MONTHS[m[1].toLowerCase()] ?? MONTHS[m[1].slice(0, 3).toLowerCase()]) : null;
+  return m && mo != null ? { y: +m[3], mo, d: +m[2], h: m[4] ? hour12(m[4], m[6]) : 17, mi: m[5] ? +m[5] : 0 } : null;
+};
+export function parseKcata(html, src, now = Date.now()) {
+  const out = [];
+  for (const [, href, body] of html.matchAll(/<a href="(\/kcata\/business-procurement\/open-bids\/[^"]+)">\s*<div class="info[^"]*">([\s\S]*?)<\/div>\s*<\/a>/g)) {
+    const title = text((body.match(/class="heading[^"]*">([\s\S]*?)<\/p>/) || [])[1]);
+    if (!title) continue;
+    const details = decode((body.match(/class="text[^"]*">([\s\S]*)/) || [])[1] || '').replace(/<br\s*\/?>/g, '\n');
+    const field = (re) => text((details.match(re) || [])[1] || '');
+    const opened = loose((body.match(/Opening Date:?\s*([^<]+)/) || [])[1]);
+    const close = loose(field(/Closing Date[^:<]*:?\s*(?:<\/strong>)?([^\n]+)/i));
+    if (close && opened && close.y < opened.y) close.y = opened.y; // typo'd year on the listing
+    const deadline = close ? central(close.y, close.mo, close.d, close.h, close.mi) : null;
+    const posted = opened ? central(opened.y, opened.mo, opened.d, 9, 0) : null;
+    if (deadline ? new Date(deadline).getTime() < now - 86400e3 : !posted || new Date(posted).getTime() < now - 60 * 86400e3) continue;
+    const ref = field(/Bid#\s*(?:<\/strong>)?\s*([^\n]+)/i);
+    const type = field(/Opportunity Type:\s*(?:<\/strong>)?\s*([^\n]+)/i);
+    const o = base(src, { ref, title, posted, deadline, url: `https://ridekc.org${href}`, summary: [type, field(/Project Initiation:\s*(?:<\/strong>)?\s*([^\n]+)/i) && `Work starts ${field(/Project Initiation:\s*(?:<\/strong>)?\s*([^\n]+)/i).replace(/^Est\.\s*/, 'about ')}`].filter(Boolean).join('. ') });
+    if (type) o.type = type;
+    out.push(o);
+  }
+  return out;
+}
+
 /* ---- MoDOT: current highway letting, Kansas City area counties only ---- */
 const KC_COUNTIES = ['JACKSON', 'CLAY', 'PLATTE', 'CASS', 'RAY', 'LAFAYETTE', 'JOHNSON', 'CLINTON', 'BATES'];
 export function parseModot(html, src, counties = KC_COUNTIES) {
@@ -151,6 +179,7 @@ export function sources() {
     { key: 'olathe', name: 'City of Olathe', level: 'City', city: 'Olathe', state: 'KS', kind: 'bonfire', org: 'olatheks' },
     { key: 'jocogov', name: 'Johnson County, Kansas', level: 'County', city: 'Olathe', state: 'KS', kind: 'ionwave', org: 'jocogov' },
     { key: 'olatheschools', name: 'Olathe Public Schools', level: 'School district', city: 'Olathe', state: 'KS', kind: 'ionwave', org: 'olatheschools' },
+    { key: 'kcata', name: 'Kansas City Area Transportation Authority (KCATA)', level: 'Transit', city: 'Kansas City', state: 'MO', kind: 'kcata', url: 'https://ridekc.org/kcata/business-procurement/open-bids/' },
     { key: 'leessummit', name: "City of Lee's Summit", level: 'City', city: "Lee's Summit", state: 'MO', kind: 'leessummit', url: 'https://cityofls.net/procurement-contract-services/solicitation-information' },
     { key: 'wyco', name: 'Unified Government of Wyandotte County/Kansas City, KS', level: 'County', city: 'Kansas City', state: 'KS', kind: 'wyco', url: 'https://purchasing.wycokck.org/eProcurement/Bid_Download.aspx' },
     { key: 'modot', name: 'Missouri Department of Transportation', level: 'State', city: '', state: 'MO', kind: 'modot', url: 'https://modotweb.modot.mo.gov/BidLettingPlansRoom/Letting' },
@@ -171,6 +200,7 @@ export function sources() {
 async function pull(src) {
   if (src.kind === 'bonfire') return parseBonfire(await get(`https://${src.org}.bonfirehub.com/opportunities/rss`), src);
   if (src.kind === 'ionwave') return parseIonwave(await get(`https://${src.org}.ionwave.net/SourcingEvents.aspx?SourceType=1`), src);
+  if (src.kind === 'kcata') return parseKcata(await get(src.url), src);
   if (src.kind === 'leessummit') return parseLeesSummit(await get(src.url), src);
   if (src.kind === 'wyco') return parseWyco(await get(src.url), src);
   if (src.kind === 'modot') return parseModot(await get(src.url), src, process.env.MODOT_COUNTIES ? process.env.MODOT_COUNTIES.split(',').map((s) => s.trim()) : undefined);

@@ -217,3 +217,20 @@ test('reads an IonWave open-bids table (Johnson County, KS)', () => {
   assert.equal(out[1].summary, 'RFB, Technology');
   assert.match(out[0].url, /^https:\/\/jocogov\.ionwave\.net\//);
 });
+
+test('reads KCATA bids and skips closed ones', () => {
+  const item = (slug, title, opened, text) => `<a href="/kcata/business-procurement/open-bids/${slug}/">
+    <div class="info "><p class="heading  base-heading">${title}</p><p class="secondary-heading  base-secondary-heading">Opening Date: ${opened}</p>
+    <div class="text base-text"><p>${text}</p></div></div></a>`;
+  const html = [
+    item('laptops', 'KCATA Purchase of New Laptop Computers', 'November 17, 2026', '<strong>Bid#</strong> F26-5017-34B<br><strong>Closing Date and Time:</strong> December 18, 2026 at 2:00 p.m. Central Standard Time<br><strong>Opportunity Type:</strong> Request for Proposal'),
+    item('minivans', 'Purchase of Five (5) White Minivans', 'November 9, 2026', '<strong>Bid#</strong> F26-5015-25A<br><strong>Closing Date and Time:</strong> Dec 8, 2025 2:00 pm<br><strong>Opportunity Type:</strong> Invitation For Bid'),
+    item('concrete', 'Service Bay 44 Concrete Upgrade', 'August 28, 2026', '<strong>Bid#</strong> F26-5008-39C<br><strong>Closing Date and Time:</strong> Oct 1, 2026 2:00 pm'),
+  ].join('');
+  const out = local.parseKcata(html, SRC('kcata'), NOW);
+  assert.deepEqual(out.map((o) => o.solNumber), ['F26-5017-34B', 'F26-5015-25A']);
+  assert.equal(out[0].deadline, '2026-12-18T20:00:00.000Z');
+  assert.equal(out[1].deadline, '2026-12-08T20:00:00.000Z', 'a closing year typed before the opening year is corrected');
+  assert.equal(out[0].type, 'Request for Proposal');
+  assert.equal(out[0].url, 'https://ridekc.org/kcata/business-procurement/open-bids/laptops/');
+});
