@@ -20,6 +20,7 @@ const MORE_SOURCES = [
   ['Metropolitan Community College', 'https://mcckc.edu/procurement-services/', ''],
   ['City of Kansas City, MO construction', 'https://www.kcmo.gov/city-hall/departments/general-services/bids', 'KCMO Plan Room for construction projects'],
   ['State of Missouri (MissouriBUYS)', 'https://missouribuys.mo.gov/bidboard', 'register for automatic bid emails'],
+  ['Kansas Register (weekly)', 'https://rules.ks.gov/browse/collections/29b1a920-facc-44b1-89b2-a5ef675bf1bc', 'Kansas cities must publish bids here, incl. Overland Park, JCCC, KCKCC and KDOT. Open the newest issue, then Notices'],
   ['Kansas DOT lettings', 'https://www.ksdot.gov/burconsmain/letdates.asp', 'road and bridge work in Kansas'],
 ];
 const statusChip = (s) => { const [t, c] = STATUS[s] || [s || 'Unknown', 'chip-neutral']; return `<span class="chip ${c}">${esc(t)}</span>`; };
