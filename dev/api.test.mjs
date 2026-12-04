@@ -357,3 +357,16 @@ test('public jobs page groups listings by trade', () => {
   assert.equal(tradeOf('238110'), 'concrete'); assert.equal(tradeOf('237310'), 'concrete');
   assert.equal(tradeOf('541512'), 'it'); assert.equal(tradeOf(''), 'other'); assert.equal(tradeOf('999999'), 'other');
 });
+const { opLeads } = await import('../netlify/lib/leads.mjs');
+test('reads Overland Park permits: pools, new homes, commercial; skips tests and small jobs', () => {
+  const f = (a) => ({ attributes: { MainAddressLine2: 'Overland Park, KS 66223', ...a } });
+  const l = opLeads([
+    f({ CaseNumber: 'BLD-R-1', PermitType: 'Building (Residential)', WorkClass: 'Pool/Spa', MainAddressLine1: '8675 W 135TH ST', Valuation: 65000, IssueDate: 1796335509000 }),
+    f({ CaseNumber: 'BLD-C-2', PermitType: 'Building (Commercial)', WorkClass: 'Tenant Finish/Remodel', Project: 'Dental Office', MainAddressLine1: '1 MAIN ST' }),
+    f({ CaseNumber: 'BLD-R-3', PermitType: 'Building (Residential)', WorkClass: 'Deck', Description: 'TEST - residential deck', MainAddressLine1: '2 ELM ST' }),
+    f({ CaseNumber: 'BLD-R-4', PermitType: 'Building (Residential)', WorkClass: 'Addition', Valuation: 9000, MainAddressLine1: '3 OAK ST' }),
+  ]);
+  assert.equal(l.length, 2);
+  assert.equal(l[0].type, 'Pool going in'); assert.equal(l[0].address, '8675 W 135th St, Overland Park, KS 66223'); assert.match(l[0].detail, /\$65,000/);
+  assert.equal(l[1].title, 'Commercial remodel: Dental Office'); assert.ok(l[1].trades.includes('it'));
+});

@@ -6,6 +6,8 @@
 //   - 311 Reported Issues (d4px-6rwg): problems a property owner usually has
 //     to hire someone to fix (sewer backups, yard line leaks, property
 //     maintenance violations, weeds, rats, rental inspections, sidewalks).
+//   - Overland Park, KS building permits (city ArcGIS layer): commercial
+//     construction, tenant finish, demolition, new homes, pools and additions.
 // Each lead lists the trades it fits so it can be passed to the right
 // customer. These are public records with no names or phone numbers.
 import { db } from './core.mjs';
@@ -34,6 +36,51 @@ const ISSUE_RULES = [
   [(r) => /Litter and Trash/i.test(r.issue_sub_type), 'Trash on property', ['waste', 'landscaping'], 'Trash on the property was reported. The owner needs it cleaned up.'],
   [(r) => /Rats/i.test(r.issue_sub_type), 'Rats reported', ['pest'], 'Rats were reported at or near this address.'],
 ];
+
+// Overland Park permit rules: [test, lead type, trades, tip]
+const OP_URL = 'https://services1.arcgis.com/YQsWDBr0DjMtoTQo/arcgis/rest/services/Building_Permits/FeatureServer/0/query';
+const OP_RULES = [
+  [(a) => /Commercial/i.test(a.PermitType) && /Demolition/i.test(a.WorkClass), 'Commercial demolition', ['excavation', 'waste', 'concrete'], 'A commercial building is coming down. Hauling, grading and new concrete usually follow.'],
+  [(a) => /Commercial/i.test(a.PermitType) && /^New/i.test(a.WorkClass), 'Commercial construction', ['concrete', 'construction', 'electrical', 'hvac', 'roofing', 'masonry', 'excavation', 'landscaping', 'cleaning'], 'New commercial building. The builder will need subcontractors, and the owner will need cleanup and grounds work at the end.'],
+  [(a) => /Commercial/i.test(a.PermitType) && /Tenant|Remodel|Addition/i.test(a.WorkClass), 'Commercial remodel', ['construction', 'electrical', 'hvac', 'cleaning', 'it', 'security'], 'A commercial space is being finished or remodeled for a tenant. The new tenant will likely need IT, security and cleaning too.'],
+  [(a) => /Commercial/i.test(a.PermitType) && /Fence/i.test(a.WorkClass), 'Commercial fence', ['construction'], 'A business is putting up a fence or wall.'],
+  [(a) => /Residential/i.test(a.PermitType) && /New Single Family|New Two Family|New Multi/i.test(a.WorkClass), 'New home being built', ['concrete', 'landscaping', 'cleaning', 'construction'], 'A new home is going up. Builders hire out flatwork, fences, landscaping and final cleaning.'],
+  [(a) => /Residential/i.test(a.PermitType) && /Pool|Spa/i.test(a.WorkClass), 'Pool going in', ['construction', 'concrete', 'landscaping', 'electrical'], 'A pool is being installed. Pools need a code-compliant fence, plus patio, landscaping and electrical work.'],
+  [(a) => /Residential/i.test(a.PermitType) && /Addition/i.test(a.WorkClass) && (a.Valuation || 0) >= 50000, 'Home addition', ['concrete', 'roofing', 'electrical', 'hvac', 'cleaning'], 'A large home addition. The general contractor may need subs.'],
+];
+const titleCase = (s) => String(s).replace(/\b([A-Z])([A-Z]+)\b/g, (_, f, r) => f + r.toLowerCase()).replace(/(\d)(ST|ND|RD|TH)\b/g, (_, d, x) => d + x.toLowerCase());
+
+export function opLeads(features) {
+  const out = [];
+  for (const { attributes: a } of features) {
+    const rule = OP_RULES.find(([t]) => t(a));
+    if (!rule || !a.MainAddressLine1 || /^TEST/i.test(a.Description || '')) continue;
+    const [, type, trades, tip] = rule;
+    const value = a.Valuation >= 1000 ? `$${Math.round(a.Valuation).toLocaleString('en-US')}` : '';
+    const project = a.Project && a.Project !== 'NO NAME' ? a.Project : '';
+    out.push({
+      id: `opp-${a.CaseNumber}`, source: 'Overland Park permits', type, trades, tip,
+      title: project ? `${type}: ${project}` : type,
+      address: [titleCase(a.MainAddressLine1), a.MainAddressLine2].filter(Boolean).join(', '),
+      date: a.IssueDate ? new Date(a.IssueDate).toISOString() : null, ref: a.CaseNumber,
+      detail: [a.PermitType, a.WorkClass, value && `value ${value}`].filter(Boolean).join(' · ') + (a.Description ? ` · ${String(a.Description).trim().slice(0, 140)}` : ''),
+      url: 'https://www.opkansas.org/city-services/permits-licenses-inspections-directory',
+    });
+  }
+  return out;
+}
+
+async function arcgis(url, params) {
+  const u = new URL(url);
+  for (const [k, v] of Object.entries({ f: 'json', returnGeometry: 'false', ...params })) u.searchParams.set(k, v);
+  let r;
+  try { r = await fetch(u, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(20000) }); }
+  catch (e) { throw new Error(e.name === 'TimeoutError' ? `${u.host} took too long to answer` : `could not reach ${u.host}`); }
+  if (!r.ok) throw new Error(`${u.host} answered ${r.status}`);
+  const d = await r.json();
+  if (d.error) throw new Error(`${u.host}: ${d.error.message || 'error'}`);
+  return d.features || [];
+}
 
 const day = (d) => new Date(Date.now() - d * 864e5).toISOString().slice(0, 19);
 
@@ -101,9 +148,14 @@ export async function refreshLeads() {
     $where: `open_date_time > '${since}' AND issue_type in ('Sewer and Stormwater','Water Service','Sidewalks and Curbs','Healthy Homes','Property Violations','Health Code Violations')`,
     $order: 'open_date_time DESC', $limit: '4000',
   })));
-  for (const s of Object.values(sources)) if (!s.ok) s.count = (s.name === 'KCMO permits' ? permits : issues).length;
+  const op = await run('op', 'Overland Park permits', async () => opLeads(await arcgis(OP_URL, {
+    where: `IssueDaysBack <= ${DAYS}`, outFields: 'CaseNumber,PermitType,WorkClass,Description,Project,IssueDate,Valuation,MainAddressLine1,MainAddressLine2',
+    orderByFields: 'IssueDate DESC', resultRecordCount: '2000',
+  })));
+  const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op };
+  for (const s of Object.values(sources)) if (!s.ok) s.count = byName[s.name].length;
   const seen = new Set();
-  const items = [...permits, ...issues].filter((i) => !seen.has(i.id) && seen.add(i.id))
+  const items = [...permits, ...op, ...issues].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const data = { fetchedAt: new Date().toISOString(), items, sources };
   await db().set('leads:public', data);
