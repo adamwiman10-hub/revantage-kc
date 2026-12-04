@@ -28,3 +28,7 @@ if (stripeButtons.length || phoneSlots.length) {
     if (cfg?.phone) for (const el of phoneSlots) { const a = el.matches('a') ? el : el.querySelector('a'); if (a) { a.href = 'tel:' + cfg.phone.replace(/[^\d+]/g, ''); a.textContent = cfg.phone; } el.hidden = false; }
   }).catch(() => {});
 }
+// Fill in the contact form subject from a link like contact.html?subject=...
+const subj = new URLSearchParams(location.search).get('subject');
+const subjField = document.querySelector('form[name="contact"] [name="subject"]');
+if (subj && subjField && !subjField.value) subjField.value = subj.slice(0, 150);

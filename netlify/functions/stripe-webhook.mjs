@@ -17,7 +17,8 @@ export function verify(raw, header, secret, now = Date.now()) {
   return v1.some((s) => safeEqual(s, expected));
 }
 
-const AMOUNTS = { 4900: 'starter', 9900: 'professional', 24900: 'enterprise' };
+// Regular prices, plus the half-price founding-customer prices.
+const AMOUNTS = { 1900: 'leads', 4900: 'starter', 9900: 'professional', 24900: 'enterprise', 950: 'leads', 2450: 'starter', 4950: 'professional', 12450: 'enterprise' };
 const planFor = (cents) => AMOUNTS[cents] || (cents ? `custom-${cents}` : null);
 
 export default async (req) => {

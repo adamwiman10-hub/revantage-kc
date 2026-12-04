@@ -2,6 +2,7 @@
 // and the business phone number.
 export default async () => new Response(JSON.stringify({
   stripe: {
+    leads: process.env.STRIPE_LINK_LEADS || '',
     starter: process.env.STRIPE_LINK_STARTER || '',
     professional: process.env.STRIPE_LINK_PROFESSIONAL || '',
     enterprise: process.env.STRIPE_LINK_ENTERPRISE || '',

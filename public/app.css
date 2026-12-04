@@ -287,3 +287,4 @@ body{padding-bottom:7.5rem}
 .founder-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .founder-contact{font-weight:600}
 @media (max-width:600px){.founder{grid-template-columns:1fr;gap:16px}.founder-photo{width:112px;height:112px;font-size:1.8rem}}
+.founding{background:#fef9c3;border-color:#fde047}.plans .plan{padding:26px}

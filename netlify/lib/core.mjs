@@ -84,7 +84,7 @@ export const clearCookie = 'rkc_admin=; Path=/; HttpOnly; SameSite=Strict; Max-A
 /* ---------- customers ----------
    One record per email address. Free searches, profiles and Stripe payments
    all update the same record. */
-export const PLANS = { starter: { label: 'Starter', every: 7 }, professional: { label: 'Professional', every: 1 }, enterprise: { label: 'Enterprise', every: 1 } };
+export const PLANS = { leads: { label: 'Leads only', every: 0 }, starter: { label: 'Starter', every: 7 }, professional: { label: 'Professional', every: 1 }, enterprise: { label: 'Enterprise', every: 1 } };
 export const PROFILE_FIELDS = ['contact_name', 'business_name', 'phone', 'website', 'industry', 'size', 'services', 'city', 'state', 'travel_radius', 'service_states', 'nationwide', 'certifications', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'naics', 'notes', 'team'];
 
 export async function upsertCustomer(email, patch) {
@@ -103,7 +103,7 @@ export async function upsertCustomer(email, patch) {
 /* When is this customer's next report due? Starter weekly, others daily. */
 export function dueInfo(c, now = Date.now()) {
   const plan = PLANS[c.plan];
-  if (!plan || !['active', 'trialing', 'past_due'].includes(c.status)) return { due: false };
+  if (!plan || !plan.every || !['active', 'trialing', 'past_due'].includes(c.status)) return { due: false };
   if (!c.lastReportAt) return { due: true, reason: 'First report not sent yet' };
   const next = new Date(c.lastReportAt).getTime() + plan.every * 86400e3 - 3 * 3600e3; // 3h grace
   return next <= now ? { due: true, reason: plan.every === 1 ? 'Daily report due' : 'Weekly report due' } : { due: false, nextAt: new Date(next + 3 * 3600e3).toISOString() };
