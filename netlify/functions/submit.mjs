@@ -8,8 +8,10 @@ const FORMS = {
   'free-search-quick':  { to: '/free-search-thanks.html', label: 'Free contract search (short form)', required: ['contact_name', 'business_name', 'email', 'industry', 'services', 'city', 'state'] },
   'subscriber-profile': { to: '/received.html?profile', label: 'Subscriber profile', required: ['contact_name', 'business_name', 'email', 'industry', 'services', 'city', 'state'] },
   contact:              { to: '/received.html', label: 'Contact message', required: ['name', 'email', 'subject', 'message'] },
+  'quote-request':      { to: '/quote-thanks.html', label: 'Quote request', required: ['trade', 'details', 'address', 'name', 'phone', 'email', 'consent'] },
 };
-const NAMES = { contact_name: 'Your name', business_name: 'Business name', email: 'Email', industry: 'Main industry', services: 'What your business does', city: 'Business city', state: 'State', name: 'Your name', subject: 'Subject', message: 'Message' };
+const TRADES = { concrete: 'Concrete, asphalt or paving', construction: 'Remodel, repair or building work', roofing: 'Roofing', electrical: 'Electrical', hvac: 'Plumbing, heating or cooling', excavation: 'Excavation, grading or utility lines', masonry: 'Masonry or brick', landscaping: 'Landscaping, mowing or snow removal', fence: 'Fencing or gates', cleaning: 'Cleaning or janitorial', pest: 'Pest control', it: 'Computers, network or IT', security: 'Security', waste: 'Trash hauling or dumpster', other: 'Something else' };
+const NAMES = { trade: 'What you need done', details: 'Job description', address: 'Job address or city', consent: 'Permission to share your request', contact_name: 'Your name', business_name: 'Business name', email: 'Email', industry: 'Main industry', services: 'What your business does', city: 'Business city', state: 'State', name: 'Your name', subject: 'Subject', message: 'Message' };
 
 export default async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
@@ -37,7 +39,7 @@ export default async (req) => {
   const sub = { id: id(), kind, label: form.label, created: new Date().toISOString(), status: 'new', email: fields.email, fields };
   await db().set(`sub:${sub.id}`, sub);
 
-  if (kind !== 'contact') {
+  if (kind !== 'contact' && kind !== 'quote-request') {
     const profile = {};
     for (const k of PROFILE_FIELDS) if (fields[k] != null) profile[k] = fields[k];
     if (kind === 'free-search' || kind === 'free-search-quick') profile.certifications ||= [];
@@ -53,6 +55,12 @@ export default async (req) => {
   const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
   const f = fields;
   const where = [f.city, f.state].filter(Boolean).join(', ');
+  if (kind === 'quote-request') {
+    await notifyOwner(`New quote request: ${TRADES[f.trade] || f.trade} in ${f.address}`,
+      [['Needs', TRADES[f.trade] || f.trade], ['Job', f.details], ['For', { home: 'Their home', business: 'Their business', property: 'A property they manage' }[f.who] || f.who], ['When', { soon: 'As soon as possible', month: 'Within a month', later: 'Next few months', pricing: 'Just getting prices' }[f.timeline] || f.timeline], ['Address', f.address], ['Name', f.name], ['Phone', f.phone], ['Email', f.email]],
+      `${site}/admin/#leads`);
+    return redirect(form.to);
+  }
   const subject = kind === 'contact' ? `New message from ${f.name}: ${f.subject}`
     : kind === 'subscriber-profile' ? `New customer profile: ${f.business_name}`
     : `New free search: ${f.business_name} (${INDUSTRY_LABELS[f.industry] || f.industry}, ${where})`;

@@ -5,6 +5,7 @@ import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normE
 import { rank } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
 import { refreshLocal } from '../lib/local.mjs';
+import { refreshLeads } from '../lib/leads.mjs';
 import { parseBidText } from '../lib/parsebid.mjs';
 import { buildReport } from '../lib/report.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
@@ -134,6 +135,27 @@ export default async (req) => {
       return json({ fields, duplicate: dup ? { id: dup.id, title: dup.title, agency: dup.agency, source: dup.source } : null });
     }
     if (route === 'refresh-local' && m === 'POST') return json(await refreshLocal());
+
+    /* ---- private-work leads ---- */
+    if (route === 'leads' && m === 'GET') {
+      const [pub, subs, marks, custs] = await Promise.all([store.get('leads:public'), getAll('sub:'), getAll('leadmark:'), getAll('cust:')]);
+      return json({
+        public: pub || { items: [], sources: {}, fetchedAt: null },
+        quotes: subs.filter((s) => s.kind === 'quote-request').sort((a, b) => b.created.localeCompare(a.created)),
+        marks: Object.fromEntries(marks.map((x) => [x.id, x])),
+        customers: custs.map((c) => ({ email: c.email, name: c.profile?.business_name || c.email, industry: c.profile?.industry || '', services: c.profile?.services || '', status: c.status || '' })),
+      });
+    }
+    if (route === 'refresh-leads' && m === 'POST') return json(await refreshLeads());
+    if (route === 'lead-mark' && m === 'POST') {
+      const b = await body(req);
+      const lid = String(b.id || '').slice(0, 80);
+      if (!lid) return json({ error: 'Missing lead' }, 400);
+      if (!b.sentTo && !b.note) { await store.del(`leadmark:${lid}`); return json({ ok: true }); }
+      const mark = { id: lid, sentTo: String(b.sentTo || '').slice(0, 200), note: String(b.note || '').slice(0, 500), at: new Date().toISOString() };
+      await store.set(`leadmark:${lid}`, mark);
+      return json({ ok: true, mark });
+    }
     if (route === 'refresh' && m === 'POST') {
       const b = await body(req);
       return json(await refreshFederal({ days: Math.min(Math.max(Number(b.days) || 0, 0), 90) || undefined }));

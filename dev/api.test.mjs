@@ -315,3 +315,40 @@ test('the admin paste route fills fields and warns about duplicates', async () =
   const again = await (await call('parse-bid', { method: 'POST', cookie, body: { text: EMAILS.CITY_NOTICE } })).json();
   assert.equal(again.duplicate.title, 'Fire Station 3 Roof Replacement');
 });
+
+const { permitLeads, issueLeads } = await import('../netlify/lib/leads.mjs');
+test('turns KCMO permits and 311 reports into trade leads', () => {
+  const p = permitLeads([
+    { permit_number: 'CPZ-1', issue_date: '2026-11-30T09:13:49.000', permit_type: 'CPPU - Zoning Approval', work_class: 'Zoning Clearance (for Business License)', main_address_line1: '905 Westport Rd', main_address_line2: 'Kansas City, MO 64111' },
+    { permit_number: 'CPBC-2', issue_date: '2026-11-29T09:00:00.000', permit_type: 'CPPU - Building (Commercial)', work_class: 'Renovation', project: 'Loft Remodel', main_address_line1: '1603 Summit St' },
+    { permit_number: 'CPMR-3', permit_type: 'CPPU - Mechanical (Residential)', work_class: 'Mechanical General', main_address_line1: '1 Home St' },
+  ]);
+  assert.equal(p.length, 2);
+  assert.equal(p[0].type, 'New business opening'); assert.ok(p[0].trades.includes('it'));
+  assert.equal(p[1].title, 'Commercial remodel: Loft Remodel');
+  const i = issueLeads([
+    { reported_issue: '1', issue_type: 'Sewer and Stormwater', issue_sub_type: 'Sewer Backup', incident_address: '3240 Broadway Blvd Kansas City 64111', current_status: 'new', open_date_time: '2026-11-30T09:46:00.000' },
+    { reported_issue: '2', issue_type: 'Property Violations', issue_sub_type: 'Weeds', incident_address: '1 Elm St Kansas City 64110', current_status: 'resolved' },
+    { reported_issue: '3', issue_type: 'Animal Services', issue_sub_type: 'Stray At Large', incident_address: '2 Oak St Kansas City 64110', current_status: 'new' },
+  ]);
+  assert.equal(i.length, 1);
+  assert.equal(i[0].address, '3240 Broadway Blvd, Kansas City, MO 64111'); assert.deepEqual(i[0].trades, ['hvac']);
+});
+test('quote requests are saved without creating a customer, and leads can be marked sent', async () => {
+  const QR = { 'form-name': 'quote-request', trade: 'concrete', details: 'Replace cracked driveway', who: 'home', timeline: 'month', address: 'Raytown, MO', name: 'Pat Lee', phone: '816-555-0100', email: 'pat@example.com', consent: '1' };
+  const missing = await submit(form({ ...QR, consent: '' }));
+  assert.equal(missing.status, 422); assert.match(await missing.text(), /Permission to share/);
+  const r = await submit(form(QR));
+  assert.equal(r.headers.get('location'), '/quote-thanks.html');
+  assert.equal(await db().get('cust:pat@example.com'), null);
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const d = await (await call('leads', { cookie })).json();
+  const q = d.quotes.find((x) => x.fields.name === 'Pat Lee');
+  assert.ok(q);
+  await call('lead-mark', { method: 'POST', cookie, body: { id: q.id, sentTo: 'Bright Floors LLC' } });
+  const d2 = await (await call('leads', { cookie })).json();
+  assert.equal(d2.marks[q.id].sentTo, 'Bright Floors LLC');
+  await call('lead-mark', { method: 'POST', cookie, body: { id: q.id } });
+  assert.equal((await (await call('leads', { cookie })).json()).marks[q.id], undefined);
+});

@@ -23,6 +23,8 @@ const MORE_SOURCES = [
   ['Kansas Register (weekly)', 'https://rules.ks.gov/browse/collections/29b1a920-facc-44b1-89b2-a5ef675bf1bc', 'Kansas cities must publish bids here, incl. Overland Park, JCCC, KCKCC and KDOT. Open the newest issue, then Notices'],
   ['Kansas DOT lettings', 'https://www.ksdot.gov/burconsmain/letdates.asp', 'road and bridge work in Kansas'],
 ];
+const TRADE = { concrete: 'Concrete or paving', construction: 'Remodel or building work', roofing: 'Roofing', electrical: 'Electrical', hvac: 'Plumbing or HVAC', excavation: 'Excavation or utility lines', masonry: 'Masonry', landscaping: 'Landscaping', fence: 'Fencing', cleaning: 'Cleaning', pest: 'Pest control', it: 'IT', security: 'Security', waste: 'Trash hauling', printing: 'Signs and printing', other: 'Other' };
+const QUOTE_TRADES = { fence: ['construction', 'other'], other: [] };
 const statusChip = (s) => { const [t, c] = STATUS[s] || [s || 'Unknown', 'chip-neutral']; return `<span class="chip ${c}">${esc(t)}</span>`; };
 
 let toastT;
@@ -49,7 +51,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities };
+const views = { today, inbox, customers, opportunities, leads };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg] = h.split(':');
@@ -69,6 +71,7 @@ async function badges() {
     const n = inb.rows.filter((r) => r.status === 'new').length, d = cus.rows.filter((c) => c.due.due).length;
     const set = (el, v) => { el.hidden = !v; el.textContent = v; };
     set($('#n-inbox'), n); set($('#n-due'), d);
+    set($('#n-leads'), inb.rows.filter((r) => r.kind === 'quote-request' && r.status === 'new').length);
   } catch {}
 }
 
@@ -137,7 +140,7 @@ async function today() {
 }
 
 /* ---------- Inbox ---------- */
-const LABEL = { contact_name: 'Name', business_name: 'Business', name: 'Name', email: 'Email', phone: 'Phone', website: 'Website', industry: 'Industry', size: 'Size', services: 'Services', city: 'City', state: 'State', travel_radius: 'Travel radius (mi)', service_states: 'Other states', nationwide: 'Nationwide', certifications: 'Certifications', pref_min: 'Smallest contract', pref_max: 'Largest contract', insurance_amount: 'Liability coverage', bonding_capacity: 'Bonding capacity', experience: 'Experience', naics: 'NAICS', notes: 'Notes', subject: 'Subject', message: 'Message', marketing: 'News opt-in', plan: 'Plan', amount: 'Amount ($/mo)', contact: 'Prefers' };
+const LABEL = { trade: 'Needs', details: 'Job', who: 'For', timeline: 'When', address: 'Address', consent: 'OK to share', contact_name: 'Name', business_name: 'Business', name: 'Name', email: 'Email', phone: 'Phone', website: 'Website', industry: 'Industry', size: 'Size', services: 'Services', city: 'City', state: 'State', travel_radius: 'Travel radius (mi)', service_states: 'Other states', nationwide: 'Nationwide', certifications: 'Certifications', pref_min: 'Smallest contract', pref_max: 'Largest contract', insurance_amount: 'Liability coverage', bonding_capacity: 'Bonding capacity', experience: 'Experience', naics: 'NAICS', notes: 'Notes', subject: 'Subject', message: 'Message', marketing: 'News opt-in', plan: 'Plan', amount: 'Amount ($/mo)', contact: 'Prefers' };
 const show = (k, v) => k === 'industry' ? INDUSTRY[v] || INDUSTRY_OLD[v] || v : k === 'certifications' ? [].concat(v).map((c) => CERTS[c] || c).join(', ') || 'None' : k === 'marketing' || k === 'nationwide' ? 'Yes' : v;
 let inboxFilter = 'new';
 async function inbox() {
@@ -147,8 +150,8 @@ async function inbox() {
   <div class="page-head"><h1>Inbox</h1></div>
   <div class="tabs"><a href="#inbox" data-f="new" ${inboxFilter === 'new' ? 'aria-current="page"' : ''}>New (${rows.filter((r) => r.status === 'new').length})</a><a href="#inbox" data-f="all" ${inboxFilter === 'all' ? 'aria-current="page"' : ''}>Everything (${rows.length})</a></div>
   ${list.length ? `<ul class="list">${list.map((r) => `<li class="${r.status === 'done' ? 'done' : ''}">
-    <div class="row between"><div><h3>${esc(r.label)}${r.fields.business_name ? `: ${esc(r.fields.business_name)}` : ''}</h3><p class="meta">${esc(fmt(r.created, true))} · ${esc(r.email)}</p></div>
-    <div class="row">${r.kind !== 'contact' ? `<a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(r.email)}">Open customer</a>` : `<a class="btn btn-secondary btn-sm" href="mailto:${esc(r.email)}">Reply by email</a>`}
+    <div class="row between"><div><h3>${esc(r.label)}${r.fields.business_name ? `: ${esc(r.fields.business_name)}` : r.kind === 'quote-request' ? `: ${esc(TRADE[r.fields.trade] || r.fields.trade)}, ${esc(r.fields.address)}` : ''}</h3><p class="meta">${esc(fmt(r.created, true))} · ${esc(r.email)}</p></div>
+    <div class="row">${r.kind === 'quote-request' ? `<a class="btn btn-secondary btn-sm" href="#leads">Open leads</a>` : r.kind !== 'contact' ? `<a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(r.email)}">Open customer</a>` : `<a class="btn btn-secondary btn-sm" href="mailto:${esc(r.email)}">Reply by email</a>`}
     <button class="btn btn-sm ${r.status === 'new' ? 'btn-primary' : 'btn-secondary'}" data-mark="${esc(r.id)}" data-to="${r.status === 'new' ? 'done' : 'new'}">${r.status === 'new' ? 'Mark done' : 'Mark as new'}</button></div></div>
     <details><summary>Details</summary><dl class="kv">${Object.entries(r.fields).filter(([k]) => k !== 'email').map(([k, v]) => `<dt>${esc(LABEL[k] || k)}</dt><dd>${esc(show(k, v))}</dd>`).join('')}</dl></details></li>`).join('')}</ul>`
     : `<div class="empty"><p>${inboxFilter === 'new' ? 'Nothing new. Form submissions from the website appear here.' : 'No submissions yet.'}</p></div>`}`;
@@ -439,4 +442,63 @@ function oppForm(o = {}, parsed = null) {
 }
 
 start().catch(() => showLogin());
+
+/* ---------- leads: quote requests and public-record leads ---------- */
+let leadTrade = '';
+async function leads() {
+  const d = await api('leads');
+  const mk = (id) => d.marks[id];
+  const fits = (trades) => d.customers.filter((c) => c.industry && trades.includes(c.industry));
+  const custOpts = d.customers.map((c) => `<option value="${esc(c.name)}">`).join('');
+  const markBox = (id) => { const m = mk(id); return m ? `<p class="small"><span class="chip chip-good">Sent to ${esc(m.sentTo || '—')}</span> ${esc(fmt(m.at))}${m.note ? ' · ' + esc(m.note) : ''} <button class="btn btn-secondary btn-sm" data-unmark="${esc(id)}">Undo</button></p>`
+    : `<form class="row small" data-mark-lead="${esc(id)}"><input name="sentTo" list="lead-custs" placeholder="Sent to which customer?" maxlength="200" style="max-width:260px"><input name="note" placeholder="Note (optional)" maxlength="500" style="max-width:220px"><button class="btn btn-secondary btn-sm">Save</button></form>`; };
+  const quoteTrades = (q) => QUOTE_TRADES[q.fields.trade] || [q.fields.trade];
+  const qs = d.quotes;
+  const items = d.public.items;
+  main.innerHTML = `
+  <div class="page-head"><h1>Leads</h1></div>
+  <p class="hint">Private jobs you can pass to your customers. Quote requests come from your website's <a href="/get-quotes.html" target="_blank" rel="noopener">Get free quotes</a> page. Public-record leads come from Kansas City, MO building permits and 311 reports and update every morning.</p>
+  <datalist id="lead-custs">${custOpts}</datalist>
+  <section class="panel"><h2>Quote requests (${qs.length})</h2>
+  ${qs.length ? `<ul class="list">${qs.map((q) => { const f = q.fields; const who = fits(quoteTrades(q)); return `<li class="${mk(q.id) ? 'done' : ''}">
+    <h3>${esc(TRADE[f.trade] || f.trade)}: ${esc(f.address)}</h3>
+    <p class="meta">${esc(fmt(q.created, true))} · ${esc(f.name)} · <a href="tel:${esc(f.phone)}">${esc(f.phone)}</a> · <a href="mailto:${esc(f.email)}">${esc(f.email)}</a></p>
+    <p>${esc(f.details)}</p>
+    <p class="small muted">For ${esc({ home: 'their home', business: 'their business', property: 'a property they manage' }[f.who] || f.who || '—')} · ${esc({ soon: 'as soon as possible', month: 'within a month', later: 'next few months', pricing: 'just getting prices' }[f.timeline] || f.timeline || '')}</p>
+    <p class="small">${who.length ? `Customers who fit: ${who.map((c) => `<a href="#customer:${encodeURIComponent(c.email)}">${esc(c.name)}</a>`).join(', ')}` : '<span class="muted">No customer in this trade yet. Good reason to sign one up.</span>'}</p>
+    ${markBox(q.id)}</li>`; }).join('')}</ul>` : '<p class="muted">No quote requests yet. Share your Get free quotes page on Facebook, Nextdoor and your Google Business Profile.</p>'}
+  </section>
+  <section class="panel"><div class="row between"><h2>Public-record leads (${items.length})</h2><button class="btn btn-secondary" id="refresh-leads">Update now</button></div>
+    <p class="small">Updated ${esc(ago(d.public.fetchedAt))}. ${Object.values(d.public.sources).map((s) => `${s.ok ? '<span class="chip chip-good">Working</span>' : '<span class="chip chip-bad">Problem</span>'} ${esc(s.name)}: ${esc(s.count)}${s.ok ? '' : ` <span class="err">(${esc(s.error)})</span>`}`).join(' &nbsp; ')}</p>
+    <p class="hint">These are public records with an address but no name or phone. Best uses: your customer stops by or mails a postcard to the address, or for permits, looks up the owner or builder on the permit. Don't mention that a neighbor reported it.</p>
+    <div class="filters-bar"><label class="sr" for="lt">Trade</label><select id="lt"><option value="">All trades</option>${Object.entries(INDUSTRY).filter(([k]) => items.some((i) => i.trades.includes(k))).map(([k, v]) => `<option value="${k}" ${leadTrade === k ? 'selected' : ''}>${esc(v)} (${items.filter((i) => i.trades.includes(k)).length})</option>`).join('')}</select>
+    <label class="sr" for="lq2">Search</label><input id="lq2" type="search" placeholder="Search address or type"><span class="muted small" id="lcount2"></span></div>
+    <div class="table-wrap"><table><thead><tr><th>Lead</th><th>Date</th><th>Address</th><th>Fits</th></tr></thead><tbody id="leadrows"></tbody></table></div>
+  </section>`;
+  const draw = () => {
+    const q = $('#lq2').value.toLowerCase();
+    const list = items.filter((i) => (!leadTrade || i.trades.includes(leadTrade)) && (!q || `${i.title} ${i.address} ${i.detail}`.toLowerCase().includes(q)));
+    $('#lcount2').textContent = `Showing ${Math.min(list.length, 200)} of ${list.length}`;
+    $('#leadrows').innerHTML = list.slice(0, 200).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td><strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
+    wire();
+  };
+  const wire = () => {
+    main.querySelectorAll('[data-mark-lead]').forEach((f) => { if (f.dataset.w) return; f.dataset.w = 1; f.addEventListener('submit', async (e) => {
+      e.preventDefault(); const fd = new FormData(f);
+      if (!fd.get('sentTo') && !fd.get('note')) return toast('Type who you sent it to.', true);
+      try { await api('lead-mark', { method: 'POST', body: { id: f.dataset.markLead, sentTo: fd.get('sentTo'), note: fd.get('note') } }); toast('Saved.'); leads(); } catch (err) { toast(err.message, true); }
+    }); });
+    main.querySelectorAll('[data-unmark]').forEach((b) => { if (b.dataset.w) return; b.dataset.w = 1; b.addEventListener('click', async () => {
+      try { await api('lead-mark', { method: 'POST', body: { id: b.dataset.unmark } }); leads(); } catch (err) { toast(err.message, true); }
+    }); });
+  };
+  $('#lt').addEventListener('change', (e) => { leadTrade = e.target.value; draw(); });
+  $('#lq2').addEventListener('input', draw);
+  draw();
+  $('#refresh-leads').addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Updating…';
+    try { const r = await api('refresh-leads', { method: 'POST', body: {} }); toast(`Updated: ${r.count} leads.`); leads(); }
+    catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Update now'; }
+  });
+}
 }
