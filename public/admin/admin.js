@@ -83,7 +83,7 @@ async function start() {
 
 /* ---------- Today ---------- */
 async function today() {
-  const [me, cus, inb] = await Promise.all([api('me'), api('customers'), api('inbox')]);
+  const [me, cus, inb, wins] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins')]);
   const due = cus.rows.filter((c) => c.due.due);
   const active = cus.rows.filter((c) => ['active', 'trialing', 'past_due'].includes(c.status));
   const fresh = inb.rows.filter((r) => r.status === 'new');
@@ -118,6 +118,8 @@ async function today() {
       ${followups.length ? `<ul class="list">${followups.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(c.profile.contact_name || '')} · ${esc(c.email)} · sample sent ${esc(ago(c.lastReportAt))}</p></div><div class="row">${s.gmail ? `<button class="btn btn-primary btn-sm" data-sendfu="${esc(c.email)}">Send follow-up</button><button class="btn btn-secondary btn-sm" data-fu="${esc(c.email)}">I followed up another way</button>` : `<button class="btn btn-secondary btn-sm" data-copyfu="${esc(c.email)}">Copy follow-up email</button><button class="btn btn-primary btn-sm" data-fu="${esc(c.email)}">Mark followed up</button>`}</div></div></li>`).join('')}</ul>` : '<div class="empty"><p>No follow-ups due.</p></div>'}
     </section>
     <aside>
+      <section class="panel"><h2>Customer wins</h2>
+      ${wins.rows.length ? `<ul class="plain">${wins.rows.slice(0, 10).map((w) => `<li><strong>${esc(w.business || w.email)}</strong> won ${esc(w.title)}${w.amount ? ` (${esc(w.amount)})` : ''} · ${esc(fmt(w.at))}${w.quote ? `<br><span class="small">"${esc(w.quote)}"</span>` : ''}<br><span class="small">${w.share ? '<span class="chip chip-good">OK to quote on the website</span>' : '<span class="muted">Private, don\'t quote</span>'}</span></li>`).join('')}</ul>` : '<p class="hint">When customers win a job, they can report it from their dashboard at /my.html. Wins and quotes show here. Ask the ones marked "OK to quote" for a Google review too.</p>'}</section>
       <section class="panel"><h2>Setup</h2><ul class="plain setup">${setup.map(([ok, y, n]) => `<li class="${ok ? '' : 'no'}">${esc(ok ? y : n)}</li>`).join('')}</ul>
       <p class="hint">Federal states: ${esc(s.states)}. SAM.gov requests today: ${esc(me.federal.requests[todayKey] || 0)}.</p>
       ${me.daily ? `<p class="hint">Daily federal update ${esc(fmt(me.daily.at, true))}: ${me.daily.ok ? `${esc(me.daily.count)} open listings` : `<span class="err">${esc(me.daily.error)}</span>`}</p>` : ''}</section>

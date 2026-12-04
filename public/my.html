@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your dashboard | Revantage KC</title>
+<meta name="description" content="Tell us what you need done in the Kansas City area and we will connect you with a local contractor who does that work. Free, no obligation.">
+<meta name="theme-color" content="#0f172a">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-head">
+  <div class="wrap head-row">
+    <a class="brand" href="index.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0369a1"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a>
+    <button class="menu-btn" type="button" data-menu="site-nav" aria-expanded="false" aria-controls="site-nav">Menu</button>
+    <nav id="site-nav" class="site-nav" aria-label="Main">
+      <a class="nav-link" href="how-it-works.html">How it works</a><a class="nav-link" href="industries.html">Industries</a><a class="nav-link" href="jobs.html">Open jobs</a><a class="nav-link" href="pricing.html">Pricing</a><a class="nav-link" href="about.html">About</a><a class="nav-link" href="contact.html">Contact</a>
+      <a class="btn btn-primary btn-sm" href="free-search.html">Free contract search</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<section class="band"><div class="wrap"><h1 id="my-h">Your dashboard</h1><p id="my-sub">Your contracts, deadlines and private job leads in one place.</p></div></section>
+<section class="section"><div class="wrap" id="my">
+<form class="panel narrow" id="my-login" hidden>
+  <h2>Sign in</h2><p>Enter the email you use with Revantage KC. We'll email you a sign-in link. No password needed.</p>
+  <div class="field"><label for="my-email">Email</label><input id="my-email" type="email" required autocomplete="email" maxlength="254"></div>
+  <p class="err" id="my-err" role="alert"></p>
+  <button class="btn btn-primary" type="submit">Email me a sign-in link</button>
+  <p class="hint">New here? <a href="free-search.html">Start with a free contract search</a>.</p>
+</form>
+<div id="my-app" hidden></div>
+</div></section>
+<script>
+{
+  const $ = (s) => document.getElementById(s);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const day = (iso) => iso ? new Date(iso).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const left = (iso) => { if (!iso) return ''; const d = Math.ceil((new Date(iso) - Date.now()) / 86400e3); return d < 0 ? 'closed' : d === 0 ? 'due today' : d === 1 ? 'due tomorrow' : `${d} days left`; };
+  const post = (p, b) => fetch('/api/my/' + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify(b || {}) }).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong.'); return d; });
+  $('my-login').addEventListener('submit', async (e) => {
+    e.preventDefault(); $('my-err').textContent = ''; const b = e.submitter; b.disabled = true;
+    try { await post('login', { email: $('my-email').value }); $('my-login').innerHTML = '<h2>Check your email</h2><p>If that address is on file, a sign-in link is on its way. It works once and lasts 30 minutes. Check Spam if you don\'t see it in a minute.</p>'; }
+    catch (err) { $('my-err').textContent = err.message; b.disabled = false; }
+  });
+  async function load() {
+    const r = await fetch('/api/my', { credentials: 'same-origin' });
+    if (r.status === 401) { $('my-login').hidden = false; return; }
+    const d = await r.json();
+    $('my-h').textContent = d.business || 'Your dashboard';
+    $('my-sub').textContent = `${d.plan ? d.plan + ' plan' : 'Free account'}${d.industry ? ' · ' + d.industry : ''} · ${d.email}`;
+    const soon = d.contracts.filter((c) => c.deadline && new Date(c.deadline) - Date.now() < 7 * 86400e3 && new Date(c.deadline) > Date.now());
+    $('my-app').innerHTML = `
+    <div class="stats">
+      <div class="stat"><span>Open contracts sent to you</span><strong>${d.contracts.length}</strong><small>${soon.length} due in the next 7 days</small></div>
+      <div class="stat"><span>Private leads in your trade</span><strong>${d.leadCount}</strong><small>from KC public records, last 3 weeks</small></div>
+      <div class="stat"><span>Wins reported</span><strong>${d.wins.length}</strong><small><a href="#win">Report a win</a></small></div>
+    </div>
+    <section class="panel"><h2>Your contracts and deadlines</h2>
+    ${d.contracts.length ? `<div class="table-wrap"><table><thead><tr><th>Contract</th><th>Due</th><th>Sent</th></tr></thead><tbody>${d.contracts.map((c) => `<tr><td><a href="contract.html?id=${encodeURIComponent(c.id)}">${esc(c.title)}</a><br><span class="muted small">${esc(c.agency || '')}</span></td><td>${esc(day(c.deadline)) || '—'}<br><span class="small ${/today|tomorrow/.test(left(c.deadline)) ? 'err' : 'muted'}">${esc(left(c.deadline))}</span></td><td class="small">${esc(day(c.sentAt))}</td></tr>`).join('')}</tbody></table></div>` : `<p class="muted">No open contracts yet. ${d.paid ? 'Your next report will add some.' : '<a href="free-search.html">Get a free contract search</a> and they will show up here.'}</p>`}
+    </section>
+    <section class="panel"><h2>Private job leads</h2>
+    ${d.paid ? (d.leads.length ? `<p class="hint">New businesses, remodels, new homes and property repairs in Kansas City public records that fit your trade. Reach out early. The first company to call usually gets the job.</p><div class="table-wrap"><table><thead><tr><th>Lead</th><th>Date</th><th>Address</th></tr></thead><tbody>${d.leads.map((l, i) => `<tr${i >= 25 ? ' class="more-lead" hidden' : ''}><td><strong>${esc(l.title)}</strong><br><span class="small muted">${esc(l.type)} · ${esc(l.source)}</span>${l.tip ? `<br><span class="small">${esc(l.tip)}</span>` : ''}</td><td class="small">${esc(day(l.date))}</td><td>${l.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address)}" target="_blank" rel="noopener">${esc(l.address)}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>${d.leads.length > 25 ? `<p><button class="btn btn-secondary" type="button" id="more-leads">Show all ${d.leads.length} leads</button></p>` : ''}` : `<p class="muted">No leads in your trade right now. ${d.industry ? '' : 'Your profile has no trade set. <a href="contact.html?subject=Set%20my%20trade">Tell us your trade</a>.'}</p>`)
+      : `<p>We found <strong>${d.leadCount}</strong> private jobs in your trade in the last 3 weeks: new businesses, remodels, new homes and property repairs around Kansas City.</p><p><a class="btn btn-primary" href="pricing.html">Get them from $19 a month</a></p>`}
+    </section>
+    <section class="panel" id="win"><h2>Report a win</h2>
+      <p>Won a job we sent you? Tell us. It helps us send you more of what works.</p>
+      <form id="win-form" class="form">
+        <div class="field"><label for="w-title">What did you win?</label><input id="w-title" name="title" required maxlength="300" placeholder="e.g. City of Olathe sidewalk repairs"></div>
+        <div class="grid-2"><div class="field"><label for="w-kind">Type</label><select id="w-kind" name="kind"><option value="government">Government contract</option><option value="private">Private job lead</option></select></div>
+        <div class="field"><label for="w-amount">Amount (optional)</label><input id="w-amount" name="amount" maxlength="20" inputmode="decimal" placeholder="$25,000"></div></div>
+        <div class="field"><label for="w-quote">A sentence about working with us (optional)</label><textarea id="w-quote" name="quote" rows="3" maxlength="1000"></textarea></div>
+        <label class="check"><input type="checkbox" name="share" value="1"><span>You can quote me and my business name on your website.</span></label>
+        <button class="btn btn-primary" type="submit">Send</button>
+      </form>
+      ${d.wins.length ? `<h3>Your wins</h3><ul>${d.wins.map((w) => `<li>${esc(w.title)}${w.amount ? ` (${esc(w.amount)})` : ''} · ${esc(day(w.at))}</li>`).join('')}</ul>` : ''}
+    </section>
+    <section class="panel"><h2>Past reports</h2>
+    ${d.reports.length ? `<ul>${d.reports.map((r) => `<li>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.subject)}</a>` : esc(r.subject)} · ${esc(day(r.at))}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>'}
+    </section>
+    <p class="row">${d.portal ? `<a class="btn btn-secondary" href="${esc(d.portal)}">Manage your subscription</a>` : ''}<a class="btn btn-secondary" href="welcome.html">Update your business profile</a><button class="btn btn-secondary" id="my-out" type="button">Sign out</button></p>`;
+    $('my-app').hidden = false;
+    $('more-leads')?.addEventListener('click', (e) => { document.querySelectorAll('.more-lead').forEach((r) => (r.hidden = false)); e.target.remove(); });
+    $('my-out').addEventListener('click', async () => { await post('logout').catch(() => {}); location.reload(); });
+    $('win-form').addEventListener('submit', async (e) => {
+      e.preventDefault(); const f = new FormData(e.target); const b = e.submitter; b.disabled = true;
+      try { await post('win', { title: f.get('title'), kind: f.get('kind'), amount: f.get('amount'), quote: f.get('quote'), share: f.get('share') === '1' }); load(); }
+      catch (err) { alert(err.message); b.disabled = false; }
+    });
+  }
+  load().catch(() => { $('my-login').hidden = false; });
+}
+</script>
+</main>
+<footer class="site-foot">
+  <div class="wrap foot-grid">
+    <div><a class="brand" href="index.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0369a1"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a><p>Government contract discovery and bid assistance for businesses in Kansas City and beyond.</p></div>
+    <div><h2>Product</h2><a href="how-it-works.html">How it works</a><a href="industries.html">Industries</a><a href="pricing.html">Pricing</a><a href="free-search.html">Free contract search</a><a href="jobs.html">KC jobs open now</a><a href="get-quotes.html">Need work done? Get quotes</a></div>
+    <div><h2>Company</h2><a href="about.html">About</a><a href="contact.html">Contact</a><a href="pricing.html#manage">Manage your subscription</a><a href="my.html">Customer sign in</a></div>
+    <div><h2>Reach us</h2><a href="mailto:revantagekc@gmail.com">revantagekc@gmail.com</a><a data-phone hidden></a><span>Kansas City</span><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of service</a></div>
+  </div>
+  <div class="wrap fine"><p>Revantage KC is a private company. It is not a government agency and is not affiliated with SAM.gov or any listed agency. Always confirm requirements in the original solicitation.</p><p>© 2026 Revantage KC</p></div>
+</footer>
+</body>
+</html>

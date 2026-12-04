@@ -134,6 +134,10 @@ The **Open jobs** page (`/jobs.html`) has a signup box. Each Monday, open **Emai
 
 Every morning at about 7 a.m., customers on a plan get an email with new public-record leads in their trade (their **Main industry**). Leads only and Starter get them once a week, Professional and Enterprise daily. Each lead goes to a customer once, and only leads from the last 10 days are sent, up to 15 per email. **Emails** in the console shows how many leads are waiting for each customer, with a **Send now** button. Customers can unsubscribe from alerts without affecting their plan. Quote requests from your website are still sent by hand from **Leads**, so you can pick the best contractor.
 
+### Customer dashboard (`/my.html`)
+
+Customers sign in with their email. They get a one-time sign-in link from your Gmail (no passwords). The dashboard shows the open contracts you've sent them with days left, their private leads (paying customers only; free accounts see how many they're missing and a link to plans), their past reports, and a **Report a win** form. Wins show up on **Today** in the console, and you get an email for each one. When a customer ticks "You can quote me", ask them for a Google review and add their quote to your website. Needs `GMAIL_APP_PASSWORD` and `SESSION_SECRET`. The link is in the website footer ("Customer sign in") and at the bottom of every report.
+
 ## How a normal day works
 
 1. Check your email. Each free search sends you an alert with a button that opens that customer in the console.

@@ -163,6 +163,9 @@ export default async (req) => {
       await store.set(`leadmark:${lid}`, mark);
       return json({ ok: true, mark });
     }
+    /* ---- wins customers report from their dashboard ---- */
+    if (route === 'wins' && m === 'GET') return json({ rows: (await getAll('win:')).sort((a, b) => b.at.localeCompare(a.at)) });
+
     /* ---- free weekly jobs email ---- */
     if (route === 'weekly' || route === 'weekly-send') {
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');

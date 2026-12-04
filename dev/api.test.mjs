@@ -430,3 +430,26 @@ test('lead alerts: right trade, each lead once, on the plan schedule', () => {
   const m = buildLeadAlert({ customer: c, leads: [items[0]], site: 'https://s', unsub: 'https://s/u' });
   assert.match(m.subject, /1 new private job lead for Top Paving/);
 });
+
+const my = (await import('../netlify/functions/my.mjs')).default;
+test('customer dashboard: emailed link signs in once, shows contracts, leads and wins', async () => {
+  const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://x.test/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+  assert.equal((await req('')).status, 401);
+  await db().set('cust:win@example.com', { email: 'win@example.com', plan: 'leads', status: 'active', profile: { business_name: 'Win Paving', industry: 'concrete' }, history: [] });
+  await db().set('leads:public', { items: [{ id: 'l1', trades: ['concrete'], date: '2026-12-03', type: 'Damaged sidewalk', title: 'Sidewalk', address: '1 Main St' }, { id: 'l2', trades: ['roofing'], title: 'Roof' }] });
+  const t = 'a'.repeat(32);
+  await db().set(`mylogin:${t}`, { email: 'win@example.com', exp: Date.now() + 60e3 });
+  const v = await req(`/verify?t=${t}`);
+  assert.equal(v.status, 303);
+  const cookie = v.headers.get('set-cookie').split(';')[0];
+  assert.equal((await req(`/verify?t=${t}`)).status, 400, 'link works only once');
+  const d = await (await req('', { cookie })).json();
+  assert.equal(d.business, 'Win Paving'); assert.deepEqual(d.leads.map((l) => l.id), ['l1']);
+  assert.equal((await req('', { cookie: cookie.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')) })).status, 401, 'tampered cookie');
+  assert.equal((await req('/win', { method: 'POST', cookie, body: {} })).status, 400);
+  await req('/win', { method: 'POST', cookie, body: { title: 'Olathe sidewalks', amount: '$12,000', share: true } });
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const ac = ok.headers.get('set-cookie').split(';')[0];
+  const w = await (await call('wins', { cookie: ac })).json();
+  assert.equal(w.rows[0].title, 'Olathe sidewalks'); assert.equal(w.rows[0].share, true);
+});
