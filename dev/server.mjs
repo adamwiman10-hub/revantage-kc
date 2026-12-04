@@ -10,6 +10,7 @@ const routes = {
   '/api/submit': (await import('../netlify/functions/submit.mjs')).default,
   '/api/config': (await import('../netlify/functions/config.mjs')).default,
   '/api/opp': (await import('../netlify/functions/opp.mjs')).default,
+  '/api/jobs': (await import('../netlify/functions/jobs.mjs')).default,
   '/api/stripe-webhook': (await import('../netlify/functions/stripe-webhook.mjs')).default,
 };
 const admin = (await import('../netlify/functions/admin.mjs')).default;

@@ -352,3 +352,8 @@ test('quote requests are saved without creating a customer, and leads can be mar
   await call('lead-mark', { method: 'POST', cookie, body: { id: q.id } });
   assert.equal((await (await call('leads', { cookie })).json()).marks[q.id], undefined);
 });
+const { tradeOf } = await import('../netlify/functions/jobs.mjs');
+test('public jobs page groups listings by trade', () => {
+  assert.equal(tradeOf('238110'), 'concrete'); assert.equal(tradeOf('237310'), 'concrete');
+  assert.equal(tradeOf('541512'), 'it'); assert.equal(tradeOf(''), 'other'); assert.equal(tradeOf('999999'), 'other');
+});
