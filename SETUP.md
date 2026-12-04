@@ -111,21 +111,22 @@ If you ever change the Gmail password, Google cancels app passwords. Create a ne
 ## How a normal day works
 
 1. Check your email. Each free search sends you an alert with a button that opens that customer in the console.
-2. Open `/admin/`. **Today** shows:
+2. Add bids from your alert emails (MissouriBUYS, QuestCDN, Public Purchase and others). Open the alert in Gmail, select all, and copy it. In the console, go to **Opportunities → Paste a bid email**, paste it and click **Fill in the form**. Check the fields, then save. If you already have that bid, the console warns you.
+3. Open `/admin/`. **Today** shows:
    - reports due (Starter weekly, the other plans daily)
    - new free searches
    - **Follow-ups due**: free-sample leads who got their report 3 or more days ago and haven't subscribed
-3. Click **Prepare report** next to a customer, then **Find matches now**. The best matches are already ticked. Untick anything that isn't a fit.
-4. Click **Build report**. The email is laid out to match the customer's plan:
+4. Click **Prepare report** next to a customer, then **Find matches now**. The best matches are already ticked. Untick anything that isn't a fit.
+5. Click **Build report**. The email is laid out to match the customer's plan:
    - **Starter:** short contract cards and a deadline list
    - **Professional:** adds "Can you bid?" checks, score breakdowns and reminders for contracts sent earlier that are due within 7 days
    - **Enterprise:** everything in Professional, plus contracts grouped by state, their team list and a link to view or download the report as a PDF
    - **No plan yet (free search):** a free sample that ends with a link to the plans
-5. Open **Contract summaries** and write a sentence or two about each job in plain English. Each summary is saved with the contract, so you write it once and it's reused for every customer.
-6. Click **Update preview**, then **Send email**. The report goes out from your Gmail, the next report is scheduled and the Enterprise share link turns on.
+6. Open **Contract summaries** and write a sentence or two about each job in plain English. Each summary is saved with the contract, so you write it once and it's reused for every customer.
+7. Click **Update preview**, then **Send email**. The report goes out from your Gmail, the next report is scheduled and the Enterprise share link turns on.
    - No Gmail app password yet? Click **Copy and open Gmail**, paste into the draft, send it, then click **Mark as sent**.
-7. For each follow-up due, click **Send follow-up**.
-8. Found a city, county or school bid? Add it under **Opportunities → Add a listing**. It's included in everyone's matching.
+8. For each follow-up due, click **Send follow-up**.
+9. Found a city, county or school bid? Add it under **Opportunities → Add a listing**. It's included in everyone's matching.
 
 ## Get found on Google (free, about 15 minutes, then a few days for verification)
 

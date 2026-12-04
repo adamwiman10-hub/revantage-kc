@@ -249,3 +249,69 @@ test('reads CivicPlus Bid Postings pages and skips stale ones', () => {
   assert.match(out[0].summary, /^Category: Road & Bridge\. Bids on structural steel/);
   assert.equal(out[1].deadline, null);
 });
+
+/* ---- pasting a bid alert email ---- */
+const { parseBidText, findDate } = await import('../netlify/lib/parsebid.mjs');
+const EMAILS = await import('./fixtures/bid-emails.mjs');
+
+test('reads a labeled bid alert email (Public Purchase style)', () => {
+  const r = parseBidText(EMAILS.PUBLIC_PURCHASE);
+  assert.equal(r.title, 'Pavement Marking Services 2027');
+  assert.equal(r.solNumber, '27-0042');
+  assert.equal(r.agency, 'City of Independence, Missouri');
+  assert.equal(r.level, 'City');
+  assert.equal(r.city, 'Independence');
+  assert.equal(r.state, 'MO');
+  assert.equal(r.deadline, '2026-12-22T20:00:00.000Z');
+  assert.equal(r.meetingDate, null, 'a non-mandatory meeting is not recorded as mandatory');
+  assert.equal(r.bonding, 'yes');
+  assert.equal(r.naics, '237310');
+  assert.match(r.url, /publicpurchase\.com\/gems\//);
+  assert.doesNotMatch(r.url, /unsubscribe/);
+});
+
+test('reads a written city notice with no labels', () => {
+  const r = parseBidText(EMAILS.CITY_NOTICE);
+  assert.equal(r.title, 'Fire Station 3 Roof Replacement');
+  assert.equal(r.agency, 'City of Overland Park, Kansas');
+  assert.equal(r.city, 'Overland Park');
+  assert.equal(r.state, 'KS');
+  assert.equal(r.deadline, '2027-01-07T20:00:00.000Z', '"until 2:00 p.m. on Thursday, January 7, 2027"');
+  assert.equal(r.meetingDate, '2026-12-15T16:00:00.000Z');
+  assert.equal(r.valueMin, '450000');
+  assert.equal(r.insuranceMin, '2000000');
+  assert.equal(r.naics, '238160');
+  assert.equal(r.solNumber, '');
+});
+
+test('reads an HTML alert table with a set-aside', () => {
+  const r = parseBidText(EMAILS.HTML_ALERT);
+  assert.equal(r.title, 'Janitorial Services for Municipal Buildings');
+  assert.equal(r.solNumber, 'RFQ 2027-011');
+  assert.equal(r.agency, 'Jackson County, Missouri');
+  assert.equal(r.state, 'MO');
+  assert.equal(r.deadline, '2027-01-12T21:00:00.000Z');
+  assert.equal(r.setAsideCode, 'SBA');
+  assert.equal(r.naics, '561720');
+  assert.equal(r.url, 'https://jacksongov.bonfirehub.com/opportunities/99999');
+});
+
+test('understands common date formats', () => {
+  assert.equal(findDate('Due 12/22/2026 2:00 PM'), '2026-12-22T20:00:00.000Z');
+  assert.equal(findDate('by 2:00 p.m. on December 18, 2026'), '2026-12-18T20:00:00.000Z');
+  assert.equal(findDate('Dec. 18th, 2026 at 14:30'), '2026-12-18T20:30:00.000Z');
+  assert.equal(findDate('2026-12-18'), '2026-12-18T23:00:00.000Z');
+  assert.equal(findDate('no date here'), null);
+});
+
+test('the admin paste route fills fields and warns about duplicates', async () => {
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('parse-bid', { method: 'POST', cookie, body: { text: 'hi' } })).status, 400);
+  const first = await (await call('parse-bid', { method: 'POST', cookie, body: { text: EMAILS.CITY_NOTICE } })).json();
+  assert.equal(first.fields.title, 'Fire Station 3 Roof Replacement');
+  assert.equal(first.duplicate, null);
+  await call('opps', { method: 'POST', cookie, body: { title: 'Fire Station 3 Roof Replacement', agency: 'City of Overland Park, Kansas' } });
+  const again = await (await call('parse-bid', { method: 'POST', cookie, body: { text: EMAILS.CITY_NOTICE } })).json();
+  assert.equal(again.duplicate.title, 'Fire Station 3 Roof Replacement');
+});

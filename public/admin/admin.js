@@ -331,7 +331,7 @@ async function opportunities() {
       <p class="hint">They update every morning by themselves. Basic SAM.gov keys allow only about 10 requests a day; ${esc(me.federal.requests[todayKey] || 0)} used today.</p>
       ${me.setup.sam ? '<button class="btn btn-secondary" id="refresh">Update now</button>' : '<div class="flash flash-warn">Add your SAM.gov key (SAM_API_KEY) in Netlify to load federal listings.</div>'}
     </section>
-    <section class="panel"><h2>Add a local listing</h2><p>City, county, state and school opportunities you find on their procurement pages. Everything you know improves the match score.</p><button class="btn btn-primary" id="addopp">Add a listing</button></section>
+    <section class="panel"><h2>Add a local listing</h2><p>Got a bid alert email? Paste it and the form fills itself in. You can also type one in.</p><div class="row"><button class="btn btn-primary" id="pasteopp">Paste a bid email</button><button class="btn btn-secondary" id="addopp">Type it in</button></div></section>
   </div>
   <section class="panel"><div class="row between"><h2>Local and state listings</h2><button class="btn btn-secondary" id="refresh-local">Update now</button></div>
     <p>${esc(data.local.length)} open listings, pulled automatically every morning. Updated ${esc(ago(data.localAt))}${data.localAt ? ` (${esc(fmt(data.localAt, true))})` : ''}.</p>
@@ -376,6 +376,7 @@ async function opportunities() {
     catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Update now'; }
   });
   $('#addopp').addEventListener('click', () => oppForm());
+  $('#pasteopp').addEventListener('click', pasteForm);
   main.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => oppForm(data.manual.find((o) => o.id === b.dataset.edit))));
   main.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Press again'; return; }
@@ -383,7 +384,25 @@ async function opportunities() {
   }));
 }
 
-function oppForm(o = {}) {
+function pasteForm() {
+  const box = $('#oppform');
+  box.innerHTML = `<form class="panel form" id="pf"><h2>Paste a bid email</h2>
+    <p class="hint">Open the bid alert in Gmail, select everything in the message (Ctrl+A or Cmd+A), copy it, and paste it here. Forwarded emails and city notices work too.</p>
+    <div class="field"><label for="pf-text">Bid email</label><textarea id="pf-text" rows="12" required placeholder="Paste the whole email here"></textarea></div>
+    <div class="row"><button class="btn btn-primary" type="submit">Fill in the form</button><button class="btn btn-secondary" type="button" id="pfc">Cancel</button></div></form>`;
+  $('#pf-text').focus();
+  $('#pfc').addEventListener('click', () => (box.innerHTML = ''));
+  $('#pf').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Reading…';
+    try {
+      const r = await api('parse-bid', { method: 'POST', body: { text: $('#pf-text').value } });
+      oppForm({ ...r.fields, bonding: r.fields.bonding === 'yes' ? true : null }, r);
+    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Fill in the form'; }
+  });
+}
+
+function oppForm(o = {}, parsed = null) {
   const local = (iso) => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const f = (k, label, extra = '', v = o[k]) => `<div class="field"><label for="of-${k}">${label}</label><input id="of-${k}" name="${k}" value="${esc(v ?? '')}" ${extra}></div>`;
   const box = $('#oppform');
@@ -401,6 +420,13 @@ function oppForm(o = {}) {
     <div class="field"><label for="of-setAsideCode">Set-aside type</label><select id="of-setAsideCode" name="setAsideCode"><option value="">None, open to all</option>${[['SBA', 'Small business'], ['LOCAL', 'Local small business'], ['MBE', 'MBE'], ['WBE', 'WBE'], ['DBE', 'DBE'], ['WOSB', 'WOSB'], ['SDVOSBC', 'SDVOSB'], ['VSA', 'Veteran-owned'], ['8A', '8(a)'], ['HZC', 'HUBZone']].map(([k, v]) => `<option value="${k}" ${o.setAsideCode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
     <div class="field"><label for="of-summary">Scope summary <span class="opt">optional, words here are matched against services</span></label><textarea id="of-summary" name="summary" rows="3">${esc(o.summary || '')}</textarea></div>
     <div class="row"><button class="btn btn-primary" type="submit">Save listing</button><button class="btn btn-secondary" type="button" id="ofc">Cancel</button></div></form>`;
+  if (parsed) {
+    const names = { title: 'title', agency: 'agency', solNumber: 'bid number', deadline: 'due date', city: 'city', url: 'link', naics: 'industry' };
+    const missing = Object.keys(names).filter((k) => !parsed.fields.found.includes(k)).map((k) => names[k]);
+    box.querySelector('h2').insertAdjacentHTML('afterend', `${parsed.duplicate ? `<p class="err">This looks like a listing you already have: <strong>${esc(parsed.duplicate.title)}</strong> (${esc(parsed.duplicate.source || parsed.duplicate.agency)}). Check before saving so it isn't listed twice.</p>` : ''}
+      <p class="hint">Filled in from the email. Check each field before saving${missing.length ? `. Not found in the email: <strong>${esc(missing.join(', '))}</strong>` : ''}.</p>`);
+    parsed.fields.found.forEach((k) => box.querySelector(`[name="${k}"]`)?.classList.add('prefilled'));
+  }
   $('#of-title').focus();
   $('#ofc').addEventListener('click', () => (box.innerHTML = ''));
   $('#of').addEventListener('submit', async (e) => {

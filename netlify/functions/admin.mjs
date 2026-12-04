@@ -5,6 +5,7 @@ import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normE
 import { rank } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
 import { refreshLocal } from '../lib/local.mjs';
+import { parseBidText } from '../lib/parsebid.mjs';
 import { buildReport } from '../lib/report.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 
@@ -121,6 +122,16 @@ export default async (req) => {
       if (!oid.startsWith('man-')) return json({ error: 'Only hand-entered listings can be deleted.' }, 400);
       await store.del(`opp:${oid.slice(4)}`);
       return json({ ok: true });
+    }
+    if (route === 'parse-bid' && m === 'POST') {
+      const b = await body(req);
+      const text = String(b.text || '');
+      if (text.trim().length < 20) return json({ error: 'Paste the whole bid email first.' }, 400);
+      const fields = parseBidText(text);
+      // Already in the system? Same bid number, or the same title.
+      const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const dup = fields.title && (await allOpps()).find((o) => (fields.solNumber && norm(o.solNumber) === norm(fields.solNumber) && norm(o.agency).split(' ')[2] === norm(fields.agency).split(' ')[2]) || norm(o.title) === norm(fields.title));
+      return json({ fields, duplicate: dup ? { id: dup.id, title: dup.title, agency: dup.agency, source: dup.source } : null });
     }
     if (route === 'refresh-local' && m === 'POST') return json(await refreshLocal());
     if (route === 'refresh' && m === 'POST') {

@@ -18,3 +18,4 @@
 .filters-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}.filters-bar input{max-width:320px}
 td .btn{white-space:nowrap}
 @media (max-width:620px){.match{grid-template-columns:auto 1fr}.match .score{grid-column:2;justify-self:start}.report-frame{height:480px}}
+.prefilled{background:#f0f9ff;border-color:#7dd3fc}
