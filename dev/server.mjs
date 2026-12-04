@@ -11,6 +11,7 @@ const routes = {
   '/api/config': (await import('../netlify/functions/config.mjs')).default,
   '/api/opp': (await import('../netlify/functions/opp.mjs')).default,
   '/api/jobs': (await import('../netlify/functions/jobs.mjs')).default,
+  '/api/unsubscribe': (await import('../netlify/functions/unsubscribe.mjs')).default,
   '/api/stripe-webhook': (await import('../netlify/functions/stripe-webhook.mjs')).default,
 };
 const admin = (await import('../netlify/functions/admin.mjs')).default;

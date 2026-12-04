@@ -7,7 +7,7 @@ export const gmailUser = () => (process.env.GMAIL_USER || process.env.CONTACT_EM
 export const canSendGmail = () => !!process.env.GMAIL_APP_PASSWORD;
 
 let transport;
-export async function sendGmail({ to, cc = [], subject, html, text }) {
+export async function sendGmail({ to, cc = [], subject, html, text, unsubscribe }) {
   if (!canSendGmail()) throw new Error('Email sending is not set up yet. Add GMAIL_APP_PASSWORD in Netlify.');
   transport ||= nodemailer.createTransport({
     host: 'smtp.gmail.com', port: 465, secure: true,
@@ -16,7 +16,8 @@ export async function sendGmail({ to, cc = [], subject, html, text }) {
   });
   const name = `${process.env.SENDER_NAME || 'Adam'} at Revantage KC`.replace(/["\r\n]/g, '');
   try {
-    const info = await transport.sendMail({ from: { name, address: gmailUser() }, to, cc, subject: String(subject).replace(/[\r\n]+/g, ' '), html, text });
+    const info = await transport.sendMail({ from: { name, address: gmailUser() }, to, cc, subject: String(subject).replace(/[\r\n]+/g, ' '), html, text,
+      ...(unsubscribe ? { list: { unsubscribe: { url: unsubscribe, comment: 'Unsubscribe' } }, headers: { 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {}) });
     return { id: info.messageId, accepted: info.accepted };
   } catch (e) {
     transport = null;

@@ -51,7 +51,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads };
+const views = { today, inbox, customers, opportunities, leads, emails };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg] = h.split(':');
@@ -500,5 +500,39 @@ async function leads() {
     try { const r = await api('refresh-leads', { method: 'POST', body: {} }); toast(`Updated: ${r.count} leads.`); leads(); }
     catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Update now'; }
   });
+}
+
+/* ---------- weekly jobs email and lead alerts ---------- */
+async function emails() {
+  const [w, a] = await Promise.all([api('weekly'), api('lead-alerts')]);
+  const rows = a.preview.rows;
+  main.innerHTML = `
+  <div class="page-head"><h1>Emails</h1></div>
+  ${w.gmail ? '' : '<div class="flash flash-warn">Email sending is not set up yet. Add GMAIL_APP_PASSWORD in Netlify (see SETUP.md) before sending.</div>'}
+  ${w.address ? '' : '<div class="flash flash-warn">Add your business mailing address as MAILING_ADDRESS in Netlify. The law (CAN-SPAM) asks for a postal address in emails like these. A P.O. box or a virtual mailbox is fine.</div>'}
+  <section class="panel"><h2>Free weekly "KC jobs this week" email</h2>
+    <p><strong>${w.subs.length}</strong> ${w.subs.length === 1 ? 'person' : 'people'} on the list. This week (starting ${esc(fmt(w.week + 'T12:00:00'))}): <strong>${w.sentThisWeek}</strong> sent.${w.log ? ` Last send ${esc(fmt(w.log.at, true))}.` : ''}</p>
+    <p class="hint">Send it every Monday morning. Each person gets the jobs closing in the next two weeks, plus new ones in their trade if they picked one. It sends 20 at a time; press Send again until it says everyone has it. People can sign up on your <a href="/jobs.html" target="_blank" rel="noopener">Open jobs</a> page.</p>
+    <div class="row"><button class="btn btn-primary" id="wk-send" ${w.subs.length && w.sentThisWeek < w.subs.length ? '' : 'disabled'}>Send this week's email${w.subs.length - w.sentThisWeek > 0 ? ` (${w.subs.length - w.sentThisWeek} left)` : ''}</button><button class="btn btn-secondary" id="wk-test">Send a test to myself</button></div>
+    <details><summary>Preview: ${esc(w.preview.subject)}</summary><iframe title="Weekly email preview" id="wk-prev" style="width:100%;height:640px;border:1px solid #e2e8f0;border-radius:8px;margin-top:8px"></iframe></details>
+    <details><summary>Who is on the list</summary>${w.subs.length ? `<div class="table-wrap"><table><thead><tr><th>Email</th><th>Trade</th><th>Joined</th><th></th></tr></thead><tbody>${w.subs.map((x) => `<tr><td>${esc(x.email)}</td><td>${esc(INDUSTRY[x.trade] || x.trade || 'All')}</td><td>${esc(fmt(x.created))}</td><td><button class="btn btn-secondary btn-sm" data-wk-remove="${esc(x.email)}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nobody yet. Post your Open jobs page in Facebook groups; the signup box is at the top.</p>'}</details>
+  </section>
+  <section class="panel"><h2>Private lead alerts for customers</h2>
+    <p class="hint">Paying customers get new private leads in their trade by email automatically every morning (Leads only and Starter: once a week; Professional and Enterprise: daily). Each lead goes to a customer only once. Customers with no trade set on their profile get nothing, so check their Main industry.</p>
+    <p class="small">${a.log ? `Last automatic run ${esc(fmt(a.log.at, true))}: ${a.log.ok ? `${a.log.sent} sent` : `<span class="err">${esc(a.log.error)}</span>`}.` : 'Has not run yet.'}</p>
+    ${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Customer</th><th>Plan</th><th>New leads waiting</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr><td><a href="#customer:${encodeURIComponent(r.email)}">${esc(r.business || r.email)}</a></td><td>${esc(PLAN[r.plan] || r.plan)}</td><td>${r.count}</td><td>${r.count ? `<button class="btn btn-secondary btn-sm" data-alert="${esc(r.email)}">Send now</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No paying customers yet. Once someone is on a plan, their leads show up here.</p>'}
+  </section>`;
+  $('#wk-prev').srcdoc = w.preview.html;
+  $('#wk-test').addEventListener('click', async (e) => { e.target.disabled = true; try { await api('weekly-send', { method: 'POST', body: { test: true } }); toast('Test sent to your Gmail.'); } catch (err) { toast(err.message, true); } e.target.disabled = false; });
+  $('#wk-send').addEventListener('click', async (e) => {
+    if (!confirm(`Send this week's jobs email to ${w.subs.length - w.sentThisWeek} people?`)) return;
+    e.target.disabled = true; e.target.textContent = 'Sending…';
+    try { const r = await api('weekly-send', { method: 'POST', body: {} }); toast(`Sent ${r.sent}.${r.remaining ? ` ${r.remaining} left: press Send again.` : ' Everyone has it.'}${r.errors.length ? ` ${r.errors.length} failed.` : ''}`, r.errors.length > 0); emails(); }
+    catch (err) { toast(err.message, true); emails(); }
+  });
+  main.querySelectorAll('[data-wk-remove]').forEach((b) => b.addEventListener('click', async () => { if (!confirm(`Remove ${b.dataset.wkRemove} from the weekly list?`)) return; try { await api('weekly-remove', { method: 'POST', body: { email: b.dataset.wkRemove } }); emails(); } catch (err) { toast(err.message, true); } }));
+  main.querySelectorAll('[data-alert]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; try { const r = await api('lead-alerts', { method: 'POST', body: { email: b.dataset.alert } }); const x = r.rows[0]; toast(x?.error || (x?.sent ? `Sent ${x.count} leads.` : 'Nothing new to send.'), !!x?.error); emails(); } catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
 }
 }

@@ -380,3 +380,53 @@ test('dangerous buildings: keeps owner-stage cases, skips ones the city is demol
   assert.equal(l.length, 2);
   assert.match(l[0].detail, /Hanover Place/); assert.equal(l[1].address, '2 Oak St, Kansas City, MO 64127');
 });
+
+const unsubscribe = (await import('../netlify/functions/unsubscribe.mjs')).default;
+const { unsubUrl, buildWeekly, buildLeadAlert, openJobs } = await import('../netlify/lib/emails.mjs');
+const { pendingFor, alertDue } = await import('../netlify/lib/alerts.mjs');
+test('weekly list: signup, admin preview, signed unsubscribe', async () => {
+  const r = await submit(form({ 'form-name': 'weekly-signup', email: 'Sam@Example.com', trade: 'concrete' }));
+  assert.equal(r.headers.get('location'), '/weekly-thanks.html');
+  assert.equal((await db().get('wsub:sam@example.com')).trade, 'concrete');
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const w = await (await call('weekly', { cookie })).json();
+  assert.ok(w.subs.some((x) => x.email === 'sam@example.com'));
+  assert.match(w.preview.html, /Unsubscribe/);
+  const bad = await unsubscribe(new Request('https://x.test/api/unsubscribe?l=weekly&e=sam%40example.com&s=nope'));
+  assert.equal(bad.status, 400);
+  const good = await unsubscribe(new Request(unsubUrl('https://x.test', 'weekly', 'sam@example.com')));
+  assert.equal(good.status, 200);
+  assert.equal(await db().get('wsub:sam@example.com'), null);
+});
+test('weekly email lists jobs closing soon and the trade first', () => {
+  const now = new Date('2026-12-04T12:00:00Z');
+  const jobs = openJobs([
+    { id: 'loc-1', title: 'Paving repairs', agency: 'Olathe', deadline: '2026-12-10T17:00:00Z', naics: '237310' },
+    { id: 'loc-2', title: 'Network switches', agency: 'Olathe Schools', deadline: '2026-12-08T17:00:00Z', naics: '541512' },
+    { id: 'sam-3', title: 'Far away', state: 'CA', deadline: '2026-12-08T17:00:00Z' },
+    { id: 'loc-4', title: 'Closed', deadline: '2026-11-01T17:00:00Z' },
+  ], now.getTime());
+  assert.deepEqual(jobs.map((j) => j.id), ['loc-2', 'loc-1']);
+  const m = buildWeekly({ jobs, site: 'https://s', unsub: 'https://s/u', trade: 'concrete', now, tradeOf, leadCount: 5 });
+  assert.ok(m.html.indexOf('Paving repairs') < m.html.indexOf('Network switches'));
+  assert.match(m.text, /5 private jobs/);
+});
+test('lead alerts: right trade, each lead once, on the plan schedule', () => {
+  const now = new Date('2026-12-04T12:00:00Z').getTime();
+  const items = [
+    { id: 'a', trades: ['concrete'], date: '2026-12-03', type: 'x', title: 'A' },
+    { id: 'b', trades: ['roofing'], date: '2026-12-03', type: 'x', title: 'B' },
+    { id: 'c', trades: ['concrete'], date: '2026-10-01', type: 'x', title: 'old' },
+    { id: 'd', trades: ['concrete'], date: '2026-12-02', type: 'x', title: 'D' },
+  ];
+  const c = { email: 'x@y.z', plan: 'leads', status: 'active', profile: { industry: 'concrete', business_name: 'Top Paving' } };
+  assert.deepEqual(pendingFor(c, items, new Set(['d']), now).map((l) => l.id), ['a']);
+  assert.equal(alertDue(c, now), true);
+  assert.equal(alertDue({ ...c, lastLeadAlertAt: '2026-12-01T12:00:00Z' }, now), false);
+  assert.equal(alertDue({ ...c, plan: 'professional', lastLeadAlertAt: '2026-12-03T12:00:00Z' }, now), true);
+  assert.equal(alertDue({ ...c, status: 'lead' }, now), false);
+  assert.equal(alertDue({ ...c, leadAlerts: false }, now), false);
+  const m = buildLeadAlert({ customer: c, leads: [items[0]], site: 'https://s', unsub: 'https://s/u' });
+  assert.match(m.subject, /1 new private job lead for Top Paving/);
+});

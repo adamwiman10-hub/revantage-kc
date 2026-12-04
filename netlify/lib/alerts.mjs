@@ -1,0 +1,50 @@
+// Sends private-work lead alerts to paying customers. Leads only and Starter
+// get them weekly; Professional and Enterprise every day there is something
+// new. Each lead goes to a customer once (remembered in leadsent:<email>).
+import { db, getAll, PLANS } from './core.mjs';
+import { leadsFor, buildLeadAlert, unsubUrl } from './emails.mjs';
+import { canSendGmail, sendGmail } from './mailer.mjs';
+
+const MAX = 15;
+const FRESH_DAYS = 10;
+const everyDays = (plan) => (plan === 'leads' || plan === 'starter' ? 7 : 1);
+
+export function pendingFor(c, items, sentIds, now = Date.now()) {
+  const cutoff = now - FRESH_DAYS * 86400e3;
+  return leadsFor(c.profile, items)
+    .filter((l) => !sentIds.has(l.id) && (!l.date || new Date(l.date).getTime() >= cutoff))
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+    .slice(0, MAX);
+}
+export const alertDue = (c, now = Date.now()) =>
+  !!PLANS[c.plan] && ['active', 'trialing'].includes(c.status) && c.leadAlerts !== false &&
+  (!c.lastLeadAlertAt || new Date(c.lastLeadAlertAt).getTime() + everyDays(c.plan) * 86400e3 - 3 * 3600e3 <= now);
+
+/* dry: report who would get what, send nothing. only: one customer email. */
+export async function runLeadAlerts({ site, dry = false, only = '', force = false } = {}) {
+  const store = db();
+  const items = (await store.get('leads:public'))?.items || [];
+  site = (site || process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, '');
+  const address = process.env.MAILING_ADDRESS || '';
+  const out = [];
+  for (const c of await getAll('cust:')) {
+    if (only && c.email !== only) continue;
+    if (!force && !alertDue(c)) continue;
+    if (force && (!PLANS[c.plan] || c.leadAlerts === false)) continue;
+    const sent = (await store.get(`leadsent:${c.email}`)) || { ids: [] };
+    const leads = pendingFor(c, items, new Set(sent.ids));
+    const row = { email: c.email, business: c.profile?.business_name || '', plan: c.plan, count: leads.length };
+    if (!leads.length || dry) { out.push(row); continue; }
+    if (!canSendGmail()) { out.push({ ...row, error: 'Email sending is not set up (GMAIL_APP_PASSWORD).' }); continue; }
+    try {
+      const unsub = unsubUrl(site, 'alerts', c.email);
+      const mail = buildLeadAlert({ customer: c, leads, site, unsub, address });
+      await sendGmail({ to: c.email, subject: mail.subject, html: mail.html, text: mail.text, unsubscribe: unsub });
+      const at = new Date().toISOString();
+      await store.set(`leadsent:${c.email}`, { at, ids: [...sent.ids, ...leads.map((l) => l.id)].slice(-1500) });
+      await store.set(`cust:${c.email}`, { ...c, lastLeadAlertAt: at, history: [...(c.history || []), { at, text: `Lead alert sent (${leads.length} leads)` }].slice(-50) });
+      out.push({ ...row, sent: true });
+    } catch (e) { out.push({ ...row, error: String(e.message || e) }); }
+  }
+  return { at: new Date().toISOString(), dry, rows: out, sent: out.filter((r) => r.sent).length };
+}

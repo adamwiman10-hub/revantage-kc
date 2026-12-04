@@ -56,14 +56,18 @@ These sites don't publish an industry code, so the site guesses one from the tit
 ## 4. Take payments with Stripe (about 20 minutes)
 
 1. Create a Stripe account and complete the business details so you can receive payouts.
-2. **Products → Add product**, three times, each one a monthly recurring price:
+2. **Products → Add product**, four times, each one a monthly recurring price:
+   - Leads only, $19
    - Starter, $49
    - Professional, $99
    - Enterprise, $249
 
    Keep these exact prices. They are how the console knows which plan someone bought.
+
+   **Founding customers (half price for life):** add a second price to each product at exactly half ($9.50, $24.50, $49.50, $124.50) and make a payment link for each one. Send those links only to your first 10 customers. The console recognizes the half prices too.
 3. For each product, choose **Create payment link**. Under **After payment**, choose **Don't show confirmation page → Redirect** and enter `https://YOUR-SITE/welcome.html`. That page collects the new customer's business profile.
-4. Add the three links in Netlify:
+4. Add the links in Netlify:
+   - `STRIPE_LINK_LEADS`
    - `STRIPE_LINK_STARTER`
    - `STRIPE_LINK_PROFESSIONAL`
    - `STRIPE_LINK_ENTERPRISE`
@@ -102,6 +106,7 @@ If you ever change the Gmail password, Google cancels app passwords. Create a ne
 | `CONTACT_PHONE` | Your business phone, e.g. `(816) 555-1234`. It appears on the website footer, About and Contact pages, and in report emails. |
 | `SENDER_NAME` | The name that signs each report. Default: `Adam`. |
 | `FOLLOWUP_OFFER` | A line added to free-sample follow-up emails, e.g. `Reply this week and your first month is 20% off.` If you mention a discount, create the coupon in Stripe too. |
+| `MAILING_ADDRESS` | Your business mailing address, e.g. `PO Box 1234, Kansas City, MO 64141`. It's printed at the bottom of the weekly jobs email and lead alerts. The CAN-SPAM law requires a postal address in marketing emails. A P.O. box or virtual mailbox is fine. |
 | `SITE_URL` | Your site's address. Report links use it. |
 | `BONFIRE_EXTRA` | More agencies that use Bonfire, in the form `org\|Name\|City\|State\|Level`, separated by `;`. For example, `olatheks\|City of Olathe\|Olathe\|KS\|City`. The org is the first part of the agency's Bonfire address (`org.bonfirehub.com`). |
 | `CIVIC_EXTRA` | More cities whose site has a standard "Bid Postings" page, in the form `https://www.city.gov/Bids.aspx\|Name\|City\|State\|Level`, separated by `;`. |
@@ -121,6 +126,14 @@ The **Leads** page in the console has two kinds of leads to pass to your custome
 
 Each lead shows which trades it fits and which of your customers work in that trade. After you pass a lead on, type the customer's name under it and click **Save**, so you know it's been handled. Public-record leads have an address but no name or phone number. Your customer can stop by or mail a postcard. They shouldn't mention that a neighbor reported it.
 
+### Free weekly "KC jobs this week" email
+
+The **Open jobs** page (`/jobs.html`) has a signup box. Each Monday, open **Emails** in the console, click **Send a test to myself** to check it, then **Send this week's email**. It sends 20 at a time from your Gmail, so press it again until it says everyone has it. Every email has an unsubscribe link that works on its own. Needs `GMAIL_APP_PASSWORD` and `MAILING_ADDRESS`.
+
+### Automatic lead alerts for paying customers
+
+Every morning at about 7 a.m., customers on a plan get an email with new public-record leads in their trade (their **Main industry**). Leads only and Starter get them once a week, Professional and Enterprise daily. Each lead goes to a customer once, and only leads from the last 10 days are sent, up to 15 per email. **Emails** in the console shows how many leads are waiting for each customer, with a **Send now** button. Customers can unsubscribe from alerts without affecting their plan. Quote requests from your website are still sent by hand from **Leads**, so you can pick the best contractor.
+
 ## How a normal day works
 
 1. Check your email. Each free search sends you an alert with a button that opens that customer in the console.
@@ -139,7 +152,7 @@ Each lead shows which trades it fits and which of your customers work in that tr
 7. Click **Update preview**, then **Send email**. The report goes out from your Gmail, the next report is scheduled and the Enterprise share link turns on.
    - No Gmail app password yet? Click **Copy and open Gmail**, paste into the draft, send it, then click **Mark as sent**.
 8. For each follow-up due, click **Send follow-up**.
-9. Open **Leads**. Send each new quote request to a customer in that trade, then mark it sent. Pick a few public-record leads for each customer too.
+9. Open **Leads**. Send each new quote request to a customer in that trade, then mark it sent. Public-record leads go out to customers automatically. On Mondays, send the weekly jobs email from **Emails**.
 10. Found a city, county or school bid? Add it under **Opportunities → Add a listing**. It's included in everyone's matching.
 
 ## Get found on Google (free, about 15 minutes, then a few days for verification)

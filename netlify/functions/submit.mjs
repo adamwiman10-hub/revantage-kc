@@ -8,6 +8,7 @@ const FORMS = {
   'free-search-quick':  { to: '/free-search-thanks.html', label: 'Free contract search (short form)', required: ['contact_name', 'business_name', 'email', 'industry', 'services', 'city', 'state'] },
   'subscriber-profile': { to: '/received.html?profile', label: 'Subscriber profile', required: ['contact_name', 'business_name', 'email', 'industry', 'services', 'city', 'state'] },
   contact:              { to: '/received.html', label: 'Contact message', required: ['name', 'email', 'subject', 'message'] },
+  'weekly-signup':      { to: '/weekly-thanks.html', label: 'Weekly jobs email signup', required: ['email'] },
   'quote-request':      { to: '/quote-thanks.html', label: 'Quote request', required: ['trade', 'details', 'address', 'name', 'phone', 'email', 'consent'] },
 };
 const TRADES = { concrete: 'Concrete, asphalt or paving', construction: 'Remodel, repair or building work', roofing: 'Roofing', electrical: 'Electrical', hvac: 'Plumbing, heating or cooling', excavation: 'Excavation, grading or utility lines', masonry: 'Masonry or brick', landscaping: 'Landscaping, mowing or snow removal', fence: 'Fencing or gates', cleaning: 'Cleaning or janitorial', pest: 'Pest control', it: 'Computers, network or IT', security: 'Security', waste: 'Trash hauling or dumpster', other: 'Something else' };
@@ -36,6 +37,13 @@ export default async (req) => {
     return htmlPage('Please check the form', `<h1>A few details are missing</h1><p>Please go back and fill in:</p><ul>${[...new Set(missing)].map((k) => `<li>${esc(NAMES[k] || k)}${k === 'email' && fields.email ? ' (that address does not look right)' : ''}</li>`).join('')}</ul><p><a class="btn btn-primary" href="javascript:history.back()">Go back to the form</a></p>`, 422);
   }
 
+  if (kind === 'weekly-signup') {
+    // Only the list entry is kept, not an inbox item, so signups do not crowd the inbox.
+    const cur = await db().get(`wsub:${fields.email}`);
+    if (!cur) await db().set(`wsub:${fields.email}`, { email: fields.email, trade: (fields.trade || '').slice(0, 30), created: new Date().toISOString(), from: (fields.from || '').slice(0, 60) });
+    else if (fields.trade) await db().set(`wsub:${fields.email}`, { ...cur, trade: fields.trade.slice(0, 30) });
+    return redirect(form.to);
+  }
   const sub = { id: id(), kind, label: form.label, created: new Date().toISOString(), status: 'new', email: fields.email, fields };
   await db().set(`sub:${sub.id}`, sub);
 

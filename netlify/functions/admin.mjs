@@ -8,7 +8,14 @@ import { refreshLocal } from '../lib/local.mjs';
 import { refreshLeads } from '../lib/leads.mjs';
 import { parseBidText } from '../lib/parsebid.mjs';
 import { buildReport } from '../lib/report.mjs';
-import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
+import { canSendGmail, sendGmail, gmailUser } from '../lib/mailer.mjs';
+import { openJobs, buildWeekly, unsubUrl } from '../lib/emails.mjs';
+import { runLeadAlerts } from '../lib/alerts.mjs';
+import { tradeOf } from './jobs.mjs';
+
+// Monday (Kansas City time) of the current week, so a weekly send can be
+// finished over several clicks without anyone getting it twice.
+const weekKey = (d = new Date()) => { const c = new Date(d.toLocaleString('en-US', { timeZone: 'America/Chicago' })); c.setDate(c.getDate() - ((c.getDay() + 6) % 7)); return c.toISOString().slice(0, 10); };
 
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_');
 const fails = new Map(); // simple in-memory brake on password guessing
@@ -155,6 +162,58 @@ export default async (req) => {
       const mark = { id: lid, sentTo: String(b.sentTo || '').slice(0, 200), note: String(b.note || '').slice(0, 500), at: new Date().toISOString() };
       await store.set(`leadmark:${lid}`, mark);
       return json({ ok: true, mark });
+    }
+    /* ---- free weekly jobs email ---- */
+    if (route === 'weekly' || route === 'weekly-send') {
+      const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+      const subs = (await getAll('wsub:')).sort((a, b) => b.created.localeCompare(a.created));
+      const jobs = openJobs(await allOpps());
+      const weekAgo = Date.now() - 7 * 86400e3;
+      const leadCount = ((await store.get('leads:public'))?.items || []).filter((l) => l.date && new Date(l.date).getTime() >= weekAgo).length;
+      const address = process.env.MAILING_ADDRESS || '';
+      const build = (email, trade) => buildWeekly({ jobs, leadCount, site, unsub: unsubUrl(site, 'weekly', email), address, trade, tradeOf });
+      const wk = weekKey();
+      const sentKeys = new Set((await store.keys(`wsent:${wk}:`)).map((k) => k.slice(`wsent:${wk}:`.length)));
+      if (m === 'GET') {
+        const p = build('you@example.com', url.searchParams.get('trade') || '');
+        return json({ subs, week: wk, sentThisWeek: subs.filter((x) => sentKeys.has(x.email)).length, preview: { subject: p.subject, html: p.html }, address: !!address, gmail: canSendGmail(), log: await store.get('log:weekly') });
+      }
+      if (m === 'POST') {
+        if (!canSendGmail()) return json({ error: 'Email sending is not set up yet. Add GMAIL_APP_PASSWORD in Netlify.' }, 400);
+        const b = await body(req);
+        if (b.test) { const p = build(gmailUser(), b.trade || ''); await sendGmail({ to: gmailUser(), subject: `[Test] ${p.subject}`, html: p.html, text: p.text }); return json({ ok: true, test: true }); }
+        if (!jobs.length) return json({ error: 'There are no open jobs to send.' }, 400);
+        // Gmail is slow per message, so send in batches of 20 per click.
+        const todo = subs.filter((x) => !sentKeys.has(x.email)).slice(0, 20);
+        const errors = [];
+        let sent = 0;
+        for (const x of todo) {
+          try {
+            const p = build(x.email, x.trade);
+            await sendGmail({ to: x.email, subject: p.subject, html: p.html, text: p.text, unsubscribe: unsubUrl(site, 'weekly', x.email) });
+            await store.set(`wsent:${wk}:${x.email}`, { at: new Date().toISOString() });
+            sent++;
+          } catch (e) { errors.push(`${x.email}: ${e.message}`); if (/app password|not set up/i.test(e.message)) break; }
+        }
+        const remaining = subs.length - sentKeys.size - sent;
+        await store.set('log:weekly', { at: new Date().toISOString(), week: wk, sent: sentKeys.size + sent, total: subs.length });
+        return json({ ok: true, sent, remaining: Math.max(remaining, 0), errors });
+      }
+    }
+    if (route === 'weekly-remove' && m === 'POST') {
+      const b = await body(req);
+      await store.del(`wsub:${normEmail(b.email)}`);
+      return json({ ok: true });
+    }
+
+    /* ---- private lead alerts ---- */
+    if (route === 'lead-alerts' && m === 'GET') {
+      return json({ preview: await runLeadAlerts({ dry: true, force: true }), log: await store.get('log:lead-alerts'), gmail: canSendGmail() });
+    }
+    if (route === 'lead-alerts' && m === 'POST') {
+      const b = await body(req);
+      const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+      return json(await runLeadAlerts({ site, only: b.email ? normEmail(b.email) : '', force: !!b.email }));
     }
     if (route === 'refresh' && m === 'POST') {
       const b = await body(req);
