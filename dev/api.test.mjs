@@ -234,3 +234,18 @@ test('reads KCATA bids and skips closed ones', () => {
   assert.equal(out[0].type, 'Request for Proposal');
   assert.equal(out[0].url, 'https://ridekc.org/kcata/business-procurement/open-bids/laptops/');
 });
+
+test('reads CivicPlus Bid Postings pages and skips stale ones', () => {
+  const row = (id, title, extra, closes, alt = '') => `<div class="listItemsRow bid${alt}"><div class="bidTitle"><span><a href="bids.aspx?bidID=${id}">${title}</a></span><br>${extra}</div>
+    <div class="bidStatus"><div><span>Status:</span><br><span>Closes:</span></div><div><span>Open</span><br><span>${closes}</span></div></div></div>`;
+  const html = `<div class="bidItems listItems"><div class="bidsHeader listHeader"><span>Road &amp; Bridge</span><span>3 Bids</span></div>
+    ${row(114, 'Products and Supplies 2027 Calendar Year', '<span>Bids on structural steel, bridge components,... [<a href="bids.aspx?bidID=114">Read on</a>]</span>', '12/18/2026 9:00 AM')}
+    ${row(41, '2025 Tree Clearing Addendum No. 1', '<span style="font-size:0.75em;"><strong>Bid No.</strong> EDV-2024-02</span><br><span></span>', 'Upon Contract', ' alt')}
+    ${row(42, 'Fire Station Addition', '<span>plans online</span>', 'Upon Contract', ' alt')}</div>`;
+  const out = local.parseCivic(html, SRC('cass', { url: 'https://www.casscounty.com/Bids.aspx' }), NOW);
+  assert.deepEqual(out.map((o) => o.id), ['loc-cass-114', 'loc-cass-42']);
+  assert.equal(out[0].deadline, '2026-12-18T15:00:00.000Z');
+  assert.equal(out[0].url, 'https://www.casscounty.com/bids.aspx?bidID=114');
+  assert.match(out[0].summary, /^Category: Road & Bridge\. Bids on structural steel/);
+  assert.equal(out[1].deadline, null);
+});

@@ -144,6 +144,34 @@ export function parseKcata(html, src, now = Date.now()) {
   return out;
 }
 
+/* ---- CivicPlus "Bid Postings" pages (Bids.aspx), used by many small cities and counties ---- */
+export function parseCivic(html, src, now = Date.now()) {
+  const out = [];
+  let category = '';
+  for (const m of html.matchAll(/<div class="bidsHeader[^"]*">\s*<span>([\s\S]*?)<\/span>|<div class="listItemsRow bid[^"]*">([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>/g)) {
+    if (m[1] != null) { category = text(m[1]); continue; }
+    const row = m[2];
+    const link = row.match(/<a href="([^"]*bids\.aspx\?bidID=(\d+))"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!link) continue;
+    const spans = [...row.matchAll(/<span[^>]*>([\s\S]*?)<\/span>/g)].map((x) => text(x[1]));
+    const status = spans[spans.indexOf('Closes:') + 1] || '';
+    if (/closed|awarded|cancel/i.test(status)) continue;
+    const when = spans.find((s) => /^\d{1,2}\/\d{1,2}\/\d{4}/.test(s)) || '';
+    const d = when.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?: (\d{1,2}):(\d{2}) ?(AM|PM))?/i);
+    const desc = text((row.match(/<br>\s*<span>([\s\S]*?)\[<a/) || [])[1]).replace(/\.{3}$/, '…');
+    const bidNo = (row.match(/Bid No\.?:?\s*<\/(?:strong|span)>\s*(?:<span>)?([^<]+)/i) || [])[1];
+    const o = base(src, { ref: bidNo ? text(bidNo) : '', title: text(link[3]), summary: [category && `Category: ${category}`, desc].filter(Boolean).join('. '),
+      deadline: d ? central(+d[3], +d[1] - 1, +d[2], d[4] ? hour12(d[4], d[6]) : 17, d[5] ? +d[5] : 0) : null,
+      url: new URL(link[1].replace(/&amp;/g, '&'), src.url).href });
+    o.id = `loc-${src.key}-${link[2]}`;
+    // "Open" with no closing date and an old year in the title or number is a stale posting
+    const years = `${o.title} ${o.solNumber}`.match(/\b20\d\d\b/g) || [];
+    if (!o.deadline && years.length && Math.max(...years.map(Number)) < new Date(now).getFullYear()) continue;
+    out.push(o);
+  }
+  return out;
+}
+
 /* ---- MoDOT: current highway letting, Kansas City area counties only ---- */
 const KC_COUNTIES = ['JACKSON', 'CLAY', 'PLATTE', 'CASS', 'RAY', 'LAFAYETTE', 'JOHNSON', 'CLINTON', 'BATES'];
 export function parseModot(html, src, counties = KC_COUNTIES) {
@@ -180,6 +208,15 @@ export function sources() {
     { key: 'jocogov', name: 'Johnson County, Kansas', level: 'County', city: 'Olathe', state: 'KS', kind: 'ionwave', org: 'jocogov' },
     { key: 'olatheschools', name: 'Olathe Public Schools', level: 'School district', city: 'Olathe', state: 'KS', kind: 'ionwave', org: 'olatheschools' },
     { key: 'kcata', name: 'Kansas City Area Transportation Authority (KCATA)', level: 'Transit', city: 'Kansas City', state: 'MO', kind: 'kcata', url: 'https://ridekc.org/kcata/business-procurement/open-bids/' },
+    { key: 'casscounty', name: 'Cass County, Missouri', level: 'County', city: 'Harrisonville', state: 'MO', kind: 'civic', url: 'https://www.casscounty.com/Bids.aspx' },
+    { key: 'claycounty', name: 'Clay County, Missouri', level: 'County', city: 'Liberty', state: 'MO', kind: 'civic', url: 'https://www.claycountymo.gov/Bids.aspx' },
+    { key: 'shawnee', name: 'City of Shawnee', level: 'City', city: 'Shawnee', state: 'KS', kind: 'civic', url: 'https://www.cityofshawnee.org/Bids.aspx' },
+    { key: 'bonnersprings', name: 'City of Bonner Springs', level: 'City', city: 'Bonner Springs', state: 'KS', kind: 'civic', url: 'https://www.bonnersprings.org/Bids.aspx' },
+    { key: 'edwardsville', name: 'City of Edwardsville', level: 'City', city: 'Edwardsville', state: 'KS', kind: 'civic', url: 'https://www.edwardsvilleks.org/Bids.aspx' },
+    { key: 'desoto', name: 'City of De Soto', level: 'City', city: 'De Soto', state: 'KS', kind: 'civic', url: 'https://www.desotoks.us/Bids.aspx' },
+    { key: 'lansing', name: 'City of Lansing', level: 'City', city: 'Lansing', state: 'KS', kind: 'civic', url: 'https://www.lansingks.org/Bids.aspx' },
+    { key: 'basehor', name: 'City of Basehor', level: 'City', city: 'Basehor', state: 'KS', kind: 'civic', url: 'https://www.cityofbasehor.org/Bids.aspx' },
+    { key: 'roelandpark', name: 'City of Roeland Park', level: 'City', city: 'Roeland Park', state: 'KS', kind: 'civic', url: 'https://www.roelandpark.org/Bids.aspx' },
     { key: 'leessummit', name: "City of Lee's Summit", level: 'City', city: "Lee's Summit", state: 'MO', kind: 'leessummit', url: 'https://cityofls.net/procurement-contract-services/solicitation-information' },
     { key: 'wyco', name: 'Unified Government of Wyandotte County/Kansas City, KS', level: 'County', city: 'Kansas City', state: 'KS', kind: 'wyco', url: 'https://purchasing.wycokck.org/eProcurement/Bid_Download.aspx' },
     { key: 'modot', name: 'Missouri Department of Transportation', level: 'State', city: '', state: 'MO', kind: 'modot', url: 'https://modotweb.modot.mo.gov/BidLettingPlansRoom/Letting' },
@@ -188,6 +225,11 @@ export function sources() {
   for (const e of String(process.env.BONFIRE_EXTRA || '').split(';').map((s) => s.trim()).filter(Boolean)) {
     const [org, name, city, state, level] = e.split('|').map((s) => s.trim());
     if (/^[a-z0-9-]{2,40}$/.test(org || '') && name) list.push({ key: `bf-${org}`, name, level: level || 'City', city: city || '', state: (state || 'MO').toUpperCase(), kind: 'bonfire', org });
+  }
+  // More CivicPlus sites: CIVIC_EXTRA="https://www.example.gov/Bids.aspx|Name|City|ST|Level; ..."
+  for (const e of String(process.env.CIVIC_EXTRA || '').split(';').map((s) => s.trim()).filter(Boolean)) {
+    const [url, name, city, state, level] = e.split('|').map((s) => s.trim());
+    if (/^https:\/\/[a-z0-9.-]+\/bids\.aspx$/i.test(url || '') && name) list.push({ key: `cp-${slug(new URL(url).host.replace(/^www\./, ''))}`, name, level: level || 'City', city: city || '', state: (state || 'MO').toUpperCase(), kind: 'civic', url });
   }
   // More IonWave agencies: IONWAVE_EXTRA="org|Name|City|ST|Level; ..."
   for (const e of String(process.env.IONWAVE_EXTRA || '').split(';').map((s) => s.trim()).filter(Boolean)) {
@@ -201,6 +243,7 @@ async function pull(src) {
   if (src.kind === 'bonfire') return parseBonfire(await get(`https://${src.org}.bonfirehub.com/opportunities/rss`), src);
   if (src.kind === 'ionwave') return parseIonwave(await get(`https://${src.org}.ionwave.net/SourcingEvents.aspx?SourceType=1`), src);
   if (src.kind === 'kcata') return parseKcata(await get(src.url), src);
+  if (src.kind === 'civic') return parseCivic(await get(src.url), src);
   if (src.kind === 'leessummit') return parseLeesSummit(await get(src.url), src);
   if (src.kind === 'wyco') return parseWyco(await get(src.url), src);
   if (src.kind === 'modot') return parseModot(await get(src.url), src, process.env.MODOT_COUNTIES ? process.env.MODOT_COUNTIES.split(',').map((s) => s.trim()) : undefined);
