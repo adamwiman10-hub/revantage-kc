@@ -17,11 +17,12 @@ const routes = {
 const admin = (await import('../netlify/functions/admin.mjs')).default;
 const share = (await import('../netlify/functions/share.mjs')).default;
 const my = (await import('../netlify/functions/my.mjs')).default;
+const tradeJobs = (await import('../netlify/functions/trade-jobs.mjs')).default;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.png': 'image/png' };
 const port = Number(process.env.PORT || 8888);
 http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${port}`);
-  const fn = routes[url.pathname] || (url.pathname.startsWith('/api/admin/') ? admin : url.pathname === '/api/my' || url.pathname.startsWith('/api/my/') ? my : url.pathname.startsWith('/r/') ? share : null);
+  const fn = routes[url.pathname] || (url.pathname.startsWith('/api/admin/') ? admin : url.pathname === '/api/my' || url.pathname.startsWith('/api/my/') ? my : url.pathname.startsWith('/r/') ? share : url.pathname.startsWith('/government-jobs') ? tradeJobs : null);
   if (fn) {
     const chunks = []; for await (const c of req) chunks.push(c);
     const r = await fn(new Request(url, { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks) }));

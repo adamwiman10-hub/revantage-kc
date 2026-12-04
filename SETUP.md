@@ -138,6 +138,13 @@ Every morning at about 7 a.m., customers on a plan get an email with new public-
 
 Customers sign in with their email. They get a one-time sign-in link from your Gmail (no passwords). The dashboard shows the open contracts you've sent them with days left, their private leads (paying customers only; free accounts see how many they're missing and a link to plans), their past reports, and a **Report a win** form. Wins show up on **Today** in the console, and you get an email for each one. When a customer ticks "You can quote me", ask them for a Google review and add their quote to your website. Needs `GMAIL_APP_PASSWORD` and `SESSION_SECRET`. The link is in the website footer ("Customer sign in") and at the bottom of every report.
 
+### Pages for Google
+
+- **Trade pages by city** (63 pages, like `fence-companies-olathe-ks.html`): seven homeowner trades in nine suburbs, each with the quote form. They're built from the Kansas City trade pages. After editing a Kansas City trade page, run `node dev/build-city-pages.mjs` to rebuild the city pages and `sitemap.xml`.
+- **Government jobs by trade** (`/government-jobs/` and `/government-jobs/concrete`, etc.): live lists of open bids for each trade, built fresh from your listings so Google can read them.
+
+After deploying, open Google Search Console (search.google.com/search-console), add your site, and submit `sitemap.xml` so Google finds the new pages faster.
+
 ## How a normal day works
 
 1. Check your email. Each free search sends you an alert with a button that opens that customer in the console.

@@ -453,3 +453,14 @@ test('customer dashboard: emailed link signs in once, shows contracts, leads and
   const w = await (await call('wins', { cookie: ac })).json();
   assert.equal(w.rows[0].title, 'Olathe sidewalks'); assert.equal(w.rows[0].share, true);
 });
+
+const tradeJobs = (await import('../netlify/functions/trade-jobs.mjs')).default;
+test('government jobs by trade pages render, unknown trades 404', async () => {
+  const r = await tradeJobs(new Request('https://x.test/government-jobs/concrete'));
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  assert.match(html, /<h1>Concrete, asphalt and paving government bids/);
+  assert.match(html, /rel="canonical" href="https:\/\/x.test\/government-jobs\/concrete"/);
+  assert.equal((await tradeJobs(new Request('https://x.test/government-jobs/<script>'))).status, 404);
+  assert.equal((await tradeJobs(new Request('https://x.test/government-jobs/'))).status, 200);
+});
