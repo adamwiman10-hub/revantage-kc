@@ -99,6 +99,23 @@ export function parseWyco(html, src) {
   return out;
 }
 
+/* ---- IonWave (Johnson County KS, Olathe Schools, ...): public list of open bids ---- */
+export function parseIonwave(html, src) {
+  const out = [];
+  for (const [, row] of html.matchAll(/<tr class="rg(?:Alt)?Row"[^>]*>([\s\S]*?)<\/tr>/g)) {
+    const c = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((x) => text(x[1]));
+    // columns: view icon, bid number, title, type, organization, issue date, close date/time
+    const [, num, title, type, org, issued, closes] = c;
+    if (!title) continue;
+    const ref = String(num || '').replace(/\s+Addendum\s*\d*$/i, '').trim();
+    const d = (s) => { const m = String(s || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?: (\d{1,2}):(\d{2})(?::\d{2})? ?(AM|PM))?/i); return m ? central(+m[3], +m[1] - 1, +m[2], m[4] ? hour12(m[4], m[6]) : 17, m[5] ? +m[5] : 0) : null; };
+    const o = base(src, { ref, title, posted: d(issued), deadline: d(closes), url: `https://${src.org}.ionwave.net/SourcingEvents.aspx?SourceType=1`, summary: type ? `${type}${org && org !== 'Purchasing' && org !== 'Procurement' ? `, ${org}` : ''}` : '' });
+    o.type = type || 'Solicitation';
+    out.push(o);
+  }
+  return out;
+}
+
 /* ---- MoDOT: current highway letting, Kansas City area counties only ---- */
 const KC_COUNTIES = ['JACKSON', 'CLAY', 'PLATTE', 'CASS', 'RAY', 'LAFAYETTE', 'JOHNSON', 'CLINTON', 'BATES'];
 export function parseModot(html, src, counties = KC_COUNTIES) {
@@ -131,6 +148,9 @@ export function sources() {
   const list = [
     { key: 'kcmo', name: 'City of Kansas City, Missouri', level: 'City', city: 'Kansas City', state: 'MO', kind: 'bonfire', org: 'kcmo' },
     { key: 'jackson', name: 'Jackson County, Missouri', level: 'County', city: 'Kansas City', state: 'MO', kind: 'bonfire', org: 'jacksongov' },
+    { key: 'olathe', name: 'City of Olathe', level: 'City', city: 'Olathe', state: 'KS', kind: 'bonfire', org: 'olatheks' },
+    { key: 'jocogov', name: 'Johnson County, Kansas', level: 'County', city: 'Olathe', state: 'KS', kind: 'ionwave', org: 'jocogov' },
+    { key: 'olatheschools', name: 'Olathe Public Schools', level: 'School district', city: 'Olathe', state: 'KS', kind: 'ionwave', org: 'olatheschools' },
     { key: 'leessummit', name: "City of Lee's Summit", level: 'City', city: "Lee's Summit", state: 'MO', kind: 'leessummit', url: 'https://cityofls.net/procurement-contract-services/solicitation-information' },
     { key: 'wyco', name: 'Unified Government of Wyandotte County/Kansas City, KS', level: 'County', city: 'Kansas City', state: 'KS', kind: 'wyco', url: 'https://purchasing.wycokck.org/eProcurement/Bid_Download.aspx' },
     { key: 'modot', name: 'Missouri Department of Transportation', level: 'State', city: '', state: 'MO', kind: 'modot', url: 'https://modotweb.modot.mo.gov/BidLettingPlansRoom/Letting' },
@@ -140,16 +160,24 @@ export function sources() {
     const [org, name, city, state, level] = e.split('|').map((s) => s.trim());
     if (/^[a-z0-9-]{2,40}$/.test(org || '') && name) list.push({ key: `bf-${org}`, name, level: level || 'City', city: city || '', state: (state || 'MO').toUpperCase(), kind: 'bonfire', org });
   }
+  // More IonWave agencies: IONWAVE_EXTRA="org|Name|City|ST|Level; ..."
+  for (const e of String(process.env.IONWAVE_EXTRA || '').split(';').map((s) => s.trim()).filter(Boolean)) {
+    const [org, name, city, state, level] = e.split('|').map((s) => s.trim());
+    if (/^[a-z0-9-]{2,40}$/.test(org || '') && name) list.push({ key: `iw-${org}`, name, level: level || 'City', city: city || '', state: (state || 'KS').toUpperCase(), kind: 'ionwave', org });
+  }
   return list;
 }
 
 async function pull(src) {
   if (src.kind === 'bonfire') return parseBonfire(await get(`https://${src.org}.bonfirehub.com/opportunities/rss`), src);
+  if (src.kind === 'ionwave') return parseIonwave(await get(`https://${src.org}.ionwave.net/SourcingEvents.aspx?SourceType=1`), src);
   if (src.kind === 'leessummit') return parseLeesSummit(await get(src.url), src);
   if (src.kind === 'wyco') return parseWyco(await get(src.url), src);
   if (src.kind === 'modot') return parseModot(await get(src.url), src, process.env.MODOT_COUNTIES ? process.env.MODOT_COUNTIES.split(',').map((s) => s.trim()) : undefined);
   return [];
 }
+
+const srcUrl = (s) => s.url || (s.kind === 'ionwave' ? `https://${s.org}.ionwave.net/SourcingEvents.aspx?SourceType=1` : `https://${s.org}.bonfirehub.com/portal/`);
 
 export async function refreshLocal() {
   const store = db();
@@ -162,11 +190,11 @@ export async function refreshLocal() {
     const r = results[i];
     if (r.status === 'fulfilled') {
       items.push(...r.value);
-      status[src.key] = { name: src.name, url: src.url || `https://${src.org}.bonfirehub.com/portal/`, ok: true, count: r.value.length, at };
+      status[src.key] = { name: src.name, url: srcUrl(src), ok: true, count: r.value.length, at };
     } else {
       const kept = cache.items.filter((o) => o.id.startsWith(`loc-${src.key}-`));
       items.push(...kept);
-      status[src.key] = { name: src.name, url: src.url || `https://${src.org}.bonfirehub.com/portal/`, ok: false, count: kept.length, error: String(r.reason?.message || r.reason).slice(0, 200), at, lastOk: cache.sources?.[src.key]?.ok ? cache.sources[src.key].at : cache.sources?.[src.key]?.lastOk || null };
+      status[src.key] = { name: src.name, url: srcUrl(src), ok: false, count: kept.length, error: String(r.reason?.message || r.reason).slice(0, 200), at, lastOk: cache.sources?.[src.key]?.ok ? cache.sources[src.key].at : cache.sources?.[src.key]?.lastOk || null };
     }
   });
   const seen = new Set();

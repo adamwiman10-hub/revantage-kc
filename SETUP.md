@@ -41,6 +41,9 @@ Every morning the site also collects open bids from these sites:
 
 - City of Kansas City, MO (Bonfire)
 - Jackson County, MO (Bonfire)
+- City of Olathe (Bonfire)
+- Johnson County, KS (IonWave)
+- Olathe Public Schools (IonWave)
 - City of Lee's Summit
 - Wyandotte County / Kansas City, KS
 - MoDOT highway lettings, Kansas City area counties only
@@ -98,6 +101,7 @@ If you ever change the Gmail password, Google cancels app passwords. Create a ne
 | `FOLLOWUP_OFFER` | A line added to free-sample follow-up emails, e.g. `Reply this week and your first month is 20% off.` If you mention a discount, create the coupon in Stripe too. |
 | `SITE_URL` | Your site's address. Report links use it. |
 | `BONFIRE_EXTRA` | More agencies that use Bonfire, in the form `org\|Name\|City\|State\|Level`, separated by `;`. For example, `olatheks\|City of Olathe\|Olathe\|KS\|City`. The org is the first part of the agency's Bonfire address (`org.bonfirehub.com`). |
+| `IONWAVE_EXTRA` | More agencies that use IonWave, in the same form as `BONFIRE_EXTRA`. The org is the first part of `org.ionwave.net`. |
 | `MODOT_COUNTIES` | The Missouri counties to keep from MoDOT lettings. Default: `JACKSON,CLAY,PLATTE,CASS,RAY,LAFAYETTE,JOHNSON,CLINTON,BATES`. |
 
 ## How a normal day works

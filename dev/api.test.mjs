@@ -203,3 +203,17 @@ test('local listings are matched, with a soft industry penalty for guessed codes
   assert.ok(good.score > off.score);
   assert.ok(off.score > 0, 'a wrong guess does not zero out the listing');
 });
+
+test('reads an IonWave open-bids table (Johnson County, KS)', () => {
+  const html = `<table class="rgMasterTable"><tbody><tr class="rgRow" valign="top" id="x0"><td align="center"><span title="View Bid"></span></td><td>2026-057 Addendum 2</td><td>On-Call Airfield Paving Repairs</td><td>IFB</td><td>Purchasing</td><td>11/20/2026</td><td class="rgSorted">12/15/2026 02:00:00 PM (CT)</td></tr>
+  <tr class="rgAltRow" valign="top" id="x1"><td></td><td>27-014</td><td>VMWare Subscription Renewal</td><td>RFB</td><td>Technology</td><td>12/1/2026</td><td>12/16/2026 02:30:00 PM (CT)</td></tr></tbody></table>`;
+  const out = local.parseIonwave(html, SRC('jocogov', { org: 'jocogov', state: 'KS', level: 'County' }));
+  assert.equal(out.length, 2);
+  assert.equal(out[0].solNumber, '2026-057');
+  assert.equal(out[0].title, 'On-Call Airfield Paving Repairs');
+  assert.equal(out[0].deadline, '2026-12-15T20:00:00.000Z');
+  assert.equal(out[0].naics, '237310');
+  assert.equal(out[1].naics, '541512');
+  assert.equal(out[1].summary, 'RFB, Technology');
+  assert.match(out[0].url, /^https:\/\/jocogov\.ionwave\.net\//);
+});
