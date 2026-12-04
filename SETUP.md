@@ -117,6 +117,7 @@ The **Leads** page in the console has two kinds of leads to pass to your custome
   - new businesses getting a business license, commercial spaces about to open, and commercial construction, remodels and demolition (from city permits)
   - 311 reports that the property owner usually has to pay to fix: sewer backups, yard water line leaks, property maintenance violations, weeds, trash, rats and rental inspections
   - Overland Park permits: commercial construction, tenant finish and demolition, new homes, pools (they need a fence) and large additions
+  - KCMO Dangerous Buildings List: buildings the owner must repair or tear down (cases already handed to a city demolition contractor are left out)
 
 Each lead shows which trades it fits and which of your customers work in that trade. After you pass a lead on, type the customer's name under it and click **Save**, so you know it's been handled. Public-record leads have an address but no name or phone number. Your customer can stop by or mail a postcard. They shouldn't mention that a neighbor reported it.
 

@@ -129,6 +129,27 @@ export function issueLeads(rows) {
   return out;
 }
 
+// Dangerous Buildings List (ax3m-jhxx): open cases where the owner must repair
+// or tear down. Cases already handed to a city demolition contractor are left
+// out, since the owner is no longer hiring.
+const OWNER_STAGES = /Ongoing|On Hold|By Owner/i;
+export function dangerousLeads(rows) {
+  const out = [];
+  for (const r of rows) {
+    if (!r.address || !OWNER_STAGES.test(r.statusofcase || '')) continue;
+    out.push({
+      id: `kcdb-${r.casenumber}`, source: 'KCMO dangerous buildings', type: 'Dangerous building', title: 'Dangerous building: owner must repair or demolish',
+      trades: ['construction', 'roofing', 'excavation', 'waste', 'masonry'],
+      tip: 'The city has declared this building dangerous. The owner has to fix it or tear it down, so they need a contractor, a demolition crew or both.',
+      address: r.location || `${r.address}, Kansas City, MO ${r.zip_code || ''}`.trim(),
+      date: r.case_opened, ref: `Case ${r.casenumber}`,
+      detail: [r.statusofcase, r.neighborhood && titleCase(r.neighborhood)].filter(Boolean).join(' · '),
+      url: 'https://data.kcmo.org/d/ax3m-jhxx',
+    });
+  }
+  return out;
+}
+
 export async function refreshLeads() {
   const since = day(DAYS);
   const sources = {};
@@ -152,10 +173,11 @@ export async function refreshLeads() {
     where: `IssueDaysBack <= ${DAYS}`, outFields: 'CaseNumber,PermitType,WorkClass,Description,Project,IssueDate,Valuation,MainAddressLine1,MainAddressLine2',
     orderByFields: 'IssueDate DESC', resultRecordCount: '2000',
   })));
-  const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op };
+  const danger = await run('dangerous', 'KCMO dangerous buildings', async () => dangerousLeads(await socrata('ax3m-jhxx', { $order: 'case_opened DESC', $limit: '2000' })));
+  const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op, 'KCMO dangerous buildings': danger };
   for (const s of Object.values(sources)) if (!s.ok) s.count = byName[s.name].length;
   const seen = new Set();
-  const items = [...permits, ...op, ...issues].filter((i) => !seen.has(i.id) && seen.add(i.id))
+  const items = [...permits, ...op, ...issues, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const data = { fetchedAt: new Date().toISOString(), items, sources };
   await db().set('leads:public', data);

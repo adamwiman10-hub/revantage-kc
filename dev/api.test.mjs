@@ -370,3 +370,13 @@ test('reads Overland Park permits: pools, new homes, commercial; skips tests and
   assert.equal(l[0].type, 'Pool going in'); assert.equal(l[0].address, '8675 W 135th St, Overland Park, KS 66223'); assert.match(l[0].detail, /\$65,000/);
   assert.equal(l[1].title, 'Commercial remodel: Dental Office'); assert.ok(l[1].trades.includes('it'));
 });
+const { dangerousLeads } = await import('../netlify/lib/leads.mjs');
+test('dangerous buildings: keeps owner-stage cases, skips ones the city is demolishing', () => {
+  const l = dangerousLeads([
+    { casenumber: '2025-00344', address: '3808 Central St', zip_code: '64111', location: '3808 Central St, Kansas City, MO, 64111', statusofcase: 'Ongoing Case', neighborhood: 'HANOVER PLACE', case_opened: '2025-12-16T00:00:00.000' },
+    { casenumber: '2025-00001', address: '1 Elm St', statusofcase: 'Notice to Proceed Issued (Demolition)' },
+    { casenumber: '2025-00002', address: '2 Oak St', zip_code: '64127', statusofcase: 'Rehab By Owner In Progress' },
+  ]);
+  assert.equal(l.length, 2);
+  assert.match(l[0].detail, /Hanover Place/); assert.equal(l[1].address, '2 Oak St, Kansas City, MO 64127');
+});

@@ -457,7 +457,7 @@ async function leads() {
   const items = d.public.items;
   main.innerHTML = `
   <div class="page-head"><h1>Leads</h1></div>
-  <p class="hint">Private jobs you can pass to your customers. Quote requests come from your website's <a href="/get-quotes.html" target="_blank" rel="noopener">Get free quotes</a> page. Public-record leads come from Kansas City, MO building permits and 311 reports and Overland Park building permits and update every morning.</p>
+  <p class="hint">Private jobs you can pass to your customers. Quote requests come from your website's <a href="/get-quotes.html" target="_blank" rel="noopener">Get free quotes</a> page. Public-record leads come from Kansas City, MO building permits and 311 reports, the Dangerous Buildings List and Overland Park building permits, and update every morning.</p>
   <datalist id="lead-custs">${custOpts}</datalist>
   <section class="panel"><h2>Quote requests (${qs.length})</h2>
   ${qs.length ? `<ul class="list">${qs.map((q) => { const f = q.fields; const who = fits(quoteTrades(q)); return `<li class="${mk(q.id) ? 'done' : ''}">
