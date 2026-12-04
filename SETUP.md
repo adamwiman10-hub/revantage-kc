@@ -64,7 +64,7 @@ These sites don't publish an industry code, so the site guesses one from the tit
 
    Keep these exact prices. They are how the console knows which plan someone bought.
 
-   **Founding customers (half price for life):** add a second price to each product at exactly half ($9.50, $24.50, $49.50, $124.50) and make a payment link for each one. Send those links only to your first 10 customers. The console recognizes the half prices too.
+   **Founding customers (half price for life):** add a second price to each product at exactly half ($9.50, $24.50, $49.50, $124.50) and make a payment link for each one. Send those links only to your first 5 customers. The console recognizes the half prices too.
 3. For each product, choose **Create payment link**. Under **After payment**, choose **Don't show confirmation page → Redirect** and enter `https://YOUR-SITE/welcome.html`. That page collects the new customer's business profile.
 4. Add the links in Netlify:
    - `STRIPE_LINK_LEADS`

@@ -70,7 +70,7 @@ const files = (await fs.readdir(pub)).filter((f) => f.endsWith('.html')).sort();
 const urls = [];
 for (const f of files) {
   const s = await fs.readFile(path.join(pub, f), 'utf8');
-  if (/name="robots" content="noindex/.test(s) || f.startsWith('sample-')) continue;
+  if (/name="robots" content="noindex/.test(s) || (f.startsWith('sample-') && f !== 'sample-leads.html')) continue;
   urls.push(f === 'index.html' ? `${SITE}/` : `${SITE}/${f}`);
 }
 const { JOB_TRADES } = await import('../netlify/functions/trade-jobs.mjs');
