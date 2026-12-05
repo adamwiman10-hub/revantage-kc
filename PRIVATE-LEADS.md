@@ -10,6 +10,8 @@
 | Overland Park permits | Commercial builds, tenant finish, new homes, pools, additions |
 | **Overland Park development plans (new)** | New commercial projects and subdivisions going through city approval, months before they're built. Best lead for builders and subcontractors. |
 | **Overland Park code cases (new)** | Owners told to fix roofs, decks, driveways, yards or junk |
+| **Weather Service storm reports (new)** | Hail of 1 inch or more, wind damage, tornadoes, flooded buildings, heavy snow and ice within about 65 miles of KC, one lead per town per storm. Best for roofers, tree crews, restoration and snow removal. |
+| **Overland Park rental registrations (new)** | Properties just registered as rentals. Landlords need make-ready cleaning, lawn care, pest control and repairs. |
 | **Raymore permits (new)** | New homes, additions, commercial work, with the builder's company name so subs know who to call |
 
 You can see them all in **Admin → Leads**. Click **Update now** to pull them immediately.

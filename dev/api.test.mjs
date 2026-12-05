@@ -541,3 +541,18 @@ test('private lead matching scores trade, services, location and freshness', () 
   assert.ok(scoreLead(p, other, now).score <= 30);
   assert.deepEqual(rankLeads(p, [other, far, fit], now).map((r) => r.lead.id), ['a', 'b', 'c']);
 });
+
+const { stormLeads } = await import('../netlify/lib/leads.mjs');
+test('storm reports: grouped by town and day, near KC only, flooded roads skipped', () => {
+  const f = (p) => ({ properties: { st: 'KS', county: 'Johnson', valid: '2026-05-08T22:00:00Z', lat: 38.88, lon: -94.82, ...p } });
+  const l = stormLeads([
+    f({ typetext: 'HAIL', magnitude: '1.75', city: '2 N Olathe' }),
+    f({ typetext: 'HAIL', magnitude: '1.00', city: 'Olathe' }),
+    f({ typetext: 'HAIL', magnitude: '0.50', city: 'Lenexa' }),
+    f({ typetext: 'TSTM WND DMG', city: 'Wichita', lat: 37.69, lon: -97.33 }),
+    f({ typetext: 'FLASH FLOOD', city: 'Lenexa', remark: 'Road closed by high water.' }),
+    f({ typetext: 'FLASH FLOOD', city: 'Shawnee', remark: 'Water entered several basements.' }),
+  ]);
+  assert.deepEqual(l.map((x) => x.title), ['Hail damage likely near Olathe', 'Flooding reported near Shawnee']);
+  assert.equal(l[0].ref, '2 reports'); assert.match(l[0].tip, /1.75 inches/);
+});

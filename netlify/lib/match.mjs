@@ -221,8 +221,8 @@ export function rank(profile, opps, now = Date.now()) {
    customer, out of 100: Trade 40, Services 15, Location 25, How new 15,
    Job size 5. Leads outside the customer's trade are capped at 30. */
 const LEAD_ALIAS = { facilities: ['cleaning'], environmental: ['waste'] };
-const BIG_LEADS = /project planned|subdivision|commercial construction|new home being built|demolition|torn down|dangerous|site development|commercial remodel/i;
-export const leadCity = (addr) => (String(addr || '').match(/,\s*([A-Za-z .']+?),?\s+(MO|KS)\b/) || [])[1]?.trim() || '';
+const BIG_LEADS = /tornado|hail|project planned|subdivision|commercial construction|new home being built|demolition|torn down|dangerous|site development|commercial remodel/i;
+export const leadCity = (addr) => (String(addr || '').match(/(?:^|,)\s*([A-Za-z .']+?),?\s+(MO|KS)\b/) || [])[1]?.trim() || '';
 export function scoreLead(profile = {}, lead, now = Date.now()) {
   const p = profile || {};
   const parts = [];

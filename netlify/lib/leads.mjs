@@ -10,6 +10,7 @@
 //     construction, tenant finish, demolition, new homes, pools and additions.
 //   - Overland Park development plans and open code cases (city ArcGIS).
 //   - Raymore, MO building permits with the builder's company name.
+//   - National Weather Service storm reports (hail, wind, floods, snow).
 //   - KCMO permits also cover new homes, finished homes, pools, house
 //     demolitions, short-term rental registrations and site development.
 // Each lead lists the trades it fits so it can be passed to the right
@@ -262,6 +263,68 @@ export function raymoreLeads(features) {
   return out;
 }
 
+// Storm reports from the National Weather Service Kansas City office (via the
+// Iowa Environmental Mesonet archive of Local Storm Reports). Grouped by
+// town, day and kind, so one storm makes one lead per town, not thirty.
+const LSR_URL = 'https://mesonet.agron.iastate.edu/geojson/lsr.geojson';
+const KC = [39.1, -94.58];
+const miles = (lat, lon) => { const r = Math.PI / 180, dLat = (lat - KC[0]) * r, dLon = (lon - KC[1]) * r; const a = Math.sin(dLat / 2) ** 2 + Math.cos(KC[0] * r) * Math.cos(lat * r) * Math.sin(dLon / 2) ** 2; return 7918 * Math.asin(Math.sqrt(a)); };
+const STORM_RULES = [
+  [(t, m) => t === 'HAIL' && m >= 1, 'Hail damage likely', ['roofing', 'construction'], (m) => `Hail ${m} inch${m === 1 ? '' : 'es'} across was reported. Hail that size damages roofs, siding, gutters and windows, and insurance usually pays for repairs.`],
+  [(t) => t === 'TORNADO', 'Tornado damage', ['roofing', 'construction', 'landscaping', 'waste', 'electrical', 'cleaning', 'masonry'], () => 'A tornado was reported. Owners will need cleanup, tree removal, roofing and rebuilding.'],
+  [(t) => /WND DMG/.test(t), 'Wind damage reported', ['roofing', 'landscaping', 'construction', 'waste', 'electrical'], () => 'Storm winds damaged trees or buildings here. Owners need tree work, debris hauling and roof or siding repairs.'],
+  [(t) => /FLOOD/.test(t), 'Flooding reported', ['cleaning', 'construction', 'hvac', 'electrical'], () => 'Flooding was reported. Flooded basements and buildings need water cleanup, drying and repairs.'],
+  [(t, m) => /SNOW/.test(t) && m >= 4, 'Heavy snow', ['landscaping'], (m) => `About ${m} inches of snow was reported. Businesses and homeowners need plowing and shoveling.`],
+  [(t) => /ICE STORM|FREEZING RAIN/.test(t), 'Ice storm', ['landscaping', 'electrical', 'roofing'], () => 'Ice was reported. Ice brings down limbs and power lines, and lots need salting.'],
+];
+const townOf = (c) => String(c || '').replace(/^\d+(\.\d+)?\s+[NSEW]{1,3}\s+/i, '').trim();
+export function stormLeads(features, now = Date.now()) {
+  const groups = new Map();
+  for (const f of features) {
+    const a = f.properties || {};
+    const t = String(a.typetext || '').toUpperCase();
+    const m = Number(a.magnitude) || 0;
+    const rule = STORM_RULES.find(([test]) => test(t, m));
+    if (!rule || !['MO', 'KS'].includes(a.st || a.state) || miles(a.lat, a.lon) > 65) continue;
+    // Flooded roads alone are not work for a contractor; flooded buildings are.
+    if (/FLOOD/.test(t) && !/home|house|basement|building|business|structure|residen|apartment|garage|water (entered|into|in)/i.test(a.remark || '')) continue;
+    const town = townOf(a.city);
+    if (!town) continue;
+    const day = String(a.valid || '').slice(0, 10);
+    const key = `${rule[1]}|${town}|${a.st}|${day}`;
+    const g = groups.get(key) || { rule, town, st: a.st, county: a.county, valid: a.valid, max: 0, n: 0, remark: '' };
+    g.n++; g.max = Math.max(g.max, m); if (!g.remark && a.remark) g.remark = String(a.remark).slice(0, 180);
+    groups.set(key, g);
+  }
+  return [...groups.entries()].map(([key, g]) => {
+    const [, type, trades, tip] = g.rule;
+    return {
+      id: `storm-${key.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}`, source: 'Weather Service storm reports', type, trades,
+      tip: `${tip(g.max)} Knock on doors or mail flyers in the area while it's fresh.`,
+      title: `${type} near ${titleCase(g.town.toUpperCase())}`,
+      address: `${titleCase(g.town.toUpperCase())}, ${g.st}`,
+      date: g.valid, ref: `${g.n} report${g.n === 1 ? '' : 's'}`,
+      detail: [`${g.county} County`, g.remark].filter(Boolean).join(' · '),
+      url: 'https://www.weather.gov/eax/',
+    };
+  });
+}
+
+// Overland Park rental registrations. The layer has no dates, so the newest
+// case numbers are taken and dated the day we first see them.
+export function opRentalLeads(features) {
+  return features.filter(({ attributes: a }) => a.MainAddressLine1 && /Issued|Active/i.test(a.PermitStatus || 'Issued')).map(({ attributes: a }) => ({
+    id: `oprent-${a.CaseNumber}`, source: 'Overland Park rental registrations', type: 'New rental property',
+    trades: ['cleaning', 'landscaping', 'pest', 'hvac', 'construction'],
+    tip: 'This property was just registered as a rental. Landlords need make-ready cleaning, lawn care, pest control and repairs between tenants.',
+    title: `New rental property${a.RentalPropertyType ? `: ${a.RentalPropertyType.toLowerCase()}` : ''}`,
+    address: `${titleCase(a.MainAddressLine1)}, Overland Park, KS`,
+    date: null, ref: a.CaseNumber,
+    detail: [a.RentalPropertyType, a.NumberRentalBuildings > 1 && `${a.NumberRentalBuildings} buildings`].filter(Boolean).join(' · '),
+    url: a.EPlaceLink || 'https://www.opkansas.org/',
+  }));
+}
+
 export async function refreshLeads() {
   const since = day(DAYS);
   const sources = {};
@@ -298,14 +361,29 @@ export async function refreshLeads() {
     where: `Issued_Date >= CURRENT_TIMESTAMP - ${DAYS}`, outFields: 'Project_ID,Description,Property,Match_addr,Issued_Date,Square_Footage,Contractor_Name,Name',
     orderByFields: 'Issued_Date DESC', resultRecordCount: '1000',
   })));
+  const storms = await run('storms', 'Weather Service storm reports', async () => {
+    const u = new URL(LSR_URL);
+    u.searchParams.set('wfos', 'EAX,TOP');
+    u.searchParams.set('sts', new Date(Date.now() - DAYS * 864e5).toISOString().slice(0, 16) + 'Z');
+    u.searchParams.set('ets', new Date().toISOString().slice(0, 16) + 'Z');
+    let r;
+    try { r = await fetch(u, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(20000) }); }
+    catch (e) { throw new Error(e.name === 'TimeoutError' ? `${u.host} took too long to answer` : `could not reach ${u.host}`); }
+    if (!r.ok) throw new Error(`${u.host} answered ${r.status}`);
+    return stormLeads((await r.json()).features || []);
+  });
+  const opRent = await run('oprent', 'Overland Park rental registrations', async () => opRentalLeads(await arcgis(`${OP_BASE}/Registered_Rental_Property/FeatureServer/0/query`, {
+    where: `CaseNumber LIKE 'RENT${new Date().getFullYear()}-%'`, outFields: 'CaseNumber,PermitStatus,RentalPropertyType,NumberRentalBuildings,MainAddressLine1,EPlaceLink',
+    orderByFields: 'CaseNumber DESC', resultRecordCount: '40',
+  })));
   const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op, 'KCMO dangerous buildings': danger,
-    'Overland Park development plans': opDev, 'Overland Park code cases': opCode, 'Raymore permits': ray };
+    'Overland Park development plans': opDev, 'Overland Park code cases': opCode, 'Raymore permits': ray, 'Weather Service storm reports': storms, 'Overland Park rental registrations': opRent };
   for (const s of Object.values(sources)) if (!s.ok) s.count = byName[s.name].length;
   const prevDate = new Map(prev.items.map((i) => [i.id, i.date]));
   const nowIso = new Date().toISOString();
-  for (const i of opDev) if (!i.date) i.date = (prevDate.get(i.id) && prevDate.get(i.id) <= nowIso && prevDate.get(i.id)) || nowIso;
+  for (const i of [...opDev, ...opRent]) if (!i.date) i.date = (prevDate.get(i.id) && prevDate.get(i.id) <= nowIso && prevDate.get(i.id)) || nowIso;
   const seen = new Set();
-  const items = [...opDev, ...permits, ...op, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
+  const items = [...storms, ...opDev, ...opRent, ...permits, ...op, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   for (const i of items) i.strength = leadStrength({ type: i.type });
   const data = { fetchedAt: new Date().toISOString(), items, sources };

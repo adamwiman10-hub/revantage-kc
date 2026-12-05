@@ -22,7 +22,7 @@ export const unsubUrl = (site, list, email) => `${site}/api/unsubscribe?l=${list
              timing is unknown or a builder may already be lined up (new
              businesses, new homes, development plans, remodels).
    None of these are posted jobs: they are early signs from public records. */
-const LIKELY = /order|reported|backup|leak|sidewalk|inspection|violation|overgrown|trash on|rats|dangerous|damaged|cleanout|smell|torn down|demolition/i;
+const LIKELY = /order|reported|backup|leak|sidewalk|inspection|violation|overgrown|trash on|rats|dangerous|damaged|cleanout|smell|torn down|demolition|hail|tornado|wind damage|flooding|heavy snow|ice storm/i;
 export const leadStrength = (l) => l.strength || (LIKELY.test(`${l.type || ''}`) ? 'likely' : 'possible');
 export const STRENGTH_LABEL = { likely: 'Likely need', possible: 'Possible need' };
 const tag = (l) => { const k = leadStrength(l); return `<span style="display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:bold;text-transform:none;${k === 'likely' ? 'background:#dcfce7;color:#166534' : 'background:#f1f5f9;color:#475569'}">${STRENGTH_LABEL[k]}</span>`; };

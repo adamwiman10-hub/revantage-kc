@@ -467,7 +467,7 @@ start().catch(() => showLogin());
 /* ---------- leads: quote requests and public-record leads ---------- */
 // Likely need: the owner was ordered to fix something or a problem was reported.
 // Possible need: something new is happening that usually leads to hiring.
-const LIKELY_RE = /order|reported|backup|leak|sidewalk|inspection|violation|overgrown|trash on|rats|dangerous|damaged|cleanout|smell|torn down|demolition/i;
+const LIKELY_RE = /order|reported|backup|leak|sidewalk|inspection|violation|overgrown|trash on|rats|dangerous|damaged|cleanout|smell|torn down|demolition|hail|tornado|wind damage|flooding|heavy snow|ice storm/i;
 const strengthOf = (l) => l.strength || (LIKELY_RE.test(l.type || '') ? 'likely' : 'possible');
 const strengthChip = (l) => strengthOf(l) === 'likely' ? '<span class="chip chip-good" title="The owner was ordered to fix something or a problem was reported">Likely need</span>' : '<span class="chip chip-neutral" title="Something new is happening that usually leads to hiring">Possible need</span>';
 let leadStrengthFilter = '';
@@ -522,7 +522,7 @@ async function leads(pick) {
   const items = d.public.items;
   main.innerHTML = `
   <div class="page-head"><h1>Leads</h1></div>
-  <p class="hint">Private jobs you can pass to your customers. Quote requests come from your website's <a href="/get-quotes.html" target="_blank" rel="noopener">Get free quotes</a> page. Public-record leads come from Kansas City, MO permits and 311 reports, the Dangerous Buildings List, Overland Park permits, development plans and code cases, and Raymore permits, and update every morning.</p>
+  <p class="hint">Private jobs you can pass to your customers. Quote requests come from your website's <a href="/get-quotes.html" target="_blank" rel="noopener">Get free quotes</a> page. Public-record leads come from Kansas City, MO permits and 311 reports, the Dangerous Buildings List, Overland Park permits, development plans, code cases and rental registrations, Raymore permits, and National Weather Service storm reports, and update every morning.</p>
   <datalist id="lead-custs">${custOpts}</datalist>
   <section class="panel"><h2>Find matches for a customer</h2>
     <p class="hint">Scores every private lead for one customer, like the government matches: trade, services, location, how new it is and job size. Tick the best ones and email them.</p>
