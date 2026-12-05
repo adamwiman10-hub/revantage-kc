@@ -10,7 +10,7 @@ import { parseBidText } from '../lib/parsebid.mjs';
 import { buildReport } from '../lib/report.mjs';
 import { canSendGmail, sendGmail, gmailUser } from '../lib/mailer.mjs';
 import { openJobs, buildWeekly, unsubUrl } from '../lib/emails.mjs';
-import { runLeadAlerts } from '../lib/alerts.mjs';
+import { runLeadAlerts, pendingFor } from '../lib/alerts.mjs';
 import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 
@@ -276,8 +276,10 @@ export default async (req) => {
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
 
       const shareToken = /^[A-Za-z0-9_-]{32}$/.test(b.shareToken || '') ? b.shareToken : token();
+      const leadSent = (await store.get(`leadsent:${c.email}`)) || { ids: [] };
+      const reportLeads = pendingFor(c, (await store.get('leads:public'))?.items || [], new Set(leadSent.ids));
       const rep = buildReport(c, picked, {
-        intro: b.intro, now: new Date(), siteUrl: site, notes,
+        intro: b.intro, now: new Date(), siteUrl: site, notes, leads: reportLeads,
         reminders: earlier.filter((r) => r.days <= 7).map((r) => ({ ...r, url: `${site}/contract.html?id=${encodeURIComponent(r.id)}` })),
         upcoming: earlier.filter((r) => r.days <= 45),
         shareUrl: `${site}/r/${shareToken}`,
@@ -289,6 +291,8 @@ export default async (req) => {
       if (b.send) {
         await sendGmail({ to: recipients[0], cc: recipients.slice(1), subject: rep.subject, html: rep.html, text: rep.text });
         b.save = true;
+        // Paying customers: leads in the report count as sent, so lead alerts don't repeat them.
+        if (PLANS[c.plan] && reportLeads.length) await store.set(`leadsent:${c.email}`, { at: new Date().toISOString(), ids: [...leadSent.ids, ...reportLeads.slice(0, 6).map((l) => l.id)].slice(-1500) });
       }
       if (b.save) {
         const at = new Date().toISOString();

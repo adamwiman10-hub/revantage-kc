@@ -488,3 +488,14 @@ test('bid alert emails: complete ones are added, duplicates and old ones skipped
   assert.equal(r.label, 'Bid alerts'); assert.deepEqual(r.queue, []);
   assert.equal((await call('alert-mail', { method: 'POST', cookie })).status, 400, 'no app password in tests');
 });
+
+test('reports include private jobs: samples hide house numbers, paid plans show full addresses', () => {
+  const lead = { id: 'l9', type: 'New home being built', title: 'New home being built', address: '16704 Garnett St, Overland Park, KS 66221', tip: 'Builders hire out flatwork.', trades: ['concrete'] };
+  const sample = buildReport({ email: 'a@b.c', profile: { business_name: 'Test Co' } }, [], { leads: [lead], siteUrl: 'https://s' });
+  assert.match(sample.html, /Private jobs near you/); assert.match(sample.html, /16700 block of Garnett St/); assert.doesNotMatch(sample.html, /16704/);
+  const paid = buildReport({ email: 'a@b.c', plan: 'professional', profile: { business_name: 'Test Co' } }, [], { leads: [lead], siteUrl: 'https://s' });
+  assert.match(paid.html, /16704 Garnett St/);
+  const { score: sc } = { score };
+  const r = sc({ industry: 'concrete', services: 'driveways', city: 'Olathe', state: 'KS' }, { title: 'Sidewalk repair', naics: '238110', city: "Lee's Summit", state: 'MO', deadline: '2030-01-01' });
+  assert.equal(r.parts.find((x) => x.factor === 'Location').points, 18);
+});

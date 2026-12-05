@@ -127,6 +127,14 @@ ${detail(o) ? button('See the full contract', detail(o)) : ''}${full && o.url &&
   const team = plan === 'enterprise' ? String(p.team || '').split(/[\s,;]+/).filter((e) => e.includes('@')).slice(0, 10) : [];
   const deadlineRows = plan === 'starter' ? [...matches.map((m) => ({ title: m.opp.title, deadline: m.opp.deadline })), ...(opts.upcoming || []).map((r) => ({ ...r, earlier: true }))].filter((r) => r.deadline).sort((a, b) => a.deadline.localeCompare(b.deadline)) : [];
   const shareUrl = plan === 'enterprise' ? opts.shareUrl : '';
+  // Private jobs from KC public records that fit the customer's trade. Free
+  // samples get a short taste with house numbers hidden.
+  const block = (a) => String(a || '').replace(/^(\d+)(\d{2})\b/, (_, h) => `${h}00 block of`).replace(/^(\d{1,2})\b(?! block)/, 'Block of');
+  const leads = (opts.leads || []).slice(0, plan === 'sample' ? 3 : 6).map((l) => ({ ...l, where: plan === 'sample' ? block(l.address) : l.address }));
+  const leadsHtml = leads.length ? `<p style="margin:26px 0 4px;font-size:17px;font-weight:800;color:${C.navy}">Private jobs near you</p>
+<p style="margin:0 0 10px;font-size:14px;color:${C.mute}">From Kansas City public records this week: owners and builders who may need your kind of work soon.</p>
+${leads.map((l) => `<div style="border:1px solid ${C.line};border-radius:10px;padding:12px 14px;margin:0 0 10px"><p style="margin:0;font-size:12px;font-weight:700;color:${C.accent};text-transform:uppercase">${esc(l.type)}</p><p style="margin:2px 0 0;font-weight:700;color:${C.navy}">${esc(l.title)}</p>${l.where ? `<p style="margin:2px 0 0;font-size:14px">${plan === 'sample' ? esc(l.where) : `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.where)}" style="color:${C.ink}">${esc(l.where)}</a>`}</p>` : ''}${l.tip ? `<p style="margin:6px 0 0;font-size:14px">${esc(l.tip)}</p>` : ''}</div>`).join('')}
+${plan === 'sample' ? box(`<strong>Want every private job in your trade?</strong> Full addresses, sent to you as they come in. Leads only is $19 a month, and every plan includes them.${site ? ` <a href="${esc(site)}/pricing.html" style="color:${C.accent};font-weight:700">See the plans</a>` : ''}`, C.info) : ''}` : '';
   const manage = opts.portalUrl || (site ? `${site}/pricing.html#manage` : '');
 
   const html = `<div style="font-family:${FONT};max-width:640px;margin:0 auto;color:${C.ink};line-height:1.55">
@@ -137,6 +145,7 @@ ${reminders.length ? `<div style="border:1px solid ${C.line};border-left:4px sol
 <p style="margin:0 0 6px;font-size:16px">Hi ${esc(who)},</p>
 <p style="margin:0 0 18px;font-size:15px">${esc(opening)}</p>
 ${strip}${body}
+${leadsHtml}
 ${deadlineRows.length ? `<p style="margin:22px 0 8px;font-size:15px;font-weight:700;color:${C.navy}">Deadline list</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;border-collapse:collapse;margin:0 0 8px">${deadlineRows.map((r) => `<tr><td style="padding:8px 0;border-bottom:1px solid ${C.line};width:80px;font-weight:700;color:${C.navy};vertical-align:top">${esc(dueShort(r.deadline))}</td><td style="padding:8px 0;border-bottom:1px solid ${C.line}">${esc(r.title)}${r.earlier ? ` <span style="color:${C.mute}">(sent earlier)</span>` : ''}</td></tr>`).join('')}</table>` : ''}
 ${shareUrl ? `<div style="text-align:center;margin:12px 0 8px">${button('View or download this report (PDF)', shareUrl)}</div><p style="margin:0 0 16px;font-size:13px;color:${C.mute};text-align:center">Forward this link to anyone on your team: <a href="${esc(shareUrl)}" style="color:${C.accent}">${esc(shareUrl)}</a></p>` : ''}
 ${full ? box(`<strong>Question about a solicitation?</strong> Reply with the contract name and your question. I will dig through the documents and get back to you${plan === 'enterprise' ? ' the same business day' : ' within one business day'}.`, C.info) : ''}
@@ -161,6 +170,7 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
         ...flags(m, o, now).map((f) => line(`Heads up: ${f}`)),
         ...(detail(o) ? [line(`Details: ${detail(o)}`)] : []), ''];
     }),
+    ...(leads.length ? ['PRIVATE JOBS NEAR YOU', ...leads.map((l) => `- ${l.type}: ${l.title}${l.where ? `, ${l.where}` : ''}`), ...(plan === 'sample' && site ? [`Every private job in your trade, from $19 a month: ${site}/pricing.html`] : []), ''] : []),
     ...(deadlineRows.length ? ['DEADLINE LIST', ...deadlineRows.map((r) => `${dueShort(r.deadline)}  ${r.title}${r.earlier ? ' (sent earlier)' : ''}`), ''] : []),
     ...(shareUrl ? [`View or download this report: ${shareUrl}`, ''] : []),
     ...(plan === 'sample' && n && site ? [`Want contracts like these every week? Plans start at $49 a month: ${site}/pricing.html`, ''] : []),

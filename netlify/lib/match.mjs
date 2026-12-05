@@ -87,6 +87,11 @@ export const INDUSTRY_WORDS = {
   it: 'network software computer laptop server cybersecurity penetration testing wireless switches firewall technology',
 };
 
+// Cities in the Kansas City metro. A job anywhere in the metro is a short
+// drive for a KC business, even across the state line.
+const KC_METRO = new Set(['kansas city', 'overland park', 'olathe', 'lenexa', 'shawnee', 'leawood', 'merriam', 'prairie village', 'mission', 'roeland park', 'gardner', 'edgerton', 'spring hill', 'de soto', 'bonner springs', 'edwardsville', 'basehor', 'lansing', 'leavenworth', 'tonganoxie', 'fairway', 'westwood', 'mission hills', 'lake quivira', 'lee\'s summit', 'lees summit', 'independence', 'blue springs', 'liberty', 'gladstone', 'raytown', 'grandview', 'belton', 'raymore', 'kearney', 'smithville', 'parkville', 'riverside', 'north kansas city', 'grain valley', 'oak grove', 'harrisonville', 'peculiar', 'pleasant hill', 'excelsior springs', 'platte city', 'sugar creek', 'greenwood', 'lake lotawana', 'claycomo', 'pleasant valley', 'kansas city international airport']);
+export const inMetro = (city) => KC_METRO.has(String(city || '').trim().toLowerCase().replace(/[’]/g, "'").replace(/,.*$/, ''));
+
 // SAM.gov set-aside codes mapped to the certification boxes on the forms.
 const SET_ASIDES = {
   SBA: ['small'], SBP: ['small'],
@@ -145,6 +150,7 @@ export function score(profile, opp, now = Date.now()) {
   const sameCity = opp.city && p.city && opp.city.trim().toLowerCase() === p.city.trim().toLowerCase();
   if (!os) add('Location', 20, 10, 'unknown', 'Place of performance not published');
   else if (os === home && sameCity) add('Location', 20, 20, 'good', `In ${opp.city}, your home city`);
+  else if (inMetro(opp.city) && inMetro(p.city) && (os === home || served.includes(os) || ['MO', 'KS'].includes(os))) add('Location', 20, os === home ? 19 : 18, 'good', `In ${opp.city}, in the Kansas City area`);
   else if (os === home) { add('Location', 20, 16, 'good', `In your state${opp.city ? ` (${opp.city})` : ''}`); if (p.travel_radius) verify.push(`Check the distance to ${opp.city || 'the site'} against your ${p.travel_radius}-mile radius`); }
   else if (served.includes(os)) add('Location', 20, 14, 'good', `In ${os}, a state you serve`);
   else if (p.nationwide) add('Location', 20, 12, 'partial', `In ${os}; you take work nationwide`);
@@ -154,7 +160,7 @@ export function score(profile, opp, now = Date.now()) {
   const lo = money(p.pref_min), hi = money(p.pref_max);
   const vmin = money(opp.valueMin), vmax = money(opp.valueMax) ?? vmin;
   if (vmin == null && vmax == null) add('Project size', 10, 8, 'unknown', 'Value not published');
-  else if (lo == null && hi == null) add('Project size', 10, 7, 'partial', 'No preferred size on your profile');
+  else if (lo == null && hi == null) add('Project size', 10, 8, 'unknown', 'No preferred size on your profile');
   else if ((hi == null || (vmin ?? vmax) <= hi) && (lo == null || (vmax ?? vmin) >= lo)) add('Project size', 10, 10, 'good', 'Inside your preferred range');
   else add('Project size', 10, 2, 'poor', 'Outside your preferred range');
 
