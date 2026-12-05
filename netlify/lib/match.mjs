@@ -215,3 +215,57 @@ export function rank(profile, opps, now = Date.now()) {
     .map((o) => ({ opp: o, ...score(profile, o, now) }))
     .sort((a, b) => b.score - a.score || String(a.opp.deadline || '9').localeCompare(String(b.opp.deadline || '9')));
 }
+
+/* ---------- private leads ----------
+   Scores one public-record lead (permit, 311 report, code case…) for one
+   customer, out of 100: Trade 40, Services 15, Location 25, How new 15,
+   Job size 5. Leads outside the customer's trade are capped at 30. */
+const LEAD_ALIAS = { facilities: ['cleaning'], environmental: ['waste'] };
+const BIG_LEADS = /project planned|subdivision|commercial construction|new home being built|demolition|torn down|dangerous|site development|commercial remodel/i;
+export const leadCity = (addr) => (String(addr || '').match(/,\s*([A-Za-z .']+?),?\s+(MO|KS)\b/) || [])[1]?.trim() || '';
+export function scoreLead(profile = {}, lead, now = Date.now()) {
+  const p = profile || {};
+  const parts = [];
+  const add = (factor, max, points, status, note) => parts.push({ factor, max, points, status, note });
+  const mine = [p.industry, ...(LEAD_ALIAS[p.industry] || [])].filter(Boolean);
+  const idx = Math.min(...mine.map((t) => (lead.trades || []).indexOf(t)).filter((i) => i >= 0), 99);
+  const label = (INDUSTRY_LABELS[p.industry] || 'your trade').toLowerCase();
+  if (!p.industry) add('Trade', 40, 15, 'unknown', 'No main industry on their profile');
+  else if (idx < 3) add('Trade', 40, 40, 'good', `Main trade for this job: ${label}`);
+  else if (idx < 99) add('Trade', 40, 32, 'good', `Also needs ${label}`);
+  else add('Trade', 40, 0, 'poor', `Doesn't usually need ${label}`);
+
+  // Not the title: project and place names ("Oak Park") would match by accident.
+  const text = words(`${lead.type} ${lead.tip} ${lead.detail}`);
+  // Their own services words count most; general trade words a little.
+  const own = words(p.services);
+  const gen = words(INDUSTRY_WORDS[p.industry]);
+  const hits = [...own.keys()].filter((w) => text.has(w)).map((w) => own.get(w));
+  const genHits = [...gen.keys()].filter((w) => text.has(w) && !own.has(w)).map((w) => gen.get(w));
+  if (hits.length >= 2) add('Services', 15, 15, 'good', `Mentions ${hits.slice(0, 3).join(', ')}`);
+  else if (hits.length === 1) add('Services', 15, 12, 'good', `Mentions ${hits[0]}`);
+  else if (genHits.length) add('Services', 15, 8, 'ok', `Mentions ${genHits.slice(0, 2).join(', ')}`);
+  else add('Services', 15, idx < 99 ? 5 : 0, 'unknown', 'None of their services named');
+
+  const city = leadCity(lead.address);
+  const home = String(p.city || '').trim().toLowerCase();
+  if (!city) add('Location', 25, 15, 'unknown', 'City not listed');
+  else if (home && city.toLowerCase() === home) add('Location', 25, 25, 'good', `In ${city}, their home city`);
+  else if (inMetro(city) && (!home || inMetro(home))) add('Location', 25, home ? 22 : 18, home ? 'good' : 'unknown', `In ${city}, in the Kansas City area`);
+  else add('Location', 25, 8, 'poor', `In ${city}, outside their area`);
+
+  const age = lead.date ? (now - new Date(lead.date).getTime()) / 864e5 : 30;
+  if (age <= 3) add('How new', 15, 15, 'good', 'New in the last 3 days');
+  else if (age <= 7) add('How new', 15, 12, 'good', 'New this week');
+  else if (age <= 14) add('How new', 15, 8, 'ok', `${Math.round(age)} days old`);
+  else add('How new', 15, 4, 'poor', `${Math.round(age)} days old`);
+
+  if (BIG_LEADS.test(`${lead.type} ${lead.title}`)) add('Job size', 5, 5, 'good', 'Bigger job');
+  else add('Job size', 5, 3, 'ok', 'Smaller job');
+
+  let total = parts.reduce((s, x) => s + x.points, 0);
+  if (p.industry && idx === 99) total = Math.min(total, 30);
+  return { lead, score: Math.round(total), parts };
+}
+export const rankLeads = (profile, leads, now = Date.now()) =>
+  leads.map((l) => scoreLead(profile, l, now)).sort((a, b) => b.score - a.score || String(b.lead.date || '').localeCompare(String(a.lead.date || '')));

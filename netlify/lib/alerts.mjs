@@ -4,17 +4,18 @@
 import { db, getAll, PLANS } from './core.mjs';
 import { leadsFor, buildLeadAlert, unsubUrl } from './emails.mjs';
 import { canSendGmail, sendGmail } from './mailer.mjs';
+import { rankLeads } from './match.mjs';
 
 const MAX = 15;
 const FRESH_DAYS = 10;
+export const MIN_SCORE = 55;
 const everyDays = (plan) => (plan === 'leads' || plan === 'starter' ? 7 : 1);
 
 export function pendingFor(c, items, sentIds, now = Date.now()) {
   const cutoff = now - FRESH_DAYS * 86400e3;
-  return leadsFor(c.profile, items)
-    .filter((l) => !sentIds.has(l.id) && (!l.date || new Date(l.date).getTime() >= cutoff))
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
-    .slice(0, MAX);
+  // Best match first (see scoreLead in match.mjs); weak fits are left out.
+  const fresh = leadsFor(c.profile, items).filter((l) => !sentIds.has(l.id) && (!l.date || new Date(l.date).getTime() >= cutoff));
+  return rankLeads(c.profile, fresh, now).filter((r) => r.score >= MIN_SCORE).slice(0, MAX).map((r) => r.lead);
 }
 export const alertDue = (c, now = Date.now()) =>
   !!PLANS[c.plan] && ['active', 'trialing'].includes(c.status) && c.leadAlerts !== false &&
@@ -37,14 +38,24 @@ export async function runLeadAlerts({ site, dry = false, only = '', force = fals
     if (!leads.length || dry) { out.push(row); continue; }
     if (!canSendGmail()) { out.push({ ...row, error: 'Email sending is not set up (GMAIL_APP_PASSWORD).' }); continue; }
     try {
-      const unsub = unsubUrl(site, 'alerts', c.email);
-      const mail = buildLeadAlert({ customer: c, leads, site, unsub, address });
-      await sendGmail({ to: c.email, subject: mail.subject, html: mail.html, text: mail.text, unsubscribe: unsub });
-      const at = new Date().toISOString();
-      await store.set(`leadsent:${c.email}`, { at, ids: [...sent.ids, ...leads.map((l) => l.id)].slice(-1500) });
-      await store.set(`cust:${c.email}`, { ...c, lastLeadAlertAt: at, history: [...(c.history || []), { at, text: `Lead alert sent (${leads.length} leads)` }].slice(-50) });
+      await sendLeadAlert(c, leads, site);
       out.push({ ...row, sent: true });
     } catch (e) { out.push({ ...row, error: String(e.message || e) }); }
   }
   return { at: new Date().toISOString(), dry, rows: out, sent: out.filter((r) => r.sent).length };
+}
+
+/* Emails these leads to one customer and remembers them as sent. */
+export async function sendLeadAlert(c, leads, site) {
+  const store = db();
+  site = (site || process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, '');
+  const unsub = unsubUrl(site, 'alerts', c.email);
+  const mail = buildLeadAlert({ customer: c, leads, site, unsub, address: process.env.MAILING_ADDRESS || '' });
+  await sendGmail({ to: c.email, subject: mail.subject, html: mail.html, text: mail.text, unsubscribe: unsub });
+  const at = new Date().toISOString();
+  const sent = (await store.get(`leadsent:${c.email}`)) || { ids: [] };
+  await store.set(`leadsent:${c.email}`, { at, ids: [...sent.ids, ...leads.map((l) => l.id)].slice(-1500) });
+  const fresh = (await store.get(`cust:${c.email}`)) || c;
+  await store.set(`cust:${c.email}`, { ...fresh, lastLeadAlertAt: at, history: [...(fresh.history || []), { at, text: `Lead alert sent (${leads.length} leads)` }].slice(-50) });
+  return { at, subject: mail.subject };
 }

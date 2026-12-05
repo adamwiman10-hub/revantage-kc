@@ -526,3 +526,18 @@ test('new private lead sources: OP plans and code cases, Raymore, KCMO homes and
   ]);
   assert.deepEqual(kc.map((l) => l.type), ['New short-term rental', 'Commercial space about to open', 'New home being built']);
 });
+
+const { scoreLead, rankLeads, leadCity } = await import('../netlify/lib/match.mjs');
+test('private lead matching scores trade, services, location and freshness', () => {
+  const now = Date.parse('2026-12-05T12:00:00Z');
+  const p = { industry: 'concrete', city: 'Overland Park', services: 'driveways, sidewalks, flatwork, patios' };
+  const fit = { id: 'a', type: 'Driveway or sidewalk repair order', title: 'Driveway or sidewalk repair order', trades: ['concrete'], tip: 'Fix a driveway or sidewalk.', detail: '', address: '1 Elm St, Overland Park, KS', date: '2026-12-04' };
+  const far = { ...fit, id: 'b', address: '1 Main St, Topeka, KS', date: '2026-11-10' };
+  const other = { ...fit, id: 'c', trades: ['pest'], type: 'Rats reported', title: 'Rats reported', tip: 'Rats.' };
+  assert.equal(leadCity('3240 Broadway Blvd, Kansas City, MO 64111'), 'Kansas City');
+  const s = scoreLead(p, fit, now);
+  assert.ok(s.score >= 90, `good fit scores 90+ (got ${s.score})`);
+  assert.ok(scoreLead(p, far, now).score < s.score - 20);
+  assert.ok(scoreLead(p, other, now).score <= 30);
+  assert.deepEqual(rankLeads(p, [other, far, fit], now).map((r) => r.lead.id), ['a', 'b', 'c']);
+});

@@ -173,10 +173,11 @@ export function opDevLeads(features, now = Date.now()) {
   const seen = new Set();
   const out = [];
   for (const { attributes: a } of features) {
-    if (!a.Location || !DEV_TYPES.test(a.Application_Type || '') || seen.has(a.Case_Number)) continue;
+    const same = `${String(a.Project_Name || '').toLowerCase()}|${String(a.Location || '').toLowerCase()}`;
+    if (!a.Location || !DEV_TYPES.test(a.Application_Type || '') || seen.has(a.Case_Number) || seen.has(same)) continue;
     if (/Denied|Withdrawn/i.test(a.Hearing_Status || '')) continue;
     if (a.Key_Date && a.Key_Date < now - 90 * 864e5) continue;
-    seen.add(a.Case_Number);
+    seen.add(a.Case_Number); seen.add(same);
     const name = a.Project_Name && a.Project_Name !== 'NO NAME' ? a.Project_Name : '';
     const plat = /Subdivision/i.test(a.Application_Type);
     out.push({
@@ -301,7 +302,7 @@ export async function refreshLeads() {
   for (const s of Object.values(sources)) if (!s.ok) s.count = byName[s.name].length;
   const prevDate = new Map(prev.items.map((i) => [i.id, i.date]));
   const nowIso = new Date().toISOString();
-  for (const i of opDev) if (!i.date) i.date = prevDate.get(i.id) || nowIso;
+  for (const i of opDev) if (!i.date) i.date = (prevDate.get(i.id) && prevDate.get(i.id) <= nowIso && prevDate.get(i.id)) || nowIso;
   const seen = new Set();
   const items = [...opDev, ...permits, ...op, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));

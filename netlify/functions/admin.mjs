@@ -2,7 +2,7 @@
 // signed session cookie; every change also needs the x-rkc header, which a
 // form on another website cannot send.
 import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normEmail, validEmail, upsertCustomer, dueInfo, id, PROFILE_FIELDS, PLANS } from '../lib/core.mjs';
-import { rank } from '../lib/match.mjs';
+import { rank, rankLeads } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
 import { refreshLocal } from '../lib/local.mjs';
 import { refreshLeads } from '../lib/leads.mjs';
@@ -10,7 +10,7 @@ import { parseBidText } from '../lib/parsebid.mjs';
 import { buildReport } from '../lib/report.mjs';
 import { canSendGmail, sendGmail, gmailUser } from '../lib/mailer.mjs';
 import { openJobs, buildWeekly, unsubUrl } from '../lib/emails.mjs';
-import { runLeadAlerts, pendingFor } from '../lib/alerts.mjs';
+import { runLeadAlerts, pendingFor, sendLeadAlert } from '../lib/alerts.mjs';
 import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 
@@ -167,6 +167,29 @@ export default async (req) => {
       });
     }
     if (route === 'refresh-leads' && m === 'POST') return json(await refreshLeads());
+    /* ---- match private leads to one customer ---- */
+    if (route === 'lead-match' && m === 'GET') {
+      const c = await store.get(`cust:${normEmail(url.searchParams.get('email'))}`);
+      if (!c) return json({ error: 'Not found' }, 404);
+      const sent = new Set(((await store.get(`leadsent:${c.email}`)) || { ids: [] }).ids);
+      const items = (await store.get('leads:public'))?.items || [];
+      const rows = rankLeads(c.profile, items).filter((r) => r.score > 30).slice(0, 80).map((r) => ({ ...r, sentBefore: sent.has(r.lead.id) }));
+      return json({ rows, customer: { email: c.email, name: c.profile?.business_name || c.email, industry: c.profile?.industry || '', city: c.profile?.city || '' }, canSend: canSendGmail() });
+    }
+    if (route === 'lead-send' && m === 'POST') {
+      const b = await body(req);
+      const c = await store.get(`cust:${normEmail(b.email)}`);
+      if (!c) return json({ error: 'Not found' }, 404);
+      if (!canSendGmail()) return json({ error: 'Email sending is not set up (GMAIL_APP_PASSWORD).' }, 400);
+      const ids = new Set([].concat(b.ids || []).map(String).slice(0, 30));
+      const leads = ((await store.get('leads:public'))?.items || []).filter((l) => ids.has(l.id));
+      if (!leads.length) return json({ error: 'Pick at least one lead.' }, 400);
+      const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+      const r = await sendLeadAlert(c, leads, site);
+      const name = c.profile?.business_name || c.email;
+      for (const l of leads) await store.set(`leadmark:${l.id}`, { id: l.id, sentTo: name, note: 'Emailed from Find matches', at: r.at });
+      return json({ ok: true, count: leads.length, ...r });
+    }
     if (route === 'lead-mark' && m === 'POST') {
       const b = await body(req);
       const lid = String(b.id || '').slice(0, 80);

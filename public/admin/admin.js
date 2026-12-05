@@ -58,7 +58,7 @@ async function route() {
   for (const a of document.querySelectorAll('[data-nav]')) a.toggleAttribute('aria-current', a.dataset.nav === (name === 'customer' ? 'customers' : name));
   $('#side-nav').classList.remove('open');
   main.innerHTML = '<p class="muted">Loading…</p>';
-  try { if (name === 'customer') await customer(arg); else await (views[name] || today)(); }
+  try { if (name === 'customer') await customer(arg); else await (views[name] || today)(arg); }
   catch (err) { if (err.message !== 'Signed out') main.innerHTML = `<div class="flash flash-error">${esc(err.message)}</div>`; }
   main.focus({ preventScroll: true });
   badges();
@@ -187,7 +187,7 @@ async function customer(email) {
   main.innerHTML = `
   <p><a href="#customers">← All customers</a></p>
   <div class="page-head"><div><h1>${esc(p.business_name || c.email)}</h1><p class="row">${statusChip(c.status)} <span class="chip">${esc(PLAN[c.plan] || 'No plan')}</span>${c.due.due ? '<span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? `<span class="chip chip-neutral">Cancels ${esc(fmt(c.periodEnd))}</span>` : ''}</p></div>
-  <div class="row"><a class="btn btn-secondary btn-sm" href="mailto:${esc(c.email)}">Email ${esc(p.contact_name ? p.contact_name.split(' ')[0] : 'them')}</a><button class="btn btn-secondary btn-sm" id="edit">Edit profile and plan</button></div></div>
+  <div class="row"><a class="btn btn-secondary btn-sm" href="mailto:${esc(c.email)}">Email ${esc(p.contact_name ? p.contact_name.split(' ')[0] : 'them')}</a><a class="btn btn-secondary btn-sm" href="#leads:${encodeURIComponent(c.email)}">Private job matches</a><button class="btn btn-secondary btn-sm" id="edit">Edit profile and plan</button></div></div>
   <div class="two-col">
     <section>
       <div class="row between"><h2>Matches</h2><button class="btn btn-primary" id="find">Find matches now</button></div>
@@ -465,8 +465,46 @@ function oppForm(o = {}, parsed = null) {
 start().catch(() => showLogin());
 
 /* ---------- leads: quote requests and public-record leads ---------- */
+async function leadMatches(email) {
+  const box = $('#lm-out');
+  box.innerHTML = '<p class="muted">Scoring leads…</p>';
+  const { rows, customer: cu, canSend } = await api('lead-match?email=' + encodeURIComponent(email));
+  if (!rows.length) { box.innerHTML = `<div class="empty"><p>No leads fit ${esc(cu.name)} yet.${cu.industry ? '' : ' Add their main industry under Edit profile first.'} Press Update now below to pull the latest leads.</p></div>`; return; }
+  const cls = (s) => (s >= 70 ? '' : s >= 50 ? 'mid' : 'lo');
+  const pre = new Set(rows.filter((r) => r.score >= 70 && !r.sentBefore).slice(0, 10).map((r) => r.lead.id));
+  box.innerHTML = `<p class="small">${rows.length} leads scored for <a href="#customer:${encodeURIComponent(cu.email)}">${esc(cu.name)}</a>${cu.city ? ` in ${esc(cu.city)}` : ''}. The best ones are ticked.</p>
+    <ul class="list">${rows.map((r, i) => { const l = r.lead; return `<li><label class="match" for="lm-${i}">
+      <input type="checkbox" id="lm-${i}" value="${esc(l.id)}" ${pre.has(l.id) ? 'checked' : ''}>
+      <div><p class="agency">${esc(l.source)} · ${esc(fmt(l.date))}</p><h3>${esc(l.title)}</h3>
+        <p class="meta"><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address)}" target="_blank" rel="noopener">${esc(l.address)}</a> · ${esc(l.ref)}${r.sentBefore ? ' · <strong>Sent before</strong>' : ''}</p>
+        <p class="small">${esc(l.tip)}</p>
+        <div class="parts">${r.parts.map((x) => `<span class="chip ${x.status === 'good' ? 'chip-good' : x.status === 'poor' ? 'chip-bad' : x.status === 'unknown' ? 'chip-neutral' : 'chip-info'}" title="${esc(x.factor)}: ${esc(x.points)} of ${esc(x.max)}">${esc(x.note)}</span>`).join('')}</div>
+        ${l.url ? `<p class="small" style="margin:8px 0 0"><a href="${esc(l.url)}" target="_blank" rel="noopener">Public record</a></p>` : ''}</div>
+      <div class="score ${cls(r.score)}"><strong>${esc(r.score)}</strong><span>match</span></div></label></li>`; }).join('')}</ul>
+    <div class="sticky-bar row between"><span id="lm-picked" class="muted"></span><div class="row">
+      <button class="btn btn-secondary" id="lm-copy">Copy as text</button>
+      ${canSend ? '<button class="btn btn-primary" id="lm-send">Email to customer</button>' : ''}</div></div>`;
+  const picked = () => [...box.querySelectorAll('input:checked')].map((i) => i.value);
+  const count = () => { $('#lm-picked').textContent = `${picked().length} selected`; };
+  box.addEventListener('change', count); count();
+  const byId = Object.fromEntries(rows.map((r) => [r.lead.id, r.lead]));
+  $('#lm-copy').addEventListener('click', async () => {
+    const t = picked().map((id) => { const l = byId[id]; return `${l.title}\n${l.address}\n${l.tip}`; }).join('\n\n');
+    if (!t) return toast('Tick at least one lead.', true);
+    await navigator.clipboard.writeText(t); toast('Copied. Paste it into an email or text.');
+  });
+  $('#lm-send')?.addEventListener('click', async (e) => {
+    const ids = picked();
+    if (!ids.length) return toast('Tick at least one lead.', true);
+    if (!confirm(`Email ${ids.length} lead${ids.length === 1 ? '' : 's'} to ${cu.name} now?`)) return;
+    e.target.disabled = true;
+    try { const r = await api('lead-send', { method: 'POST', body: { email: cu.email, ids } }); toast(`Sent ${r.count} lead${r.count === 1 ? '' : 's'} to ${cu.name}.`); leadMatches(cu.email); }
+    catch (err) { toast(err.message, true); e.target.disabled = false; }
+  });
+}
+
 let leadTrade = '';
-async function leads() {
+async function leads(pick) {
   const d = await api('leads');
   const mk = (id) => d.marks[id];
   const fits = (trades) => d.customers.filter((c) => c.industry && trades.includes(c.industry));
@@ -478,8 +516,13 @@ async function leads() {
   const items = d.public.items;
   main.innerHTML = `
   <div class="page-head"><h1>Leads</h1></div>
-  <p class="hint">Private jobs you can pass to your customers. Quote requests come from your website's <a href="/get-quotes.html" target="_blank" rel="noopener">Get free quotes</a> page. Public-record leads come from Kansas City, MO building permits and 311 reports, the Dangerous Buildings List and Overland Park building permits, and update every morning.</p>
+  <p class="hint">Private jobs you can pass to your customers. Quote requests come from your website's <a href="/get-quotes.html" target="_blank" rel="noopener">Get free quotes</a> page. Public-record leads come from Kansas City, MO permits and 311 reports, the Dangerous Buildings List, Overland Park permits, development plans and code cases, and Raymore permits, and update every morning.</p>
   <datalist id="lead-custs">${custOpts}</datalist>
+  <section class="panel"><h2>Find matches for a customer</h2>
+    <p class="hint">Scores every private lead for one customer, like the government matches: trade, services, location, how new it is and job size. Tick the best ones and email them.</p>
+    <form class="row" id="lm-form"><label class="sr" for="lm-cust">Customer</label><select id="lm-cust" style="max-width:320px"><option value="">Choose a customer…</option>${d.customers.slice().sort((a, b) => a.name.localeCompare(b.name)).map((c) => `<option value="${esc(c.email)}" ${pick === c.email ? 'selected' : ''}>${esc(c.name)}${c.industry ? ` (${esc(INDUSTRY[c.industry] || c.industry)})` : ''}</option>`).join('')}</select><button class="btn btn-primary">Find matches</button></form>
+    <div id="lm-out"></div>
+  </section>
   <section class="panel"><h2>Quote requests (${qs.length})</h2>
   ${qs.length ? `<ul class="list">${qs.map((q) => { const f = q.fields; const who = fits(quoteTrades(q)); return `<li class="${mk(q.id) ? 'done' : ''}">
     <h3>${esc(TRADE[f.trade] || f.trade)}: ${esc(f.address)}</h3>
@@ -496,6 +539,8 @@ async function leads() {
     <label class="sr" for="lq2">Search</label><input id="lq2" type="search" placeholder="Search address or type"><span class="muted small" id="lcount2"></span></div>
     <div class="table-wrap"><table><thead><tr><th>Lead</th><th>Date</th><th>Address</th><th>Fits</th></tr></thead><tbody id="leadrows"></tbody></table></div>
   </section>`;
+  $('#lm-form').addEventListener('submit', (e) => { e.preventDefault(); if (!$('#lm-cust').value) return toast('Choose a customer first.', true); leadMatches($('#lm-cust').value); });
+  if (pick) leadMatches(pick);
   const draw = () => {
     const q = $('#lq2').value.toLowerCase();
     const list = items.filter((i) => (!leadTrade || i.trades.includes(leadTrade)) && (!q || `${i.title} ${i.address} ${i.detail}`.toLowerCase().includes(q)));
