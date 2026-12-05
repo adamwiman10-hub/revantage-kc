@@ -39,8 +39,8 @@ Most big Kansas City builders send bid invitations through it.
 ### 3. Get on the big local builders' sub lists
 Large KC builders such as JE Dunn, McCownGordon and Centric have a "Subcontractors" or "Prequalification" page on their websites. Fill out the form once and they add you to their invite list. Invitations usually arrive through BuildingConnected.
 
-### 4. Missouri public notices: daily email of bid notices (free)
-Newspapers must print bid notices, including builders asking for subcontractor bids (often "requests bids from MBE/WBE subcontractors"). The Missouri Press Association puts them all on one site with a free daily email.
+### 4. Missouri public notices (email alerts cost money, so optional)
+Newspapers must print bid notices, including builders asking for subcontractor bids (often "requests bids from MBE/WBE subcontractors"). The Missouri Press Association puts them all on one site with a daily email, but the email alerts are paid. Searching the site by hand is free.
 1. Go to **mopublicnotices.com** and click **Smart Search Sign In**, then register (free). Use revantagekc@gmail.com.
 2. Make a Smart Search with words like **bids**, **subcontractor**, **invitation to bid** and **request for proposals**, and pick the Kansas City area counties: Jackson, Clay, Platte and Cass.
 3. Turn on **daily email notifications**.

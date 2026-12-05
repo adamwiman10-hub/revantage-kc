@@ -1,6 +1,6 @@
 # Sign-ups, step by step
 
-Do them in this order. Each one is free. Use **revantagekc@gmail.com** every time.
+Do them in this order. All are free except Step 2, which you can skip. Use **revantagekc@gmail.com** every time.
 
 Tick each box when it's done. If a page looks different from these steps, send Claude a screenshot.
 
@@ -27,22 +27,11 @@ Do this first, so every alert from the other sites lands in one place and your w
 
 ---
 
-## ☐ Step 2. Missouri public notices (10 minutes)
+## Step 2. Missouri public notices: SKIP (the email alerts cost money)
 
 **Website: https://www.mopublicnotices.com**
 
-What you get: a daily email of bid notices from Missouri newspapers. Small towns, counties and school districts often post their bids only here.
-
-1. Click **Smart Search Sign In**, then choose to register.
-2. Fill in your name, revantagekc@gmail.com and a new password.
-3. Open the confirmation email in Gmail and click its link, if there is one.
-4. Sign in. Start a new search:
-   - **Keywords:** `bids`
-   - **County:** Jackson. Add Clay, Platte and Cass too if it lets you pick more than one.
-5. Click **Search**, then **Save** the search. Name it `KC bids`.
-6. Turn on **daily email notifications** for it.
-
-✅ Done when: you get your first daily email (usually the next morning).
+The daily email alerts ("Smart Search") are a paid feature, so skip this step. Searching the site yourself is free and needs no account. If you have a few spare minutes once a week, search **bids** for Jackson County and paste anything good into **Admin → Opportunities → Paste a bid email**.
 
 ---
 
