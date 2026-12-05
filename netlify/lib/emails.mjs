@@ -14,6 +14,20 @@ const secret = () => process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD ||
 export const unsubSig = (list, email) => crypto.createHmac('sha256', secret()).update(`unsub|${list}|${email}`).digest('base64url').slice(0, 24);
 export const unsubUrl = (site, list, email) => `${site}/api/unsubscribe?l=${list}&e=${encodeURIComponent(email)}&s=${unsubSig(list, email)}`;
 
+/* ---------- how sure we are that a lead needs work ----------
+   likely:   the owner was ordered or forced to fix something, or a problem
+             was reported (repair orders, 311 reports, dangerous buildings,
+             demolitions). Nobody may be hired yet.
+   possible: something is happening that usually leads to hiring, but the
+             timing is unknown or a builder may already be lined up (new
+             businesses, new homes, development plans, remodels).
+   None of these are posted jobs: they are early signs from public records. */
+const LIKELY = /order|reported|backup|leak|sidewalk|inspection|violation|overgrown|trash on|rats|dangerous|damaged|cleanout|smell|torn down|demolition/i;
+export const leadStrength = (l) => l.strength || (LIKELY.test(`${l.type || ''}`) ? 'likely' : 'possible');
+export const STRENGTH_LABEL = { likely: 'Likely need', possible: 'Possible need' };
+const tag = (l) => { const k = leadStrength(l); return `<span style="display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:bold;text-transform:none;${k === 'likely' ? 'background:#dcfce7;color:#166534' : 'background:#f1f5f9;color:#475569'}">${STRENGTH_LABEL[k]}</span>`; };
+export const strengthTag = tag;
+
 /* ---------- which leads fit a customer ---------- */
 const ALIAS = { facilities: ['cleaning'], environmental: ['waste'], professional: [], supplies: [] };
 export function tradesFor(profile = {}) {
@@ -59,7 +73,7 @@ export function buildWeekly({ jobs, leadCount = 0, site, unsub, address = '', tr
   const rows = pick.map((o) => `<tr><td style="padding:10px 0;border-top:1px solid ${C.line}"><a href="${esc(link(o))}" style="color:${C.ink};font-weight:bold;text-decoration:none">${esc(o.title)}</a><br><span style="font-size:13px;color:${C.muted}">${esc(o.agency || '')}${o.city ? ` · ${esc(o.city)}` : ''}</span></td><td style="padding:10px 0 10px 12px;border-top:1px solid ${C.line};white-space:nowrap;font-size:13px;vertical-align:top">Due ${day(o.deadline)}</td></tr>`).join('');
   const subject = `KC jobs this week: ${jobs.length} open government jobs${pick[0] ? `, first due ${day(pick[0].deadline)}` : ''}`;
   const intro = `There are <b>${jobs.length}</b> government jobs open around Kansas City right now. Here are ${mine.length ? `the ones in ${esc(label.toLowerCase())}, plus ` : ''}the others closing in the next two weeks.`;
-  const teaser = leadCount ? `<div style="margin:20px 0 0;padding:14px 16px;background:${C.soft};border-radius:8px;font-size:14px"><b>Private work too:</b> we also found ${leadCount} private jobs this week (new businesses, remodels, new homes and property repairs). Plans start at $19 a month. <a href="${site}/pricing.html" style="color:${C.accent}">See plans</a></div>` : '';
+  const teaser = leadCount ? `<div style="margin:20px 0 0;padding:14px 16px;background:${C.soft};border-radius:8px;font-size:14px"><b>Private work too:</b> we also found ${leadCount} early leads for private work this week (new businesses, remodels, new homes and property repairs). Plans start at $19 a month. <a href="${site}/pricing.html" style="color:${C.accent}">See plans</a></div>` : '';
   const html = shell('KC jobs this week', `<p style="margin:0 0 12px;line-height:1.5">${intro}</p>
 <table style="width:100%;border-collapse:collapse;font-size:14px">${rows || `<tr><td>No jobs are closing soon. See the full list below.</td></tr>`}</table>
 <p style="margin:18px 0 0"><a href="${site}/jobs.html" style="display:inline-block;background:${C.accent};color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">See all ${jobs.length} open jobs</a></p>
@@ -69,7 +83,7 @@ export function buildWeekly({ jobs, leadCount = 0, site, unsub, address = '', tr
   const text = [`KC jobs this week`, '', `${jobs.length} government jobs are open around Kansas City.`, '',
     ...pick.map((o) => `- ${o.title} (${o.agency || ''}), due ${day(o.deadline)}\n  ${link(o)}`), '',
     `All open jobs: ${site}/jobs.html`, `Free contract search: ${site}/free-search.html`,
-    ...(leadCount ? ['', `We also found ${leadCount} private jobs this week. Plans from $19/month: ${site}/pricing.html`] : []), '',
+    ...(leadCount ? ['', `We also found ${leadCount} early leads for private work this week. Plans from $19/month: ${site}/pricing.html`] : []), '',
     footerText({ why: 'You signed up for the weekly KC jobs list.', unsub, address })].join('\n');
   return { subject, html, text, count: pick.length };
 }
@@ -79,17 +93,17 @@ export function buildLeadAlert({ customer, leads, site, unsub, address = '' }) {
   const biz = customer.profile?.business_name || 'your business';
   const map = (a) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
   const items = leads.map((l) => `<div style="padding:12px 0;border-top:1px solid ${C.line}">
-<p style="margin:0;font-size:12px;color:${C.accent};font-weight:bold;text-transform:uppercase">${esc(l.type)}</p>
+<p style="margin:0;font-size:12px;color:${C.accent};font-weight:bold;text-transform:uppercase">${esc(l.type)}${tag(l)}</p>
 <p style="margin:2px 0 0;font-weight:bold;color:${C.ink}">${esc(l.title)}</p>
 ${l.address ? `<p style="margin:2px 0 0;font-size:14px"><a href="${esc(map(l.address))}" style="color:${C.text}">${esc(l.address)}</a></p>` : ''}
 ${l.tip ? `<p style="margin:6px 0 0;font-size:14px;line-height:1.45">${esc(l.tip)}</p>` : ''}
 <p style="margin:4px 0 0;font-size:12px;color:${C.muted}">${esc(l.source)}${l.date ? ` · ${day(l.date)}` : ''}${l.url ? ` · <a href="${esc(l.url)}" style="color:${C.muted}">Public record</a>` : ''}</p></div>`).join('');
-  const subject = `${leads.length} new private job lead${leads.length === 1 ? '' : 's'} for ${biz}`;
-  const html = shell(`New job leads for ${biz}`, `<p style="margin:0 0 8px;line-height:1.5">These came in from Kansas City public records since my last email. Each one is a property owner or business that may need your kind of work soon. Reach out early: the first company to call usually gets the job.</p>${items}
+  const subject = `${leads.length} new early job lead${leads.length === 1 ? '' : 's'} for ${biz}`;
+  const html = shell(`New job leads for ${biz}`, `<p style="margin:0 0 8px;line-height:1.5">These are early job leads from Kansas City area public records since my last email: properties that will likely need your kind of work soon. They are not posted jobs, so nobody is taking bids yet. Reach out first, before the owner starts looking. <b>Likely need</b> means the owner was ordered to fix something or a problem was reported. <b>Possible need</b> means something new is happening there that usually leads to hiring.</p>${items}
 <p style="margin:16px 0 0;font-size:14px"><a href="${site}/my.html" style="color:${C.accent}">See all your leads and contracts</a></p>
 <p style="margin:12px 0 0;font-size:14px">– ${esc(process.env.SENDER_NAME || 'Adam')}, Revantage KC</p>`,
   footerHtml({ why: 'You get these lead alerts with your Revantage KC plan.', unsub, address }));
-  const text = [`New job leads for ${biz}`, '', ...leads.map((l) => `- ${l.type}: ${l.title}${l.address ? `, ${l.address}` : ''}\n  ${l.tip || ''}`), '',
+  const text = [`New job leads for ${biz}`, '', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}: ${l.title}${l.address ? `, ${l.address}` : ''}\n  ${l.tip || ''}`), '',
     `All your leads: ${site}/my.html`, '', footerText({ why: 'Lead alerts come with your Revantage KC plan.', unsub, address })].join('\n');
   return { subject, html, text };
 }

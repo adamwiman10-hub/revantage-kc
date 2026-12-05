@@ -465,6 +465,12 @@ function oppForm(o = {}, parsed = null) {
 start().catch(() => showLogin());
 
 /* ---------- leads: quote requests and public-record leads ---------- */
+// Likely need: the owner was ordered to fix something or a problem was reported.
+// Possible need: something new is happening that usually leads to hiring.
+const LIKELY_RE = /order|reported|backup|leak|sidewalk|inspection|violation|overgrown|trash on|rats|dangerous|damaged|cleanout|smell|torn down|demolition/i;
+const strengthOf = (l) => l.strength || (LIKELY_RE.test(l.type || '') ? 'likely' : 'possible');
+const strengthChip = (l) => strengthOf(l) === 'likely' ? '<span class="chip chip-good" title="The owner was ordered to fix something or a problem was reported">Likely need</span>' : '<span class="chip chip-neutral" title="Something new is happening that usually leads to hiring">Possible need</span>';
+let leadStrengthFilter = '';
 async function leadMatches(email) {
   const box = $('#lm-out');
   box.innerHTML = '<p class="muted">Scoring leads…</p>';
@@ -475,7 +481,7 @@ async function leadMatches(email) {
   box.innerHTML = `<p class="small">${rows.length} leads scored for <a href="#customer:${encodeURIComponent(cu.email)}">${esc(cu.name)}</a>${cu.city ? ` in ${esc(cu.city)}` : ''}. The best ones are ticked.</p>
     <ul class="list">${rows.map((r, i) => { const l = r.lead; return `<li><label class="match" for="lm-${i}">
       <input type="checkbox" id="lm-${i}" value="${esc(l.id)}" ${pre.has(l.id) ? 'checked' : ''}>
-      <div><p class="agency">${esc(l.source)} · ${esc(fmt(l.date))}</p><h3>${esc(l.title)}</h3>
+      <div><p class="agency">${strengthChip(l)} ${esc(l.source)} · ${esc(fmt(l.date))}</p><h3>${esc(l.title)}</h3>
         <p class="meta"><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address)}" target="_blank" rel="noopener">${esc(l.address)}</a> · ${esc(l.ref)}${r.sentBefore ? ' · <strong>Sent before</strong>' : ''}</p>
         <p class="small">${esc(l.tip)}</p>
         <div class="parts">${r.parts.map((x) => `<span class="chip ${x.status === 'good' ? 'chip-good' : x.status === 'poor' ? 'chip-bad' : x.status === 'unknown' ? 'chip-neutral' : 'chip-info'}" title="${esc(x.factor)}: ${esc(x.points)} of ${esc(x.max)}">${esc(x.note)}</span>`).join('')}</div>
@@ -534,8 +540,9 @@ async function leads(pick) {
   </section>
   <section class="panel"><div class="row between"><h2>Public-record leads (${items.length})</h2><button class="btn btn-secondary" id="refresh-leads">Update now</button></div>
     <p class="small">Updated ${esc(ago(d.public.fetchedAt))}. ${Object.values(d.public.sources).map((s) => `${s.ok ? '<span class="chip chip-good">Working</span>' : '<span class="chip chip-bad">Problem</span>'} ${esc(s.name)}: ${esc(s.count)}${s.ok ? '' : ` <span class="err">(${esc(s.error)})</span>`}`).join(' &nbsp; ')}</p>
-    <p class="hint">These are public records with an address but no name or phone. Best uses: your customer stops by or mails a postcard to the address, or for permits, looks up the owner or builder on the permit. Don't mention that a neighbor reported it.</p>
+    <p class="hint"><strong>These are early leads, not posted jobs.</strong> <span class="chip chip-good">Likely need</span> the owner was ordered to fix something or a problem was reported, and may not have hired anyone yet. <span class="chip chip-neutral">Possible need</span> something new is happening there that usually leads to hiring, but timing is unknown or a builder may already be lined up. They are public records with an address but no name or phone. Best uses: your customer stops by or mails a postcard to the address, or for permits, looks up the owner or builder on the permit. Don't mention that a neighbor reported it.</p>
     <div class="filters-bar"><label class="sr" for="lt">Trade</label><select id="lt"><option value="">All trades</option>${Object.entries(INDUSTRY).filter(([k]) => items.some((i) => i.trades.includes(k))).map(([k, v]) => `<option value="${k}" ${leadTrade === k ? 'selected' : ''}>${esc(v)} (${items.filter((i) => i.trades.includes(k)).length})</option>`).join('')}</select>
+    <label class="sr" for="ls">How sure</label><select id="ls"><option value="">Likely and possible</option><option value="likely" ${leadStrengthFilter === 'likely' ? 'selected' : ''}>Likely need only (${items.filter((i) => strengthOf(i) === 'likely').length})</option><option value="possible" ${leadStrengthFilter === 'possible' ? 'selected' : ''}>Possible need only (${items.filter((i) => strengthOf(i) === 'possible').length})</option></select>
     <label class="sr" for="lq2">Search</label><input id="lq2" type="search" placeholder="Search address or type"><span class="muted small" id="lcount2"></span></div>
     <div class="table-wrap"><table><thead><tr><th>Lead</th><th>Date</th><th>Address</th><th>Fits</th></tr></thead><tbody id="leadrows"></tbody></table></div>
   </section>`;
@@ -543,9 +550,9 @@ async function leads(pick) {
   if (pick) leadMatches(pick);
   const draw = () => {
     const q = $('#lq2').value.toLowerCase();
-    const list = items.filter((i) => (!leadTrade || i.trades.includes(leadTrade)) && (!q || `${i.title} ${i.address} ${i.detail}`.toLowerCase().includes(q)));
+    const list = items.filter((i) => (!leadTrade || i.trades.includes(leadTrade)) && (!leadStrengthFilter || strengthOf(i) === leadStrengthFilter) && (!q || `${i.title} ${i.address} ${i.detail}`.toLowerCase().includes(q)));
     $('#lcount2').textContent = `Showing ${Math.min(list.length, 200)} of ${list.length}`;
-    $('#leadrows').innerHTML = list.slice(0, 200).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td><strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
+    $('#leadrows').innerHTML = list.slice(0, 200).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td>${strengthChip(i)} <strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
     wire();
   };
   const wire = () => {
@@ -559,6 +566,7 @@ async function leads(pick) {
     }); });
   };
   $('#lt').addEventListener('change', (e) => { leadTrade = e.target.value; draw(); });
+  $('#ls').addEventListener('change', (e) => { leadStrengthFilter = e.target.value; draw(); });
   $('#lq2').addEventListener('input', draw);
   draw();
   $('#refresh-leads').addEventListener('click', async (e) => {

@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS } from '../lib/core.mjs';
 import { allOpps } from '../lib/opps.mjs';
-import { leadsFor } from '../lib/emails.mjs';
+import { leadsFor, leadStrength } from '../lib/emails.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS } from '../lib/match.mjs';
@@ -90,7 +90,7 @@ export default async (req) => {
       industry: INDUSTRY_LABELS[c.profile?.industry] || '',
       reports: reports.slice(0, 30).map((r) => ({ at: r.at, subject: r.subject, count: r.count, url: r.share ? `${s}/r/${r.share}` : null })),
       contracts,
-      leads: paid(c) ? mine.slice(0, 100) : [],
+      leads: paid(c) ? mine.slice(0, 100).map((l) => ({ ...l, strength: leadStrength(l) })) : [],
       leadCount: mine.length,
       wins: (await getAll(`win:${email}:`)).sort((a, b) => b.at.localeCompare(a.at)),
       portal: process.env.STRIPE_PORTAL_LINK || '',

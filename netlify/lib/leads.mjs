@@ -15,6 +15,7 @@
 // Each lead lists the trades it fits so it can be passed to the right
 // customer. These are public records with no names or phone numbers.
 import { db } from './core.mjs';
+import { leadStrength } from './emails.mjs';
 
 const UA = 'RevantageKC/1.0 (leads for Kansas City small businesses; +https://revantagekc.netlify.app)';
 const API = 'https://data.kcmo.org/resource';
@@ -306,6 +307,7 @@ export async function refreshLeads() {
   const seen = new Set();
   const items = [...opDev, ...permits, ...op, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  for (const i of items) i.strength = leadStrength({ type: i.type });
   const data = { fetchedAt: new Date().toISOString(), items, sources };
   await db().set('leads:public', data);
   return { count: items.length, sources };

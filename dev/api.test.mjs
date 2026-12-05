@@ -410,7 +410,7 @@ test('weekly email lists jobs closing soon and the trade first', () => {
   assert.deepEqual(jobs.map((j) => j.id), ['loc-2', 'loc-1']);
   const m = buildWeekly({ jobs, site: 'https://s', unsub: 'https://s/u', trade: 'concrete', now, tradeOf, leadCount: 5 });
   assert.ok(m.html.indexOf('Paving repairs') < m.html.indexOf('Network switches'));
-  assert.match(m.text, /5 private jobs/);
+  assert.match(m.text, /5 early leads for private work/);
 });
 test('lead alerts: right trade, each lead once, on the plan schedule', () => {
   const now = new Date('2026-12-04T12:00:00Z').getTime();
@@ -428,7 +428,7 @@ test('lead alerts: right trade, each lead once, on the plan schedule', () => {
   assert.equal(alertDue({ ...c, status: 'lead' }, now), false);
   assert.equal(alertDue({ ...c, leadAlerts: false }, now), false);
   const m = buildLeadAlert({ customer: c, leads: [items[0]], site: 'https://s', unsub: 'https://s/u' });
-  assert.match(m.subject, /1 new private job lead for Top Paving/);
+  assert.match(m.subject, /1 new early job lead for Top Paving/);
 });
 
 const my = (await import('../netlify/functions/my.mjs')).default;
@@ -492,7 +492,7 @@ test('bid alert emails: complete ones are added, duplicates and old ones skipped
 test('reports include private jobs: samples hide house numbers, paid plans show full addresses', () => {
   const lead = { id: 'l9', type: 'New home being built', title: 'New home being built', address: '16704 Garnett St, Overland Park, KS 66221', tip: 'Builders hire out flatwork.', trades: ['concrete'] };
   const sample = buildReport({ email: 'a@b.c', profile: { business_name: 'Test Co' } }, [], { leads: [lead], siteUrl: 'https://s' });
-  assert.match(sample.html, /Private jobs near you/); assert.match(sample.html, /16700 block of Garnett St/); assert.doesNotMatch(sample.html, /16704/);
+  assert.match(sample.html, /Early private job leads near you/); assert.match(sample.html, /16700 block of Garnett St/); assert.doesNotMatch(sample.html, /16704/);
   const paid = buildReport({ email: 'a@b.c', plan: 'professional', profile: { business_name: 'Test Co' } }, [], { leads: [lead], siteUrl: 'https://s' });
   assert.match(paid.html, /16704 Garnett St/);
   const { score: sc } = { score };
