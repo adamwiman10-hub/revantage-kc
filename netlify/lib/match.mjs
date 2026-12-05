@@ -64,6 +64,29 @@ export const INDUSTRY_LABELS = {
   environmental: 'Waste and environmental services',
 };
 
+// Words that show up in listings for each trade. A customer who wrote only a
+// few words about their services still matches listings that use these.
+export const INDUSTRY_WORDS = {
+  concrete: 'concrete asphalt paving pavement sidewalk curb gutter driveway parking resurfacing overlay mill milling street patching flatwork crack sealing striping',
+  cleaning: 'janitorial custodial cleaning floor carpet window restroom sanitation disinfecting',
+  landscaping: 'landscaping landscape mowing lawn turf tree trimming snow removal irrigation grounds seeding sod',
+  construction: 'construction renovation remodel building addition improvements carpentry drywall painting flooring roof facility',
+  electrical: 'electrical lighting wiring generator signal conduit switchgear panel streetlight',
+  hvac: 'hvac heating cooling boiler chiller plumbing mechanical ventilation furnace water heater',
+  roofing: 'roofing roof reroof shingle membrane gutter',
+  metal: 'steel metal fabrication welding railing structural',
+  masonry: 'masonry brick stone tuckpointing restoration block',
+  excavation: 'excavation grading earthwork sewer water main storm drainage culvert utility trenching demolition site',
+  security: 'security guard surveillance camera access control alarm',
+  pest: 'pest control extermination termite rodent',
+  engineering: 'engineering design survey inspection geotechnical',
+  rental: 'rental equipment lease',
+  printing: 'printing print signs signage banners',
+  catering: 'catering food meals',
+  waste: 'waste trash refuse recycling hauling disposal dumpster',
+  it: 'network software computer laptop server cybersecurity penetration testing wireless switches firewall technology',
+};
+
 // SAM.gov set-aside codes mapped to the certification boxes on the forms.
 const SET_ASIDES = {
   SBA: ['small'], SBP: ['small'],
@@ -105,9 +128,14 @@ export function score(profile, opp, now = Date.now()) {
   const mine = words(p.services);
   const theirs = words(`${opp.title} ${opp.summary || ''}`);
   const hits = [...mine.keys()].filter((w) => theirs.has(w)).map((w) => theirs.get(w));
-  if (!mine.size) add('Services', 20, 10, 'unknown', 'No services on your profile');
+  // Typical words for the customer's trade count too, so a short profile
+  // still finds listings worded differently.
+  for (const w of words(INDUSTRY_WORDS[p.industry]).keys()) if (theirs.has(w) && !hits.includes(theirs.get(w))) hits.push(theirs.get(w));
+  const industryKnown = !!on;
+  if (!mine.size && !hits.length) add('Services', 20, 10, 'unknown', 'No services on your profile');
   else if (hits.length >= 2) add('Services', 20, 20, 'good', `Mentions ${hits.slice(0, 3).join(', ')}`);
-  else if (hits.length === 1) add('Services', 20, 15, 'partial', `Mentions ${hits[0]}`);
+  else if (hits.length === 1 && industryKnown) add('Services', 20, 15, 'partial', `Mentions ${hits[0]}`);
+  else if (hits.length === 1) add('Services', 20, 8, 'partial', `Mentions ${hits[0]} (one word only)`);
   else add('Services', 20, 0, 'poor', 'Title does not mention your services');
 
   // Location (20)
@@ -171,6 +199,7 @@ export function score(profile, opp, now = Date.now()) {
   if (barriers.length) total = Math.min(total, 40);
   const ind = parts[0], svc = parts[1];
   if (ind.status !== 'good' && svc.points === 0) total = Math.min(total, 35); // neither the industry nor the services fit
+  if (ind.status === 'unknown' && svc.points < 20) total = Math.min(total, 60); // no industry code and only a weak word match
   return { score: total, parts, barriers, verify };
 }
 

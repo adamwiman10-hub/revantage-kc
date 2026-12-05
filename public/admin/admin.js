@@ -196,6 +196,16 @@ async function customer(email) {
       <div id="report"></div>
     </section>
     <aside>
+      ${(() => { const gaps = [
+        [!p.industry, 'Main industry', 'Without it, no listings or leads match well.'],
+        [!/\d{6}/.test(p.naics || ''), 'NAICS codes', 'Their 6-digit industry codes (on their SAM.gov or tax records). Worth up to 3 points on every match.'],
+        [String(p.services || '').split(/[\s,]+/).filter((w) => w.length > 3).length < 8, 'More detail on services', 'A list of the work they do, e.g. "driveways, sidewalks, curb and gutter, parking lots, asphalt patching". Up to 5 points.'],
+        [!p.pref_min && !p.pref_max, 'Job size range', 'Smallest and largest job they want. Up to 3 points.'],
+        [!p.insurance_amount, 'Liability insurance amount', 'For example $1,000,000. Needed to pass insurance checks.'],
+        [!p.bonding_capacity, 'Bonding capacity', 'Many construction bids need a bond.'],
+        [!p.experience, 'Government experience', 'Up to 1 point.'],
+        [!(p.certifications || []).includes('sam'), 'SAM.gov registration', 'Required for federal bids. Free at sam.gov.'],
+      ].filter(([miss]) => miss); return gaps.length ? `<section class="panel"><h2>Raise their match scores</h2><p class="hint">Ask the customer for these, then add them under Edit profile. A complete profile is how good jobs reach 90 or more.</p><ul class="plain">${gaps.map(([, t, why]) => `<li><strong>${esc(t)}</strong><br><span class="small muted">${esc(why)}</span></li>`).join('')}</ul></section>` : ''; })()}
       <section class="panel"><h2>Profile</h2><dl class="kv">
         ${[['Contact', p.contact_name], ['Email', c.email], ['Phone', p.phone], ['Industry', INDUSTRY[p.industry] || INDUSTRY_OLD[p.industry]], ['Services', p.services], ['Location', [p.city, p.state].filter(Boolean).join(', ')], ['Travel radius', p.travel_radius && p.travel_radius + ' miles'], ['Other states', p.service_states], ['Nationwide', p.nationwide ? 'Yes' : ''], ['NAICS', p.naics], ['Certifications', [].concat(p.certifications || []).map((x) => CERTS[x] || x).join(', ')], ['Contract size', (p.pref_min || p.pref_max) && `$${p.pref_min || 0} to ${p.pref_max ? '$' + p.pref_max : 'any'}`], ['Liability coverage', p.insurance_amount && '$' + p.insurance_amount], ['Bonding', p.bonding_capacity && '$' + p.bonding_capacity], ['Experience', p.experience], ['Team (Enterprise)', p.team], ['Their notes', p.notes], ['Your notes', c.adminNotes]].filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
       </dl></section>

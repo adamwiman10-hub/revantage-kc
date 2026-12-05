@@ -206,6 +206,7 @@ export function sources() {
     { key: 'jackson', name: 'Jackson County, Missouri', level: 'County', city: 'Kansas City', state: 'MO', kind: 'bonfire', org: 'jacksongov' },
     { key: 'olathe', name: 'City of Olathe', level: 'City', city: 'Olathe', state: 'KS', kind: 'bonfire', org: 'olatheks' },
     { key: 'jocogov', name: 'Johnson County, Kansas', level: 'County', city: 'Olathe', state: 'KS', kind: 'ionwave', org: 'jocogov' },
+    { key: 'nkcschools', name: 'North Kansas City Schools', level: 'School district', city: 'Kansas City', state: 'MO', kind: 'ionwave', org: 'nkcschools' },
     { key: 'olatheschools', name: 'Olathe Public Schools', level: 'School district', city: 'Olathe', state: 'KS', kind: 'ionwave', org: 'olatheschools' },
     { key: 'kcata', name: 'Kansas City Area Transportation Authority (KCATA)', level: 'Transit', city: 'Kansas City', state: 'MO', kind: 'kcata', url: 'https://ridekc.org/kcata/business-procurement/open-bids/' },
     { key: 'casscounty', name: 'Cass County, Missouri', level: 'County', city: 'Harrisonville', state: 'MO', kind: 'civic', url: 'https://www.casscounty.com/Bids.aspx' },

@@ -464,3 +464,12 @@ test('government jobs by trade pages render, unknown trades 404', async () => {
   assert.equal((await tradeJobs(new Request('https://x.test/government-jobs/<script>'))).status, 404);
   assert.equal((await tradeJobs(new Request('https://x.test/government-jobs/'))).status, 200);
 });
+
+test('trade words lift real matches; one stray word on an uncoded listing stays low', () => {
+  const now = new Date('2026-12-04T12:00:00Z').getTime();
+  const p = { industry: 'concrete', services: 'driveways', city: 'Kansas City', state: 'MO', experience: 'some' };
+  const paving = { id: 'x', title: 'Street resurfacing and curb replacement', naics: '237310', state: 'MO', city: 'Kansas City', deadline: '2026-12-20T00:00:00Z' };
+  assert.ok(score(p, paving, now).score >= 85);
+  const lease = { id: 'y', title: 'Garage lease', summary: 'vacant office space on the ground floor', state: 'MO', city: 'Kansas City', deadline: '2026-12-20T00:00:00Z' };
+  assert.ok(score({ ...p, industry: 'cleaning', services: 'floor care' }, lease, now).score <= 60);
+});
