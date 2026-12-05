@@ -336,7 +336,7 @@ function profileForm(c) {
 
 /* ---------- Opportunities ---------- */
 async function opportunities() {
-  const [data, me] = await Promise.all([api('opps'), api('me')]);
+  const [data, me, am] = await Promise.all([api('opps'), api('me'), api('alert-mail')]);
   const todayKey = new Date().toISOString().slice(0, 10);
   main.innerHTML = `
   <div class="page-head"><h1>Opportunities</h1></div>
@@ -345,6 +345,12 @@ async function opportunities() {
       <p>${esc(data.federal.length)} open listings in ${esc(me.setup.states)}. Updated ${esc(ago(data.fetchedAt))}${data.fetchedAt ? ` (${esc(fmt(data.fetchedAt, true))})` : ''}.</p>
       <p class="hint">They update every morning by themselves. Basic SAM.gov keys allow only about 10 requests a day; ${esc(me.federal.requests[todayKey] || 0)} used today.</p>
       ${me.setup.sam ? '<button class="btn btn-secondary" id="refresh">Update now</button>' : '<div class="flash flash-warn">Add your SAM.gov key (SAM_API_KEY) in Netlify to load federal listings.</div>'}
+    </section>
+    <section class="panel"><h2>Bid alert emails from Gmail</h2>
+      <p class="hint">Every 2 hours the site reads new emails under your Gmail label <strong>${esc(am.label)}</strong> and adds the bids. It only reads that label and never deletes or changes your email. Set up the label with BID-ALERTS.md.</p>
+      <p class="small">${am.log ? (am.log.ok ? `Last check ${esc(fmt(am.log.at, true))}: ${am.log.checked} new emails, ${am.log.added} added, ${am.log.review} need a look.` : `<span class="err">${esc(am.log.error)}</span>`) : 'Not checked yet.'}</p>
+      <button class="btn btn-secondary" id="checkmail" ${am.gmail ? '' : 'disabled'}>Check Gmail now</button>
+      ${am.queue.length ? `<h3>Need a quick look (${am.queue.length})</h3><p class="hint">These emails were missing a title, agency or due date. Open one, fix the form and save it, then press Dismiss. If an email lists several bids, add each one.</p><ul class="list">${am.queue.map((q) => `<li><strong>${esc(q.subject || '(no subject)')}</strong><br><span class="small muted">${esc(q.from)} · ${esc(fmt(q.date))}</span><div class="row"><button class="btn btn-primary btn-sm" data-aq="${esc(q.id)}">Open in form</button><button class="btn btn-secondary btn-sm" data-aqx="${esc(q.id)}">Dismiss</button></div></li>`).join('')}</ul>` : ''}
     </section>
     <section class="panel"><h2>Add a local listing</h2><p>Got a bid alert email? Paste it and the form fills itself in. You can also type one in.</p><div class="row"><button class="btn btn-primary" id="pasteopp">Paste a bid email</button><button class="btn btn-secondary" id="addopp">Type it in</button></div></section>
   </div>
@@ -393,6 +399,9 @@ async function opportunities() {
   $('#addopp').addEventListener('click', () => oppForm());
   $('#pasteopp').addEventListener('click', pasteForm);
   main.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => oppForm(data.manual.find((o) => o.id === b.dataset.edit))));
+  $('#checkmail')?.addEventListener('click', async (e) => { e.target.disabled = true; e.target.textContent = 'Checking…'; try { const r = await api('alert-mail', { method: 'POST' }); toast(`${r.checked} new emails: ${r.added} added, ${r.review} need a look.`); opportunities(); } catch (err) { toast(err.message, true); opportunities(); } });
+  main.querySelectorAll('[data-aq]').forEach((b) => b.addEventListener('click', async () => { const q = am.queue.find((x) => x.id === b.dataset.aq); oppForm({ ...q.fields, bonding: q.fields.bonding === 'yes' ? true : null }, { fields: q.fields, duplicate: null }); $('#oppform')?.scrollIntoView(); }));
+  main.querySelectorAll('[data-aqx]').forEach((b) => b.addEventListener('click', async () => { try { await api('alert-dismiss', { method: 'POST', body: { id: b.dataset.aqx } }); opportunities(); } catch (err) { toast(err.message, true); } }));
   main.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Press again'; return; }
     try { await api('opps?id=' + encodeURIComponent(b.dataset.del), { method: 'DELETE' }); toast('Listing deleted.'); opportunities(); } catch (err) { toast(err.message, true); }

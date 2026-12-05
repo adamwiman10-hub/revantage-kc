@@ -473,3 +473,18 @@ test('trade words lift real matches; one stray word on an uncoded listing stays 
   const lease = { id: 'y', title: 'Garage lease', summary: 'vacant office space on the ground floor', state: 'MO', city: 'Kansas City', deadline: '2026-12-20T00:00:00Z' };
   assert.ok(score({ ...p, industry: 'cleaning', services: 'floor care' }, lease, now).score <= 60);
 });
+
+const { triage } = await import('../netlify/lib/alertmail.mjs');
+test('bid alert emails: complete ones are added, duplicates and old ones skipped, unclear ones reviewed', async () => {
+  const now = new Date('2026-12-05T12:00:00Z').getTime();
+  const existing = [{ title: 'Snow Removal Services 2027', agency: 'City of Raytown', solNumber: 'B-12' }];
+  assert.equal(triage({ title: 'Parking Lot Resurfacing', agency: 'City of Gladstone', deadline: '2026-12-20T20:00:00Z' }, existing, now).action, 'add');
+  assert.equal(triage({ title: 'Snow removal services 2027', agency: 'City of Raytown', deadline: '2026-12-20T20:00:00Z' }, existing, now).action, 'duplicate');
+  assert.equal(triage({ title: 'Old bid here', agency: 'X County', deadline: '2026-11-01T20:00:00Z' }, existing, now).action, 'expired');
+  assert.equal(triage({ title: 'Several new bids posted', agency: '', deadline: null }, existing, now).action, 'review');
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const r = await (await call('alert-mail', { cookie })).json();
+  assert.equal(r.label, 'Bid alerts'); assert.deepEqual(r.queue, []);
+  assert.equal((await call('alert-mail', { method: 'POST', cookie })).status, 400, 'no app password in tests');
+});

@@ -7,6 +7,8 @@
 
 [functions]
   node_bundler = "esbuild"
+  # Mail libraries are shipped as-is rather than bundled.
+  external_node_modules = ["imapflow", "mailparser"]
 
 [[headers]]
   for = "/*"

@@ -11,6 +11,7 @@ import { buildReport } from '../lib/report.mjs';
 import { canSendGmail, sendGmail, gmailUser } from '../lib/mailer.mjs';
 import { openJobs, buildWeekly, unsubUrl } from '../lib/emails.mjs';
 import { runLeadAlerts } from '../lib/alerts.mjs';
+import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
@@ -142,6 +143,18 @@ export default async (req) => {
       return json({ fields, duplicate: dup ? { id: dup.id, title: dup.title, agency: dup.agency, source: dup.source } : null });
     }
     if (route === 'refresh-local' && m === 'POST') return json(await refreshLocal());
+
+    /* ---- bid alert emails read from Gmail ---- */
+    if (route === 'alert-mail' && m === 'GET') return json({ label: alertLabel(), gmail: canSendGmail(), log: await store.get('log:alert-mail'), queue: (await alertQueue()).map(({ text, ...q }) => q) });
+    if (route === 'alert-mail' && m === 'POST') {
+      try { const r = await checkAlertMail(); await store.set('log:alert-mail', { ok: true, ...r }); return json(r); }
+      catch (e) { await store.set('log:alert-mail', { at: new Date().toISOString(), ok: false, error: String(e.message || e).slice(0, 300) }); return json({ error: String(e.message || e) }, 400); }
+    }
+    if (route === 'alert-dismiss' && m === 'POST') {
+      const b = await body(req);
+      if (/^[a-z0-9]{1,20}$/.test(b.id || '')) await store.del(`alertq:${b.id}`);
+      return json({ ok: true });
+    }
 
     /* ---- private-work leads ---- */
     if (route === 'leads' && m === 'GET') {

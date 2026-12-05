@@ -126,6 +126,10 @@ The **Leads** page in the console has two kinds of leads to pass to your custome
 
 Each lead shows which trades it fits and which of your customers work in that trade. After you pass a lead on, type the customer's name under it and click **Save**, so you know it's been handled. Public-record leads have an address but no name or phone number. Your customer can stop by or mail a postcard. They shouldn't mention that a neighbor reported it.
 
+### Bid alert emails (automatic)
+
+Sign up for the bid alert sites in `BID-ALERTS.md` with revantagekc@gmail.com and make the Gmail label **Bid alerts**. Every 2 hours the site reads new emails under that label (using `GMAIL_APP_PASSWORD`) and adds each bid it can read fully. The rest wait under **Opportunities → Bid alert emails** for a quick check. To use a different label name, set `ALERT_LABEL`.
+
 ### Free weekly "KC jobs this week" email
 
 The **Open jobs** page (`/jobs.html`) has a signup box. Each Monday, open **Emails** in the console, click **Send a test to myself** to check it, then **Send this week's email**. It sends 20 at a time from your Gmail, so press it again until it says everyone has it. Every email has an unsubscribe link that works on its own. Needs `GMAIL_APP_PASSWORD` and `MAILING_ADDRESS`.

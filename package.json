@@ -8,6 +8,8 @@
   },
   "dependencies": {
     "@netlify/blobs": "^8.1.0",
+    "imapflow": "^1.7.8",
+    "mailparser": "^3.15.2",
     "nodemailer": "^10.6.3"
   },
   "engines": {

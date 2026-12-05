@@ -67,4 +67,9 @@ The website already pulls these every morning: City of Kansas City MO, Jackson C
 2. Click the **Show search options** icon at the right end of the search bar, then **Create filter**.
 3. Tick **Apply the label**, choose **New label**, name it **Bid alerts**, and click **Create filter**.
 
-Now every alert goes into **Bid alerts**. Each morning, open that label and paste each new bid into **Admin → Opportunities → Paste a bid email**. If one email lists several bids, paste them one at a time.
+Now every alert goes into **Bid alerts**, and **your website reads that label every 2 hours and adds the bids by itself.** The label name has to be exactly `Bid alerts`.
+
+- Bids it can read fully (name, agency and due date) are added right away and start matching your customers.
+- Emails it can't read fully (for example, one email listing several bids) wait in **Admin → Opportunities → Bid alert emails → Need a quick look**. Click **Open in form**, fix anything missing, save, then click **Dismiss**.
+- To check right away instead of waiting, click **Check Gmail now** on that same page.
+- It only reads the Bid alerts label. It never deletes, moves or marks your emails as read.
