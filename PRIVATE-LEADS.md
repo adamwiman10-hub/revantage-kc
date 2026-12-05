@@ -1,0 +1,55 @@
+# Private job leads: where they come from
+
+## Already automatic (updated every morning, nothing to do)
+
+| Source | What it finds |
+|---|---|
+| Kansas City, MO permits | New businesses, commercial spaces about to open, commercial builds, remodels and demolitions, **new homes, finished homes, pools, home additions, houses being torn down, new short-term rentals (Airbnb), site development** |
+| Kansas City, MO 311 | Sewer backups, water line leaks, broken sidewalks, rental inspections, repair orders, weeds, trash, rats, **damaged buildings, rental cleanouts, sewer smells** |
+| Kansas City, MO dangerous buildings | Owners who must repair or tear down |
+| Overland Park permits | Commercial builds, tenant finish, new homes, pools, additions |
+| **Overland Park development plans (new)** | New commercial projects and subdivisions going through city approval, months before they're built. Best lead for builders and subcontractors. |
+| **Overland Park code cases (new)** | Owners told to fix roofs, decks, driveways, yards or junk |
+| **Raymore permits (new)** | New homes, additions, commercial work, with the builder's company name so subs know who to call |
+
+You can see them all in **Admin → Leads**. Click **Update now** to pull them immediately.
+
+Other cities (Olathe, Lenexa, Lee's Summit, Independence, KCK, Lawrence) don't publish their permits as open data yet. When they do, they can be added.
+
+---
+
+## Sign up for these (free for subcontractors)
+
+General contractors post private jobs and invite subcontractors to bid. These two sites email you the invitations. Use **revantagekc@gmail.com**. Your website then reads the emails from the **Bid alerts** label on its own (see BID-ALERTS.md).
+
+### 1. BuildingConnected (owned by Autodesk)
+Most big Kansas City builders send bid invitations through it.
+1. Go to **buildingconnected.com** and click **Sign up**. Choose the free subcontractor account.
+2. Fill in your business profile. Under **Trades**, tick every trade on the list in BID-ALERTS.md.
+3. Under **Service area**, enter Kansas City and 60 miles.
+4. Turn on email notifications for new bid invitations.
+
+### 2. PlanHub
+1. Go to **planhub.com** and click **Sign up** as a subcontractor (free plan).
+2. Pick the same trades and a 60-mile area around Kansas City.
+3. Turn on email alerts for new projects.
+
+### 3. Get on the big local builders' sub lists
+Large KC builders such as JE Dunn, McCownGordon and Centric have a "Subcontractors" or "Prequalification" page on their websites. Fill out the form once and they add you to their invite list. Invitations usually arrive through BuildingConnected.
+
+### 4. Update the Gmail filter
+If you already made the **Bid alerts** filter, add the two new sites to it:
+1. In Gmail, click the **gear** icon, then **See all settings**, then **Filters and Blocked Addresses**.
+2. Click **edit** next to the Bid alerts filter.
+3. Add ` OR buildingconnected.com OR planhub.com` before the closing `)` in the **From** box.
+4. Click **Continue**, then **Update filter**.
+
+---
+
+## Check by hand (a few minutes a day)
+
+These sites don't allow automatic reading, so check them yourself and add anything good in **Admin → Opportunities → Paste a bid email**:
+- **Nextdoor:** make a free business page, then search your area for "looking for", "recommend" and "contractor".
+- **Facebook groups:** join local groups like neighborhood groups and "Kansas City contractors" groups. Watch for "anyone know a good…" posts.
+- **Craigslist Kansas City:** check **gigs → labor** and **services → household / skilled trade** wanted posts.
+- **Property managers and HOAs:** search Google for "property management Kansas City" and "HOA management Kansas City". Call and ask how to get on their vendor list. They hire for mowing, snow, cleaning, repairs and turnovers all year.

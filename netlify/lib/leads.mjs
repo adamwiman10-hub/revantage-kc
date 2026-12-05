@@ -8,6 +8,10 @@
 //     maintenance violations, weeds, rats, rental inspections, sidewalks).
 //   - Overland Park, KS building permits (city ArcGIS layer): commercial
 //     construction, tenant finish, demolition, new homes, pools and additions.
+//   - Overland Park development plans and open code cases (city ArcGIS).
+//   - Raymore, MO building permits with the builder's company name.
+//   - KCMO permits also cover new homes, finished homes, pools, house
+//     demolitions, short-term rental registrations and site development.
 // Each lead lists the trades it fits so it can be passed to the right
 // customer. These are public records with no names or phone numbers.
 import { db } from './core.mjs';
@@ -19,10 +23,17 @@ const DAYS = 21;
 // Permit rules: [test, lead type, trades, tip]
 const PERMIT_RULES = [
   [(r) => /Business License/i.test(r.work_class), 'New business opening', ['it', 'cleaning', 'security', 'pest', 'printing'], 'A new business just got its license for this address. New tenants often need IT, cleaning, security and signs.'],
-  [(r) => /Certificate of Occupancy \(Commercial\)/i.test(r.permit_type), 'Commercial space about to open', ['cleaning', 'it', 'security', 'landscaping', 'pest'], 'This space is getting its occupancy permit, so it opens soon and will need ongoing services.'],
+  [(r) => /Certificate of Occupancy \(Commercial\)/i.test(`${r.permit_type} ${r.work_class}`), 'Commercial space about to open', ['cleaning', 'it', 'security', 'landscaping', 'pest'], 'This space is getting its occupancy permit, so it opens soon and will need ongoing services.'],
   [(r) => /Demolition \(Commercial\)/i.test(r.permit_type), 'Commercial demolition', ['excavation', 'waste', 'concrete'], 'A commercial building is coming down. Hauling, grading and new concrete usually follow.'],
   [(r) => /Building \(Commercial\)/i.test(r.permit_type) && /New|Addition/i.test(r.work_class), 'Commercial construction', ['concrete', 'construction', 'electrical', 'hvac', 'roofing', 'masonry', 'excavation', 'landscaping', 'cleaning'], 'New commercial building or addition. The builder will need subcontractors, and the owner will need cleanup and grounds work at the end.'],
   [(r) => /Building \(Commercial\)/i.test(r.permit_type) && /Renovation|Remodel|Alteration|Interior|Site Improvement/i.test(r.work_class), 'Commercial remodel', ['construction', 'electrical', 'hvac', 'concrete', 'cleaning'], 'A commercial space is being remodeled or the site improved. Ask the owner or builder who is doing the trade work.'],
+  [(r) => /Building \(Residential\)/i.test(r.permit_type) && /(Single Family|Townhouse|Duplex|Two Family) - New/i.test(r.work_class), 'New home being built', ['concrete', 'landscaping', 'cleaning', 'construction', 'electrical', 'hvac', 'roofing'], 'A new home is going up. Builders hire out flatwork, fences, landscaping and final cleaning.'],
+  [(r) => /Certificate of Occupancy \(Residential\)/i.test(r.work_class) && !/Temporary/i.test(r.permit_type), 'New home finished', ['cleaning', 'landscaping', 'construction', 'pest', 'security'], 'This home just passed its final inspection. New owners often need move-in cleaning, landscaping, a fence or a security system.'],
+  [(r) => /Building \(Residential\)/i.test(r.permit_type) && /Addition/i.test(r.work_class), 'Home addition', ['concrete', 'roofing', 'electrical', 'hvac', 'cleaning'], 'A home addition. The general contractor may need subs, and the owner will need cleanup at the end.'],
+  [(r) => /Building \(Residential\)/i.test(r.permit_type) && /Swimming Pool/i.test(r.work_class), 'Pool going in', ['construction', 'concrete', 'landscaping', 'electrical'], 'A pool is being installed. Pools need a code-compliant fence, plus patio, landscaping and electrical work.'],
+  [(r) => /Demolition \(Residential\)/i.test(r.permit_type) && /Complete/i.test(r.work_class), 'House being torn down', ['excavation', 'waste', 'concrete', 'construction'], 'A house is coming down. The lot will need hauling, grading and often a new build.'],
+  [(r) => /Short Term Rental/i.test(r.permit_type), 'New short-term rental', ['cleaning', 'landscaping', 'pest', 'hvac'], 'This address just registered as a short-term rental (like Airbnb). Hosts need cleaning between guests, lawn care and quick repairs.'],
+  [(r) => /CPLD - Infrastructure/i.test(r.permit_type) && /^Major/i.test(r.work_class), 'Site development', ['excavation', 'concrete', 'landscaping', 'construction'], 'Streets, utilities or site work for a new development. The developer will need grading, concrete and landscaping crews.'],
 ];
 
 // 311 rules by sub type (or type): [test, lead type, trades, tip]
@@ -35,6 +46,9 @@ const ISSUE_RULES = [
   [(r) => /^Weeds$/i.test(r.issue_sub_type), 'Overgrown property', ['landscaping'], 'Weeds or tall grass were reported. The owner can be fined if it is not cut.'],
   [(r) => /Litter and Trash/i.test(r.issue_sub_type), 'Trash on property', ['waste', 'landscaping'], 'Trash on the property was reported. The owner needs it cleaned up.'],
   [(r) => /Rats/i.test(r.issue_sub_type), 'Rats reported', ['pest'], 'Rats were reported at or near this address.'],
+  [(r) => /Dangerous\/Damaged Structure/i.test(r.issue_sub_type), 'Damaged building reported', ['construction', 'roofing', 'masonry', 'excavation'], 'Someone reported this building as damaged or unsafe. The owner will need repairs or demolition.'],
+  [(r) => /Landlord Set Out/i.test(r.issue_sub_type), 'Rental cleanout', ['waste', 'cleaning'], 'A landlord set out a tenant\'s belongings. The unit usually needs a cleanout, hauling and cleaning before the next tenant.'],
+  [(r) => /Sewer Odor/i.test(r.issue_sub_type), 'Sewer smell reported', ['hvac'], 'A sewer smell was reported. If it comes from the building, the owner needs a plumber.'],
 ];
 
 // Overland Park permit rules: [test, lead type, trades, tip]
@@ -150,6 +164,102 @@ export function dangerousLeads(rows) {
   return out;
 }
 
+// Overland Park development proposals (city ArcGIS layer): new projects going
+// through planning approval, months before anything is built. The earliest
+// lead there is for builders and subcontractors.
+const OP_BASE = 'https://services1.arcgis.com/YQsWDBr0DjMtoTQo/arcgis/rest/services';
+const DEV_TYPES = /Development Plan|Rezoning|Special Use|Subdivision/i;
+export function opDevLeads(features, now = Date.now()) {
+  const seen = new Set();
+  const out = [];
+  for (const { attributes: a } of features) {
+    if (!a.Location || !DEV_TYPES.test(a.Application_Type || '') || seen.has(a.Case_Number)) continue;
+    if (/Denied|Withdrawn/i.test(a.Hearing_Status || '')) continue;
+    if (a.Key_Date && a.Key_Date < now - 90 * 864e5) continue;
+    seen.add(a.Case_Number);
+    const name = a.Project_Name && a.Project_Name !== 'NO NAME' ? a.Project_Name : '';
+    const plat = /Subdivision/i.test(a.Application_Type);
+    out.push({
+      id: `opdev-${a.Case_Number}`, source: 'Overland Park development plans',
+      type: plat ? 'New subdivision planned' : 'New project planned',
+      trades: plat ? ['excavation', 'concrete', 'landscaping', 'construction', 'electrical', 'hvac', 'roofing']
+        : ['construction', 'concrete', 'excavation', 'electrical', 'hvac', 'roofing', 'masonry', 'landscaping', 'cleaning', 'it', 'security'],
+      tip: plat ? 'New lots are being laid out. Streets, utilities and homes come next, so builders will be hiring crews.'
+        : 'A new project is going through city approval. The developer picks builders and subcontractors in the next few months, so reach out early.',
+      title: `${plat ? 'New subdivision' : 'New project'}${name ? `: ${titleCase(name)}` : ''}`,
+      address: `${titleCase(a.Location)}, Overland Park, KS`,
+      // A future hearing date is not "news" yet: the date is filled in when we
+      // first see the case (see refreshLeads).
+      date: a.Key_Date && a.Key_Date <= now ? new Date(a.Key_Date).toISOString() : null, ref: a.Case_Number,
+      detail: [a.Application_Type, a.Hearing_Type && `${a.Hearing_Status || ''} at ${a.Hearing_Type}`.trim(),
+        a.Key_Date > now && `hearing ${new Date(a.Key_Date).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' })}`].filter(Boolean).join(' · '),
+      url: a.More_Info || 'https://www.opkansas.org/city-services/planning-development/development-review-process/',
+    });
+  }
+  return out;
+}
+
+// Overland Park open code cases: owners told to fix their property.
+const OPCODE_RULES = [
+  [(a) => a.Type_ === 'Structure' && !/Address Numbers/i.test(a.Violation), 'Repair order', ['construction', 'roofing', 'masonry', 'hvac'], 'The city told the owner to repair this building. They need a contractor before the deadline.'],
+  [(a) => /Sidewalks and Driveways/i.test(a.Violation), 'Driveway or sidewalk repair order', ['concrete'], 'The city told the owner to fix a driveway or sidewalk.'],
+  [(a) => /Weeds|Tree and Shrub/i.test(a.Violation), 'Yard cleanup order', ['landscaping'], 'The city told the owner to cut grass, weeds or trees. They can be fined if it is not done.'],
+  [(a) => /Nuisance|Exterior Storage|Sanitation/i.test(a.Violation), 'Property cleanup order', ['waste', 'landscaping', 'cleaning'], 'The city told the owner to clean up junk or trash on the property. Hauling usually solves it.'],
+];
+export function opCodeLeads(features) {
+  const seen = new Set();
+  const out = [];
+  for (const { attributes: a } of features) {
+    const rule = OPCODE_RULES.find(([t]) => t(a));
+    if (!rule || !a.Location || seen.has(a.Case_Number) || /Closed|Complete/i.test(a.Status || '')) continue;
+    seen.add(a.Case_Number);
+    const [, type, trades, tip] = rule;
+    out.push({
+      id: `opcode-${a.Case_Number}`, source: 'Overland Park code cases', type, trades, tip, title: type,
+      address: `${titleCase(a.Location)}, Overland Park, KS`,
+      date: a.Key_Date ? new Date(a.Key_Date).toISOString() : null, ref: a.Case_Number,
+      detail: [a.Type_, a.Violation].filter(Boolean).join(' · '),
+      url: 'https://www.opkansas.org/city-services/permits-licenses-inspections-directory',
+    });
+  }
+  return out;
+}
+
+// Raymore, MO building permits (city ArcGIS layer). These list the builder,
+// so a subcontractor knows who to call.
+const RAYMORE_URL = 'https://services5.arcgis.com/Xl0cAd6WMhA7fHTz/arcgis/rest/services/bldg2386/FeatureServer/0/query';
+const RAYMORE_RULES = [
+  [/NEW RESIDENTIAL/i, 'New home being built', ['concrete', 'landscaping', 'cleaning', 'construction', 'electrical', 'hvac', 'roofing'], 'A new home is going up. Builders hire out flatwork, fences, landscaping and final cleaning.'],
+  [/RESIDENTIAL ADDITION/i, 'Home addition or remodel', ['concrete', 'roofing', 'electrical', 'hvac', 'cleaning'], 'A home addition or remodel. The builder may need subs, and the owner will need cleanup at the end.'],
+  [/NEW COMMERCIAL/i, 'Commercial construction', ['concrete', 'construction', 'electrical', 'hvac', 'roofing', 'masonry', 'excavation', 'landscaping', 'cleaning'], 'New commercial building. The builder will need subcontractors, and the owner will need cleanup and grounds work at the end.'],
+  [/COMMERCIAL ADDITION/i, 'Commercial remodel', ['construction', 'electrical', 'hvac', 'cleaning', 'it', 'security'], 'A commercial space is being added on to or remodeled.'],
+];
+const COMPANY = /\b(inc|llc|l\.l\.c|co|corp|company|homes?|builders?|building|construction|contracting|contractors?|remodel(ing)?|roofing|plumbing|electric(al)?|heating|air|hvac|mechanical|services?|group|enterprises?|development|design|exteriors?|restoration|pools?|things|solutions)\b/i;
+export function raymoreLeads(features) {
+  const seen = new Set();
+  const out = [];
+  for (const { attributes: a } of features) {
+    const rule = RAYMORE_RULES.find(([re]) => re.test(a.Description || ''));
+    const addr = a.Property || a.Match_addr;
+    if (!rule || !addr || seen.has(a.Project_ID)) continue;
+    seen.add(a.Project_ID);
+    const [, type, trades, tip] = rule;
+    // Only name the builder when it is a company; owner-builders are private people.
+    const name = String(a.Contractor_Name || a.Name || '').trim();
+    const builder = COMPANY.test(name) ? name : '';
+    out.push({
+      id: `ray-${a.Project_ID}`, source: 'Raymore permits', type, trades,
+      tip: builder ? `${tip} The builder on the permit is ${titleCase(builder)}.` : tip,
+      title: builder ? `${type}: ${titleCase(builder)}` : type,
+      address: `${titleCase(addr)}, Raymore, MO`,
+      date: a.Issued_Date ? new Date(a.Issued_Date).toISOString() : null, ref: `Permit ${a.Project_ID}`,
+      detail: [titleCase(a.Description || ''), a.Square_Footage && Number(a.Square_Footage) > 0 && `${a.Square_Footage} sq ft`, builder && `builder ${titleCase(builder)}`].filter(Boolean).join(' · '),
+      url: 'https://www.raymore.com/',
+    });
+  }
+  return out;
+}
+
 export async function refreshLeads() {
   const since = day(DAYS);
   const sources = {};
@@ -162,11 +272,11 @@ export async function refreshLeads() {
     }
   };
   const permits = await run('permits', 'KCMO permits', async () => permitLeads(await socrata('w8jz-wjgn', {
-    $where: `issue_date > '${since}' AND (work_class like '%Business License%' OR permit_type like '%Commercial%')`,
-    $order: 'issue_date DESC', $limit: '2000',
+    $where: `issue_date > '${since}' AND (work_class like '%Business License%' OR permit_type like '%Commercial%' OR work_class like '%(Commercial)' OR work_class like 'Certificate of Occupancy (Residential)' OR (permit_type like '%Building (Residential)' AND (work_class like '% - New' OR work_class like '%Addition' OR work_class = 'Swimming Pool')) OR permit_type like '%Demolition (Residential)' OR permit_type like '%Short Term Rental%' OR (permit_type like 'CPLD%' AND work_class like 'Major%'))`,
+    $order: 'issue_date DESC', $limit: '5000',
   })));
   const issues = await run('311', 'KCMO 311', async () => issueLeads(await socrata('d4px-6rwg', {
-    $where: `open_date_time > '${since}' AND issue_type in ('Sewer and Stormwater','Water Service','Sidewalks and Curbs','Healthy Homes','Property Violations','Health Code Violations')`,
+    $where: `open_date_time > '${since}' AND issue_type in ('Sewer and Stormwater','Water Service','Sidewalks and Curbs','Healthy Homes','Property Violations','Health Code Violations','Dangerous Buildings','Illegal Dumping')`,
     $order: 'open_date_time DESC', $limit: '4000',
   })));
   const op = await run('op', 'Overland Park permits', async () => opLeads(await arcgis(OP_URL, {
@@ -174,10 +284,26 @@ export async function refreshLeads() {
     orderByFields: 'IssueDate DESC', resultRecordCount: '2000',
   })));
   const danger = await run('dangerous', 'KCMO dangerous buildings', async () => dangerousLeads(await socrata('ax3m-jhxx', { $order: 'case_opened DESC', $limit: '2000' })));
-  const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op, 'KCMO dangerous buildings': danger };
+  const opDev = await run('opdev', 'Overland Park development plans', async () => opDevLeads(await arcgis(`${OP_BASE}/Development_Proposals/FeatureServer/0/query`, {
+    where: '1=1', outFields: 'Case_Number,Project_Name,Application_Type,Hearing_Type,Hearing_Status,Key_Date,Location,More_Info',
+    orderByFields: 'Key_Date DESC', resultRecordCount: '500',
+  })));
+  const opCode = await run('opcode', 'Overland Park code cases', async () => opCodeLeads(await arcgis(`${OP_BASE}/WHMN/FeatureServer/3/query`, {
+    where: `Key_Date >= CURRENT_TIMESTAMP - 60`, outFields: 'Case_Number,Status,Key_Date,Location,Type_,Violation',
+    orderByFields: 'Key_Date DESC', resultRecordCount: '1000',
+  })));
+  const ray = await run('raymore', 'Raymore permits', async () => raymoreLeads(await arcgis(RAYMORE_URL, {
+    where: `Issued_Date >= CURRENT_TIMESTAMP - ${DAYS}`, outFields: 'Project_ID,Description,Property,Match_addr,Issued_Date,Square_Footage,Contractor_Name,Name',
+    orderByFields: 'Issued_Date DESC', resultRecordCount: '1000',
+  })));
+  const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op, 'KCMO dangerous buildings': danger,
+    'Overland Park development plans': opDev, 'Overland Park code cases': opCode, 'Raymore permits': ray };
   for (const s of Object.values(sources)) if (!s.ok) s.count = byName[s.name].length;
+  const prevDate = new Map(prev.items.map((i) => [i.id, i.date]));
+  const nowIso = new Date().toISOString();
+  for (const i of opDev) if (!i.date) i.date = prevDate.get(i.id) || nowIso;
   const seen = new Set();
-  const items = [...permits, ...op, ...issues, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
+  const items = [...opDev, ...permits, ...op, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const data = { fetchedAt: new Date().toISOString(), items, sources };
   await db().set('leads:public', data);

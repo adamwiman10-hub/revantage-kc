@@ -499,3 +499,30 @@ test('reports include private jobs: samples hide house numbers, paid plans show 
   const r = sc({ industry: 'concrete', services: 'driveways', city: 'Olathe', state: 'KS' }, { title: 'Sidewalk repair', naics: '238110', city: "Lee's Summit", state: 'MO', deadline: '2030-01-01' });
   assert.equal(r.parts.find((x) => x.factor === 'Location').points, 18);
 });
+
+const { opDevLeads, opCodeLeads, raymoreLeads, permitLeads: pl2 } = await import('../netlify/lib/leads.mjs');
+test('new private lead sources: OP plans and code cases, Raymore, KCMO homes and rentals', () => {
+  const now = Date.parse('2026-12-01');
+  const dev = opDevLeads([
+    { attributes: { Case_Number: 'DEV1', Project_Name: 'NEW OFFICE', Application_Type: 'Final Development Plan', Hearing_Status: 'Approved', Hearing_Type: 'Planning Commission Meeting', Key_Date: now - 864e5, Location: '1 MAIN ST' } },
+    { attributes: { Case_Number: 'DEV1', Application_Type: 'Final Development Plan', Key_Date: now, Location: '1 MAIN ST' } },
+    { attributes: { Case_Number: 'OLD', Application_Type: 'Rezoning', Key_Date: now - 200 * 864e5, Location: '2 MAIN ST' } },
+    { attributes: { Case_Number: 'NO', Application_Type: 'Rezoning', Hearing_Status: 'Denied', Key_Date: now, Location: '3 MAIN ST' } },
+  ], now);
+  assert.equal(dev.length, 1);
+  assert.equal(dev[0].title, 'New project: New Office');
+  const code = opCodeLeads([
+    { attributes: { Case_Number: 'C1', Status: 'In Progress', Location: '5 ELM ST', Type_: 'Property Maintenance', Violation: 'Sidewalks and Driveways' } },
+    { attributes: { Case_Number: 'C2', Status: 'In Progress', Location: '6 ELM ST', Type_: 'Vehicle', Violation: 'Vehicle - Inoperable' } },
+  ]);
+  assert.deepEqual(code.map((l) => l.trades), [['concrete']]);
+  const ray = raymoreLeads([{ attributes: { Project_ID: '9', Description: 'NEW RESIDENTIAL CONSTRUCTION', Property: '7 OAK DR', Contractor_Name: 'JANE PRIVATE' } }]);
+  assert.equal(ray[0].title, 'New home being built');
+  assert.ok(!/Jane/i.test(JSON.stringify(ray)), 'owner-builder names stay out');
+  const kc = pl2([
+    { permit_number: 'A', permit_type: 'NSD - Short Term Rental Registration', work_class: 'Resident', main_address_line1: '1 A St' },
+    { permit_number: 'B', permit_type: 'CPPU - Certificate of Occupancy', work_class: 'Certificate of Occupancy (Commercial)', main_address_line1: '2 B St' },
+    { permit_number: 'C', permit_type: 'CPPU - Building (Residential)', work_class: 'Single Family - New', main_address_line1: '3 C St' },
+  ]);
+  assert.deepEqual(kc.map((l) => l.type), ['New short-term rental', 'Commercial space about to open', 'New home being built']);
+});
