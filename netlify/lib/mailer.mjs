@@ -22,6 +22,7 @@ export async function sendGmail({ to, cc = [], subject, html, text, unsubscribe 
   } catch (e) {
     transport = null;
     if (/Invalid login|535|Username and Password not accepted/i.test(e.message)) throw new Error('Gmail rejected the app password. Create a new one and update GMAIL_APP_PASSWORD in Netlify.');
+    if (/5\.4\.5|sending limit/i.test(e.message)) throw new Error("Gmail's daily sending limit is used up for revantagekc@gmail.com. It resets within 24 hours. Nothing is lost; try again tomorrow.");
     throw new Error(`Gmail could not send the email: ${e.message}`);
   }
 }
