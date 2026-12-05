@@ -39,11 +39,20 @@ Most big Kansas City builders send bid invitations through it.
 ### 3. Get on the big local builders' sub lists
 Large KC builders such as JE Dunn, McCownGordon and Centric have a "Subcontractors" or "Prequalification" page on their websites. Fill out the form once and they add you to their invite list. Invitations usually arrive through BuildingConnected.
 
-### 4. Update the Gmail filter
+### 4. Missouri public notices: daily email of bid notices (free)
+Newspapers must print bid notices, including builders asking for subcontractor bids (often "requests bids from MBE/WBE subcontractors"). The Missouri Press Association puts them all on one site with a free daily email.
+1. Go to **mopublicnotices.com** and click **Smart Search Sign In**, then register (free). Use revantagekc@gmail.com.
+2. Make a Smart Search with words like **bids**, **subcontractor**, **invitation to bid** and **request for proposals**, and pick the Kansas City area counties: Jackson, Clay, Platte and Cass.
+3. Turn on **daily email notifications**.
+4. Kansas has a similar site, **kansaspublicnotices.com**. If it offers alerts, set one up for Johnson, Wyandotte, Douglas and Leavenworth counties.
+
+The site asks AI tools not to read it, so your website won't pull from it directly. Your Gmail filter (next step) catches the emails, and your website reads them from there like any other bid alert.
+
+### 5. Update the Gmail filter
 If you already made the **Bid alerts** filter, add the two new sites to it:
 1. In Gmail, click the **gear** icon, then **See all settings**, then **Filters and Blocked Addresses**.
 2. Click **edit** next to the Bid alerts filter.
-3. Add ` OR buildingconnected.com OR planhub.com` before the closing `)` in the **From** box.
+3. Add ` OR buildingconnected.com OR planhub.com OR mopublicnotices.com OR kansaspublicnotices.com` before the closing `)` in the **From** box.
 4. Click **Continue**, then **Update filter**.
 
 ---
