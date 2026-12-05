@@ -22,7 +22,7 @@ Other cities (Olathe, Lenexa, Lee's Summit, Independence, KCK, Lawrence) don't p
 
 ## Sign up for these (free for subcontractors)
 
-General contractors post private jobs and invite subcontractors to bid. These two sites email you the invitations. Use **revantagekc@gmail.com**. Your website then reads the emails from the **Bid alerts** label on its own (see BID-ALERTS.md).
+General contractors post private jobs and invite subcontractors to bid. **These are for your customers to join in their own business name, not for Revantage KC.** The invitations are sent privately to the contractor, so passing them on would likely break the site's rules. Offer to walk each customer through signing up. Step-by-step list of what *you* should sign up for: SIGNUP-STEPS.md.
 
 ### 1. BuildingConnected (owned by Autodesk)
 Most big Kansas City builders send bid invitations through it.
@@ -52,7 +52,7 @@ The site asks AI tools not to read it, so your website won't pull from it direct
 If you already made the **Bid alerts** filter, add the two new sites to it:
 1. In Gmail, click the **gear** icon, then **See all settings**, then **Filters and Blocked Addresses**.
 2. Click **edit** next to the Bid alerts filter.
-3. Add ` OR buildingconnected.com OR planhub.com OR mopublicnotices.com OR kansaspublicnotices.com` before the closing `)` in the **From** box.
+3. Add ` OR mopublicnotices.com OR kansaspublicnotices.com` before the closing `)` in the **From** box.
 4. Click **Continue**, then **Update filter**.
 
 ---

@@ -63,7 +63,7 @@ The website already pulls these every morning: City of Kansas City MO, Jackson C
 ## Make the alerts easy to find in Gmail (2 minutes)
 
 1. In Gmail, type this in the search bar and press Enter:
-   `from:(publicpurchase.com OR bidnetdirect.com OR questcdn.com OR missouribuys.mo.gov OR sok.ks.gov OR opengov.com OR portkc.com OR buildingconnected.com OR planhub.com OR mopublicnotices.com OR kansaspublicnotices.com)`
+   `from:(publicpurchase.com OR bidnetdirect.com OR questcdn.com OR missouribuys.mo.gov OR sok.ks.gov OR opengov.com OR portkc.com OR mopublicnotices.com OR kansaspublicnotices.com)`
 2. Click the **Show search options** icon at the right end of the search bar, then **Create filter**.
 3. Tick **Apply the label**, choose **New label**, name it **Bid alerts**, and click **Create filter**.
 
