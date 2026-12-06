@@ -91,9 +91,9 @@ export function buildReport(customer, matches, opts = {}) {
   const kicker = plan === 'sample' ? 'Free sample' : plan === 'starter' ? `Weekly report · ${dt(now, { month: 'short', day: 'numeric' })}` : `Daily alert · ${dt(now, { weekday: 'short', month: 'short', day: 'numeric' })}`;
   const s = n === 1 ? '' : 's';
   const opening = opts.intro?.trim() || (!n ? `I checked new listings for ${biz} and found nothing that fits well this time. I will keep looking.`
-    : plan === 'sample' ? `Here is your free sample: ${n} open government contract${s} that ${n === 1 ? 'fits' : 'fit'} ${biz}. I checked ${n === 1 ? 'it' : 'each one'} by hand.`
+    : plan === 'sample' ? `Here is your free sample: ${n} open government contract${s} that ${n === 1 ? 'fits' : 'fit'} ${biz.replace(/\.$/, '')}. I checked ${n === 1 ? 'it' : 'each one'} by hand.`
     : plan === 'starter' ? `Here ${n === 1 ? 'is this week\'s best contract' : `are this week's ${n} best contracts`} for ${biz}. I checked ${n === 1 ? 'it' : 'each one'} by hand before sending it.`
-    : `${n} new contract${s} that ${n === 1 ? 'fits' : 'fit'} ${biz}. I checked ${n === 1 ? 'it' : 'each one'} by hand before sending it.`);
+    : `${n} new contract${s} that ${n === 1 ? 'fits' : 'fit'} ${biz.replace(/\.$/, '')}. I checked ${n === 1 ? 'it' : 'each one'} by hand before sending it.`);
 
   const card = (m) => {
     const o = m.opp;
