@@ -705,3 +705,25 @@ test('who won: closed bids listed, winner saved, matching customers get sub lead
   assert.equal(await A.lookupSamAward(fed, { key: 'k', now, fetchFn: async () => new Response('{"opportunitiesData":[]}') }), null);
   await assert.rejects(A.lookupSamAward(fed, { key: '' }));
 });
+
+test('Olathe permits and planning cases become leads', async () => {
+  const L = await import('../netlify/lib/leads.mjs');
+  const now = Date.now();
+  const p = L.olatheLeads([
+    { attributes: { PERMITNUMBER: 'BC26-0262', PermitType: 'Building - Commercial', PermitWorkclass: 'Tenant Finish', DESCRIPTION: 'TENANT FINISH - CHICKEN SALAD CHICK', ISSUEDATE: now - DAY1, ADDRESS: '14991 W 119TH ST', VALUE: 550000 } },
+    { attributes: { PERMITNUMBER: 'BR26-1', PermitType: 'Building - Residential', PermitWorkclass: 'Single Family', DESCRIPTION: 'SFR', ISSUEDATE: now, ADDRESS: '10849 S GREEN RD', VALUE: 809079.6 } },
+    { attributes: { PERMITNUMBER: 'BD26-1', PermitType: 'Building - Demolition', PermitWorkclass: 'Residential', ISSUEDATE: now, ADDRESS: '1 MAIN ST' } },
+    { attributes: { PERMITNUMBER: 'BC26-9', PermitType: 'Building - Commercial', PermitWorkclass: 'Accessory Structure (Commercial)', DESCRIPTION: 'PICNIC SHELTER', ISSUEDATE: now, ADDRESS: '2 MAIN ST' } },
+  ]);
+  assert.equal(p.length, 3, 'picnic shelter skipped');
+  assert.equal(p[0].title, 'Commercial remodel: Chicken Salad Chick'); assert.equal(p[0].address, '14991 W 119th St, Olathe, KS'); assert.match(p[0].detail, /\$550,000/);
+  assert.equal(p[1].title, 'New home being built'); assert.equal(p[2].type, 'House being torn down');
+  const c = L.olathePlanLeads([
+    { attributes: { CASE_NUM: 'PR26-1', E_CASE_NAME: 'Foxfield Village Townhomes', E_PLANTYPE: 'Preliminary Site Development Plan', E_STATUS: 'In Review', E_DESC: 'For a 64-unit townhome development', E_APP_DATE: now - 5 * DAY1 } },
+    { attributes: { CASE_NUM: 'PR26-2', E_CASE_NAME: 'Revised PDP', E_PLANTYPE: 'Preliminary Site Development Plan', E_STATUS: 'In Review', E_APP_DATE: now } },
+    { attributes: { CASE_NUM: 'FP26-3', E_CASE_NAME: '175 Commerce Centre East', E_PLANTYPE: 'Final Plat', E_STATUS: 'Denied', E_APP_DATE: now } },
+    { attributes: { CASE_NUM: 'LS26-4', E_CASE_NAME: 'Huntington Heights', E_PLANTYPE: 'Lot Split', E_STATUS: 'In Review', E_APP_DATE: now } },
+    { attributes: { CASE_NUM: 'RZ25-5', E_CASE_NAME: 'Old Project', E_PLANTYPE: 'Rezoning', E_STATUS: 'Approved CC', E_APP_DATE: now - 300 * DAY1 } },
+  ], now);
+  assert.equal(c.length, 1); assert.equal(c[0].title, 'New project: Foxfield Village Townhomes'); assert.equal(c[0].type, 'New project planned');
+});

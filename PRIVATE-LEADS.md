@@ -13,10 +13,12 @@
 | **Weather Service storm reports (new)** | Hail of 1 inch or more, wind damage, tornadoes, flooded buildings, heavy snow and ice within about 65 miles of KC, one lead per town per storm. Best for roofers, tree crews, restoration and snow removal. |
 | **Overland Park rental registrations (new)** | Properties just registered as rentals. Landlords need make-ready cleaning, lawn care, pest control and repairs. |
 | **Raymore permits (new)** | New homes, additions, commercial work, with the builder's company name so subs know who to call |
+| **Olathe permits (new)** | New homes, houses and commercial buildings being torn down, commercial builds, tenant finish, grading and site work |
+| **Olathe development plans (new)** | New subdivisions and commercial projects going through city approval, months before they're built |
 
 You can see them all in **Admin → Leads**. Click **Update now** to pull them immediately.
 
-Other cities (Olathe, Lenexa, Lee's Summit, Independence, KCK, Lawrence) don't publish their permits as open data yet. When they do, they can be added.
+Other cities (Lenexa, Lee's Summit, Independence, KCK, Lawrence) don't publish their permits as open data yet. When they do, they can be added.
 
 ---
 

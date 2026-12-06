@@ -228,6 +228,70 @@ export function opCodeLeads(features) {
   return out;
 }
 
+// Olathe, KS: building permits and planning cases from the city's map server.
+const OLATHE_BASE = 'https://arcgis.olatheks.org/arcgis/rest/services/Planning/Development/MapServer';
+const money = (v) => Number(v) > 0 ? `$${Math.round(Number(v)).toLocaleString('en-US')}` : '';
+const OLATHE_RULES = [
+  [(a) => /Demolition/i.test(a.PermitType) && /Residential/i.test(a.PermitWorkclass), 'House being torn down', ['excavation', 'waste', 'concrete', 'construction'], 'A house is coming down. The lot will need hauling, grading and often a new build.'],
+  [(a) => /Demolition/i.test(a.PermitType) || /^Demolition/i.test(a.DESCRIPTION || ''), 'Commercial demolition', ['excavation', 'waste', 'concrete'], 'A commercial building is coming down. Hauling, grading and new concrete usually follow.'],
+  [(a) => /Residential/i.test(a.PermitType) && /Single Family|Duplex/i.test(a.PermitWorkclass), 'New home being built', ['concrete', 'landscaping', 'cleaning', 'construction', 'electrical', 'hvac', 'roofing', 'cabinets'], 'A new home is going up. Builders hire out flatwork, fences, landscaping and final cleaning.'],
+  [(a) => /Commercial/i.test(a.PermitType) && /Tenant Finish/i.test(a.PermitWorkclass), 'Commercial remodel', ['construction', 'electrical', 'hvac', 'cleaning', 'it', 'security', 'cabinets'], 'A commercial space is being finished for a tenant. The new tenant will likely need IT, security and cleaning too.'],
+  [(a) => /Commercial/i.test(a.PermitType) && /New|Shell|Footing/i.test(a.PermitWorkclass), 'Commercial construction', ['concrete', 'construction', 'electrical', 'hvac', 'roofing', 'masonry', 'excavation', 'landscaping', 'cleaning', 'cabinets'], 'New commercial building. The builder will need subcontractors, and the owner will need cleanup and grounds work at the end.'],
+  [(a) => /Land Disturbance/i.test(a.PermitType), 'Site development', ['excavation', 'concrete', 'landscaping', 'construction'], 'Grading or site work has been approved. The developer will need grading, concrete and landscaping crews.'],
+];
+export function olatheLeads(features) {
+  const seen = new Set();
+  const out = [];
+  for (const { attributes: a } of features) {
+    const rule = OLATHE_RULES.find(([t]) => t(a));
+    if (!rule || !a.ADDRESS || !a.PERMITNUMBER || seen.has(a.PERMITNUMBER)) continue;
+    seen.add(a.PERMITNUMBER);
+    const [, type, trades, tip] = rule;
+    const desc = String(a.DESCRIPTION || '').trim();
+    const named = desc && !/^(SFR|SFD|DUPLEX)$/i.test(desc) ? titleCase(desc.replace(/^(NEW CONSTRUCTION|TENANT FINISH)\s*-\s*/i, '')).slice(0, 80) : '';
+    out.push({
+      id: `olathe-${a.PERMITNUMBER}`, source: 'Olathe permits', type, trades, tip,
+      title: named && /^Commercial (remodel|construction)/.test(type) ? `${type}: ${named}` : type,
+      address: `${titleCase(a.ADDRESS)}, Olathe, KS`,
+      date: a.ISSUEDATE ? new Date(a.ISSUEDATE).toISOString() : null, ref: `Permit ${a.PERMITNUMBER}`,
+      detail: [a.PermitWorkclass, money(a.VALUE) && `value ${money(a.VALUE)}`].filter(Boolean).join(' · '),
+      url: 'https://www.olatheks.gov/government/development-services',
+    });
+  }
+  return out;
+}
+const OLATHE_PLAN = /Rezoning|Site Development Plan|Final Plat|Preliminary Plat/i;
+export function olathePlanLeads(features, now = Date.now()) {
+  const seen = new Set();
+  const out = [];
+  for (const { attributes: a } of features) {
+    const name = String(a.E_CASE_NAME || a.CASE_NAME || '').trim();
+    if (!OLATHE_PLAN.test(a.E_PLANTYPE || '') || !name || seen.has(a.CASE_NUM) || seen.has(name.toLowerCase())) continue;
+    if (/Denied|Withdrawn|Expired|Void/i.test(a.E_STATUS || '')) continue;
+    if (!a.E_APP_DATE || a.E_APP_DATE < now - 180 * 864e5) continue; // last 6 months
+    if (/^(revised|pdp|fdp|final plat|preliminary|lot \d|rezoning)\b|amendment/i.test(name) || name.length < 6) continue; // no real project name
+    seen.add(a.CASE_NUM); seen.add(name.toLowerCase());
+    const plat = /Plat/i.test(a.E_PLANTYPE);
+    const desc = String(a.E_DESC || '').replace(/\s+/g, ' ').trim();
+    const label = name.includes(':') ? name.split(':').slice(1).join(':').trim() || name : name;
+    out.push({
+      id: `olplan-${a.CASE_NUM}`, source: 'Olathe development plans',
+      type: plat ? 'New subdivision planned' : 'New project planned',
+      trades: plat ? ['excavation', 'concrete', 'landscaping', 'construction', 'electrical', 'hvac', 'roofing']
+        : ['construction', 'concrete', 'excavation', 'electrical', 'hvac', 'roofing', 'masonry', 'landscaping', 'cleaning', 'it', 'security', 'cabinets'],
+      tip: plat ? 'New lots are being laid out. Streets, utilities and buildings come next, so builders will be hiring crews.'
+        : 'A new project is going through city approval. The developer picks builders and subcontractors in the next few months, so reach out early.',
+      title: `${plat ? 'New subdivision' : 'New project'}: ${titleCase(label).slice(0, 80)}`,
+      // Planning cases list the project, not a street address.
+      address: `${titleCase(name.split(':')[0]).slice(0, 80)}, Olathe, KS`,
+      date: a.E_APP_DATE && a.E_APP_DATE <= now ? new Date(a.E_APP_DATE).toISOString() : null, ref: a.CASE_NUM,
+      detail: [a.E_PLANTYPE, a.E_STATUS, desc.slice(0, 160)].filter(Boolean).join(' · '),
+      url: 'https://www.olatheks.gov/government/planning',
+    });
+  }
+  return out;
+}
+
 // Raymore, MO building permits (city ArcGIS layer). These list the builder,
 // so a subcontractor knows who to call.
 const RAYMORE_URL = 'https://services5.arcgis.com/Xl0cAd6WMhA7fHTz/arcgis/rest/services/bldg2386/FeatureServer/0/query';
@@ -376,14 +440,22 @@ export async function refreshLeads() {
     where: `CaseNumber LIKE 'RENT${new Date().getFullYear()}-%'`, outFields: 'CaseNumber,PermitStatus,RentalPropertyType,NumberRentalBuildings,MainAddressLine1,EPlaceLink',
     orderByFields: 'CaseNumber DESC', resultRecordCount: '40',
   })));
+  const olathe = await run('olathe', 'Olathe permits', async () => olatheLeads(await arcgis(`${OLATHE_BASE}/0/query`, {
+    where: `ISSUEDATE >= CURRENT_TIMESTAMP - ${DAYS}`, outFields: 'PERMITNUMBER,PermitType,PermitWorkclass,DESCRIPTION,ISSUEDATE,ADDRESS,VALUE',
+    orderByFields: 'ISSUEDATE DESC', resultRecordCount: '1000',
+  })));
+  const olPlan = await run('olplan', 'Olathe development plans', async () => olathePlanLeads(await arcgis(`${OLATHE_BASE}/9/query`, {
+    where: '1=1', outFields: 'CASE_NUM,CASE_NAME,E_CASE_NAME,E_PLANTYPE,E_STATUS,E_DESC,E_APP_DATE',
+    orderByFields: 'E_APP_DATE DESC', resultRecordCount: '300',
+  })));
   const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op, 'KCMO dangerous buildings': danger,
-    'Overland Park development plans': opDev, 'Overland Park code cases': opCode, 'Raymore permits': ray, 'Weather Service storm reports': storms, 'Overland Park rental registrations': opRent };
+    'Overland Park development plans': opDev, 'Overland Park code cases': opCode, 'Raymore permits': ray, 'Weather Service storm reports': storms, 'Overland Park rental registrations': opRent, 'Olathe permits': olathe, 'Olathe development plans': olPlan };
   for (const s of Object.values(sources)) if (!s.ok) s.count = byName[s.name].length;
   const prevDate = new Map(prev.items.map((i) => [i.id, i.date]));
   const nowIso = new Date().toISOString();
-  for (const i of [...opDev, ...opRent]) if (!i.date) i.date = (prevDate.get(i.id) && prevDate.get(i.id) <= nowIso && prevDate.get(i.id)) || nowIso;
+  for (const i of [...opDev, ...opRent, ...olPlan]) if (!i.date) i.date = (prevDate.get(i.id) && prevDate.get(i.id) <= nowIso && prevDate.get(i.id)) || nowIso;
   const seen = new Set();
-  const items = [...storms, ...opDev, ...opRent, ...permits, ...op, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
+  const items = [...storms, ...opDev, ...olPlan, ...opRent, ...permits, ...op, ...olathe, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   for (const i of items) i.strength = leadStrength({ type: i.type });
   const data = { fetchedAt: new Date().toISOString(), items, sources };
