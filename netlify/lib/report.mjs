@@ -7,6 +7,7 @@
 //   no plan       a free sample, with a nudge towards the plans
 import { esc } from './core.mjs';
 import { INDUSTRY_LABELS } from './match.mjs';
+import { subLeadsHtml } from './awards.mjs';
 import { strengthTag, STRENGTH_LABEL, leadStrength } from './emails.mjs';
 
 const TZ = 'America/Chicago';
@@ -137,6 +138,8 @@ ${detail(o) ? button('See the full contract', detail(o)) : ''}${full && o.url &&
 <p style="margin:0 0 10px;font-size:14px;color:${C.mute}">From Kansas City area public records this week: properties that will likely need your kind of work soon. These are not posted jobs. Reach out first, before the owner starts looking.</p>
 ${leads.map((l) => `<div style="border:1px solid ${C.line};border-radius:10px;padding:12px 14px;margin:0 0 10px"><p style="margin:0;font-size:12px;font-weight:700;color:${C.accent};text-transform:uppercase">${esc(l.type)}${strengthTag(l)}</p><p style="margin:2px 0 0;font-weight:700;color:${C.navy}">${esc(l.title)}</p>${l.where ? `<p style="margin:2px 0 0;font-size:14px">${plan === 'sample' ? esc(l.where) : `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.where)}" style="color:${C.ink}">${esc(l.where)}</a>`}</p>` : ''}${l.tip ? `<p style="margin:6px 0 0;font-size:14px">${esc(l.tip)}</p>` : ''}</div>`).join('')}
 ${plan === 'sample' ? box(`<strong>Want every early lead in your trade?</strong> Full addresses, sent to you as they come in. Leads only is $19 a month, and every plan includes them.${site ? ` <a href="${esc(site)}/pricing.html" style="color:${C.accent};font-weight:700">See the plans</a>` : ''}`, C.info) : ''}` : '';
+  const subs = plan === 'sample' ? [] : (opts.subs || []).slice(0, 3);
+  const subsHtml = subLeadsHtml(subs, C);
   const manage = opts.portalUrl || (site ? `${site}/pricing.html#manage` : '');
 
   const html = `<div style="font-family:${FONT};max-width:640px;margin:0 auto;color:${C.ink};line-height:1.55">
@@ -149,6 +152,7 @@ ${reminders.length ? `<div style="border:1px solid ${C.line};border-left:4px sol
 ${opts.leadsFirst ? `${leadsHtml}
 <div style="height:14px"></div>${strip}${body}` : `${strip}${body}
 ${leadsHtml}`}
+${subsHtml}
 ${deadlineRows.length ? `<p style="margin:22px 0 8px;font-size:15px;font-weight:700;color:${C.navy}">Deadline list</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;border-collapse:collapse;margin:0 0 8px">${deadlineRows.map((r) => `<tr><td style="padding:8px 0;border-bottom:1px solid ${C.line};width:80px;font-weight:700;color:${C.navy};vertical-align:top">${esc(dueShort(r.deadline))}</td><td style="padding:8px 0;border-bottom:1px solid ${C.line}">${esc(r.title)}${r.earlier ? ` <span style="color:${C.mute}">(sent earlier)</span>` : ''}</td></tr>`).join('')}</table>` : ''}
 ${shareUrl ? `<div style="text-align:center;margin:12px 0 8px">${button('View or download this report (PDF)', shareUrl)}</div><p style="margin:0 0 16px;font-size:13px;color:${C.mute};text-align:center">Forward this link to anyone on your team: <a href="${esc(shareUrl)}" style="color:${C.accent}">${esc(shareUrl)}</a></p>` : ''}
 ${full ? box(`<strong>Question about a solicitation?</strong> Reply with the contract name and your question. I will dig through the documents and get back to you${plan === 'enterprise' ? ' the same business day' : ' within one business day'}.`, C.info) : ''}
@@ -182,6 +186,7 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
     ...(opts.leadsFirst ? [] : GOV_TEXT),
     ...LEAD_TEXT,
     ...(opts.leadsFirst ? GOV_TEXT : []),
+    ...(subs.length ? ['WINNERS WHO MAY NEED A SUBCONTRACTOR (reply and I will introduce you)', ...subs.map((a) => `- ${a.winner} won ${a.opp.title} (${a.opp.agency})${a.amount ? `, ${a.amount}` : ''}`), ''] : []),
     ...(deadlineRows.length ? ['DEADLINE LIST', ...deadlineRows.map((r) => `${dueShort(r.deadline)}  ${r.title}${r.earlier ? ' (sent earlier)' : ''}`), ''] : []),
     ...(shareUrl ? [`View or download this report: ${shareUrl}`, ''] : []),
     ...(plan !== 'sample' && opts.refUrl ? [`Know a business that could use this? Send them your link. When they subscribe, you both get a month free: ${opts.refUrl}`, ''] : []),

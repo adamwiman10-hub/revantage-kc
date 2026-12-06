@@ -15,6 +15,7 @@ import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
+import { recordSent, backfill, toCheck, saveAward, recentAwards, subLeadsFor, introToWinner, lookupSamAward } from '../lib/awards.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
 // finished over several clicks without anyone getting it twice.
@@ -339,7 +340,9 @@ export default async (req) => {
       const shareToken = /^[A-Za-z0-9_-]{32}$/.test(b.shareToken || '') ? b.shareToken : token();
       const leadSent = (await store.get(`leadsent:${c.email}`)) || { ids: [] };
       const reportLeads = pendingFor(c, (await store.get('leads:public'))?.items || [], new Set(leadSent.ids));
+      const subs = PLANS[c.plan] ? subLeadsFor(c.profile, await recentAwards()).slice(0, 3) : [];
       const rep = buildReport(c, picked, {
+        subs,
         intro: b.intro, now: new Date(), siteUrl: site, notes, leads: reportLeads, leadsFirst: b.leadsFirst !== false,
         reminders: earlier.filter((r) => r.days <= 7).map((r) => ({ ...r, url: `${site}/contract.html?id=${encodeURIComponent(r.id)}` })),
         upcoming: earlier.filter((r) => r.days <= 45),
@@ -360,6 +363,7 @@ export default async (req) => {
         const at = new Date().toISOString();
         await store.set(`report:${c.email}:${at}`, { at, oppIds: [...ids], count: picked.length, subject: rep.subject, html: rep.html, share: shareToken });
         await store.set(`share:${shareToken}`, { at, email: c.email, subject: rep.subject, html: rep.html });
+        await recordSent(picked.map((r) => r.opp), c.email);
         await upsertCustomer(c.email, { lastReportAt: at, event: `Report ${b.send ? 'emailed' : 'sent'} with ${picked.length} match${picked.length === 1 ? '' : 'es'}${b.send ? ` to ${recipients.join(', ')}` : ''}` });
       }
       const summaries = Object.fromEntries(picked.map((r) => [r.opp.id, notes[r.opp.id] || '']));
@@ -367,6 +371,32 @@ export default async (req) => {
     }
 
     /* ---- free-search follow-ups ---- */
+    /* ---- who won: bids we sent that have closed ---- */
+    if (route === 'awards' && m === 'GET') {
+      await backfill(await allOpps());
+      const customers = Object.fromEntries((await getAll('cust:')).map((c) => [c.email, c]));
+      const recent = await recentAwards();
+      const sender = process.env.SENDER_NAME || 'Adam';
+      return json({
+        toCheck: (await toCheck()).slice(0, 40).map((s) => ({ ...s, customers: (s.customers || []).map((e) => ({ email: e, business: customers[e]?.profile?.business_name || e })) })),
+        recent: recent.slice(0, 40).map((a) => ({ ...a,
+          intros: Object.values(customers).filter((c) => PLANS[c.plan] && ['active', 'trialing', 'past_due'].includes(c.status) && subLeadsFor(c.profile, [a]).length)
+            .map((c) => ({ email: c.email, business: c.profile?.business_name || c.email, ...introToWinner(a, c, sender) })) })),
+        sam: !!process.env.SAM_API_KEY,
+      });
+    }
+    if (route === 'award' && m === 'POST') {
+      const b = await body(req);
+      return json({ award: await saveAward(String(b.oppId || ''), b) });
+    }
+    if (route === 'award-lookup' && m === 'POST') {
+      const b = await body(req);
+      const opp = await store.get(`sentopp:${String(b.oppId || '')}`);
+      if (!opp) return json({ error: 'Not found' }, 404);
+      const found = await lookupSamAward(opp);
+      if (!found) return json({ found: null, message: 'No award notice on SAM.gov yet. Federal awards can take a few weeks to post.' });
+      return json({ found, award: await saveAward(opp.id, found) });
+    }
     /* ---- prospects: KC contractors to invite as customers ---- */
     if (route === 'prospects' && m === 'GET') {
       const trade = url.searchParams.get('trade') || '';

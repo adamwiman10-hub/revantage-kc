@@ -672,3 +672,36 @@ test('prospects: Northland zip codes are grouped together', async () => {
   assert.equal(areaOf('64068'), 'northland'); assert.equal(areaOf('64118'), 'northland'); assert.equal(areaOf('64152'), 'northland');
   assert.equal(areaOf('64130'), 'missouri'); assert.equal(areaOf('66062'), 'kansas'); assert.equal(areaOf('66614'), 'other');
 });
+
+test('who won: closed bids listed, winner saved, matching customers get sub leads and an intro email', async () => {
+  const A = await import('../netlify/lib/awards.mjs');
+  const now = Date.now();
+  const opp = { id: 'loc-olathe-sidewalks', title: 'Sidewalk and curb replacement', agency: 'City of Olathe', level: 'City', source: 'City of Olathe', naics: '238110', city: 'Olathe', state: 'KS', deadline: new Date(now - 3 * DAY1).toISOString(), url: 'https://x.test/bid' };
+  await A.recordSent([opp], 'conc@ret.test');
+  await A.recordSent([opp], 'other@ret.test');
+  const list = await A.toCheck(now);
+  const row = list.find((o) => o.id === opp.id);
+  assert.ok(row); assert.deepEqual(row.customers, ['conc@ret.test', 'other@ret.test']);
+  await assert.rejects(A.saveAward(opp.id, { winner: '' }));
+  await A.saveAward(opp.id, { winner: 'Big Builder Co', amount: '$412,000', contact: 'bids@bigbuilder.test' });
+  assert.ok(!(await A.toCheck(now)).some((o) => o.id === opp.id), 'no longer to check');
+  const recent = await A.recentAwards(now);
+  const concrete = { business_name: 'Pat Paving', industry: 'concrete', services: 'sidewalks, curb and gutter, driveways', city: 'Olathe', state: 'KS', certifications: ['wbe'] };
+  const subs = A.subLeadsFor(concrete, recent);
+  assert.equal(subs[0].winner, 'Big Builder Co');
+  assert.equal(A.subLeadsFor({ ...concrete, business_name: 'Big Builder Co' }, recent).length, 0, 'not their own win');
+  assert.equal(A.subLeadsFor({ industry: 'it', services: 'network cabling, software' }, recent).length, 0, 'wrong trade');
+  const intro = A.introToWinner(subs[0], { profile: concrete });
+  assert.match(intro.text, /Pat Paving, a concrete and asphalt company based in Olathe, KS\. They are a woman-owned \(WBE\)/);
+  const rep = buildReport({ email: 'p@p.test', plan: 'professional', profile: concrete }, [], { now: new Date(NOW), subs });
+  assert.match(rep.html, /Winners who may need a subcontractor/); assert.match(rep.text, /Big Builder Co won Sidewalk and curb replacement/);
+  const sample = buildReport({ email: 'p@p.test', plan: null, profile: concrete }, [], { now: new Date(NOW), subs });
+  assert.doesNotMatch(sample.html, /Winners who may need/);
+  // federal: award notice looked up by solicitation number
+  const fed = { id: 'sam-1', source: 'SAM.gov', solNumber: 'W912DQ26B0001', deadline: new Date(now - 20 * DAY1).toISOString() };
+  let asked;
+  const found = await A.lookupSamAward(fed, { key: 'k', now, fetchFn: async (u) => { asked = String(u); return new Response(JSON.stringify({ opportunitiesData: [{ award: { amount: '250000', awardee: { name: 'Prime Corp' } } }] })); } });
+  assert.match(asked, /ptype=a&solnum=W912DQ26B0001/); assert.equal(found.winner, 'Prime Corp'); assert.equal(found.amount, '$250,000');
+  assert.equal(await A.lookupSamAward(fed, { key: 'k', now, fetchFn: async () => new Response('{"opportunitiesData":[]}') }), null);
+  await assert.rejects(A.lookupSamAward(fed, { key: '' }));
+});

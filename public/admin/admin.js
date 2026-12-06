@@ -51,7 +51,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects };
+const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg, extra] = h.split(':');
@@ -83,7 +83,7 @@ async function start() {
 
 /* ---------- Today ---------- */
 async function today() {
-  const [me, cus, inb, wins, drafts, af] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins'), api('drafts').catch(() => ({ rows: [] })), api('autofollow').catch(() => null)]);
+  const [me, cus, inb, wins, drafts, af, aw] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins'), api('drafts').catch(() => ({ rows: [] })), api('autofollow').catch(() => null), api('awards').catch(() => null)]);
   const draft = Object.fromEntries(drafts.rows.map((d) => [d.email, d]));
   const due = cus.rows.filter((c) => c.due.due);
   const active = cus.rows.filter((c) => ['active', 'trialing', 'past_due'].includes(c.status));
@@ -125,6 +125,7 @@ async function today() {
     </section>
     <aside>
       ${(() => { const owed = cus.rows.filter((c) => c.referredBy && PLAN[c.plan] && ['active', 'trialing', 'past_due'].includes(c.status) && !c.refRewardedAt); const name = (e) => { const x = cus.rows.find((r) => r.email === e); return x?.profile?.business_name || e; }; return owed.length ? `<section class="panel"><h2>Referral rewards to give</h2><p class="hint">These customers signed up from a referral and are now paying. Give both businesses one free month, then press Done.</p><ul class="plain">${owed.map((c) => `<li><strong>${esc(c.profile.business_name || c.email)}</strong> (referred by ${esc(name(c.referredBy))})<br><button class="btn btn-secondary btn-sm" data-reward="${esc(c.email)}">Done: both got a free month</button></li>`).join('')}</ul></section>` : ''; })()}
+      ${aw && aw.toCheck.length ? `<section class="panel"><h2>Bids that closed: who won?</h2><p class="hint">${aw.toCheck.length} bid${aw.toCheck.length === 1 ? '' : 's'} you sent customers have closed. The winners may need subcontractors. Look up each winner, then introduce your customer.</p><a class="btn btn-secondary btn-sm" href="#winners">Find the winners</a></section>` : ''}
       <section class="panel"><h2>Customer wins</h2>
       ${wins.rows.length ? `<ul class="plain">${wins.rows.slice(0, 10).map((w) => `<li><strong>${esc(w.business || w.email)}</strong> won ${esc(w.title)}${w.amount ? ` (${esc(w.amount)})` : ''} · ${esc(fmt(w.at))}${w.quote ? `<br><span class="small">"${esc(w.quote)}"</span>` : ''}<br><span class="small">${w.share ? '<span class="chip chip-good">OK to quote on the website</span>' : '<span class="muted">Private, don\'t quote</span>'}</span></li>`).join('')}</ul>` : '<p class="hint">When customers win a job, they can report it from their dashboard at /my.html. Wins and quotes show here. Ask the ones marked "OK to quote" for a Google review too.</p>'}</section>
       <section class="panel"><h2>Setup</h2><ul class="plain setup">${setup.map(([ok, y, n]) => `<li class="${ok ? '' : 'no'}">${esc(ok ? y : n)}</li>`).join('')}</ul>
@@ -700,5 +701,42 @@ async function prospects(arg) {
   for (const id of ['#p-show', '#p-area']) $(id).addEventListener('change', draw);
   $('#p-q').addEventListener('input', draw);
   draw();
+}
+
+/* ---------- winners: who won the bids we sent ---------- */
+async function winners() {
+  const d = await api('awards');
+  main.innerHTML = `
+  <div class="page-head"><div><h1>Winners</h1><p class="muted">When a bid you sent closes, record who won. Winners of government jobs often hire smaller local companies for part of the work, so each one is a chance to get your customers subcontracting jobs.</p></div></div>
+  <div class="two-col">
+  <section><h2>Closed bids: who won?</h2>
+    <p class="sub">Most agencies post results on the same page as the bid (look for "bid tabulation", "results" or "award"). Board or council meeting agendas also list awards.</p>
+    ${d.toCheck.length ? `<ul class="list">${d.toCheck.map((o) => `<li data-opp="${esc(o.id)}"><h3>${esc(o.title)}</h3>
+      <p class="meta">${esc(o.agency)} · closed ${esc(fmt(o.deadline))} · sent to ${esc(o.customers.map((c) => c.business).join(', '))}</p>
+      <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">${o.url ? `<a class="btn btn-secondary btn-sm" href="${esc(o.url)}" target="_blank" rel="noopener">Open the bid page</a>` : ''}<a class="btn btn-secondary btn-sm" href="https://www.google.com/search?q=${encodeURIComponent(`"${o.title}" ${o.agency} awarded`)}" target="_blank" rel="noopener">Search for the result</a>${o.source === 'SAM.gov' && d.sam ? '<button class="btn btn-secondary btn-sm" data-sam>Check SAM.gov</button>' : ''}</div>
+      <form class="row" data-award style="flex-wrap:wrap;gap:8px;margin-top:8px"><input name="winner" placeholder="Company that won" required style="flex:2;min-width:180px"><input name="contact" placeholder="Their email or phone (optional)" style="flex:2;min-width:160px"><input name="amount" placeholder="Amount (optional)" style="flex:1;min-width:110px"><button class="btn btn-primary btn-sm">Save</button><button class="btn btn-secondary btn-sm" type="button" data-skip>No winner / skip</button></form></li>`).join('')}</ul>` : '<div class="empty"><p>Nothing to look up. Closed bids you sent customers show up here.</p></div>'}
+  </section>
+  <aside><h2>Recent winners</h2>
+    ${d.recent.length ? `<ul class="list">${d.recent.map((a) => `<li><h3>${esc(a.winner)}</h3><p class="meta">Won ${esc(a.opp.title)}${a.amount ? ` (${esc(a.amount)})` : ''} · ${esc(a.opp.agency)}${a.contact ? ` · ${esc(a.contact)}` : ''}</p>
+      ${a.intros.length ? `<p class="small" style="margin:6px 0 4px">Customers who fit this job (check with them first):</p>${a.intros.map((x, i) => `<button class="btn btn-secondary btn-sm" data-intro="${esc(a.oppId)}|${i}" style="margin:0 6px 6px 0">Copy intro: ${esc(x.business)}</button>`).join('')}` : '<p class="small muted">No paying customer fits this job yet.</p>'}
+      <a class="small" style="display:block;margin-top:4px" href="https://www.google.com/search?q=${encodeURIComponent(`"${a.winner}" Kansas City contact`)}" target="_blank" rel="noopener">Find their contact info</a></li>`).join('')}</ul>
+      <p class="hint">Paying customers also see winners that fit their trade in their reports and dashboard, with an offer to introduce them.</p>` : '<div class="empty"><p>No winners recorded yet.</p></div>'}
+  </aside></div>`;
+  const oppOf = (el) => el.closest('[data-opp]').dataset.opp;
+  main.querySelectorAll('[data-award]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault(); const fd = Object.fromEntries(new FormData(f));
+    try { await api('award', { method: 'POST', body: { oppId: oppOf(f), ...fd } }); toast(`Saved: ${fd.winner} won.`); winners(); } catch (err) { toast(err.message, true); }
+  }));
+  main.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', async () => {
+    try { await api('award', { method: 'POST', body: { oppId: oppOf(b), skip: true } }); toast('Skipped.'); winners(); } catch (err) { toast(err.message, true); }
+  }));
+  main.querySelectorAll('[data-sam]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Checking…';
+    try { const r = await api('award-lookup', { method: 'POST', body: { oppId: oppOf(b) } }); if (r.found) { toast(`Found: ${r.found.winner}`); winners(); } else { toast(r.message); b.textContent = 'Not posted yet'; } } catch (err) { toast(err.message, true); b.disabled = false; b.textContent = 'Check SAM.gov'; }
+  }));
+  main.querySelectorAll('[data-intro]').forEach((b) => b.addEventListener('click', async () => {
+    const [oid, i] = b.dataset.intro.split('|'); const a = d.recent.find((x) => x.oppId === oid); const x = a.intros[Number(i)];
+    try { await navigator.clipboard.writeText(`${a.contact && a.contact.includes('@') ? `To: ${a.contact}\n` : ''}Subject: ${x.subject}\n\n${x.text}`); toast('Intro email copied. Paste it into Gmail.'); } catch { toast('Copy was blocked by the browser.', true); }
+  }));
 }
 }

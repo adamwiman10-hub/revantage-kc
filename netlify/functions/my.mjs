@@ -8,6 +8,7 @@ import { leadsFor, leadStrength } from '../lib/emails.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS } from '../lib/match.mjs';
+import { recentAwards, subLeadsFor } from '../lib/awards.mjs';
 
 const DAYS = 30;
 const key = () => `my|${process.env.SESSION_SECRET || ''}`;
@@ -95,6 +96,7 @@ export default async (req) => {
       wins: (await getAll(`win:${email}:`)).sort((a, b) => b.at.localeCompare(a.at)),
       portal: process.env.STRIPE_PORTAL_LINK || '',
       refLink: `${s}/?ref=${refCode(email)}`,
+      subs: paid(c) ? subLeadsFor(c.profile, await recentAwards()).slice(0, 10).map((a) => ({ winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state })) : [],
     });
   }
 
