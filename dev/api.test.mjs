@@ -654,3 +654,15 @@ test('automatic follow-ups: day 3, then day 7, then stop; never for paying or un
   assert.equal((await unsubscribe(new Request(unsubUrl('https://x.test', 'followups', 'due3@fu.test')))).status, 200);
   assert.equal((await db().get('cust:due3@fu.test')).followUpsOff, true);
 });
+
+test('prospects: city license records become a clean list; personal names left out; marks saved', async () => {
+  const { toProspect, withStatus, markProspect } = await import('../netlify/lib/prospects.mjs');
+  const a = toProspect({ id: '1', business_type: 'Roofing Contractors', address: '1701 US-40 W', city: 'BLUE SPRINGS', state: 'MO', zipcode: '64015', business_name: 'ALL OR NOTHING ROOFING AND CONSTRUCTION', dba_name: 'CAMPBELL WILLIAM', valid_license_for: '20261231' });
+  assert.equal(a.name, 'All Or Nothing Roofing And Construction'); assert.equal(a.legal, ''); assert.equal(a.trade, 'roofing'); assert.equal(a.kcArea, true); assert.equal(a.licensedThrough, '2026-12-31');
+  const b = toProspect({ id: '2', business_type: 'Janitorial Services', city: 'TOPEKA', state: 'KS', zipcode: '66614', dba_name: 'CLEAN SITES KC LLC' });
+  assert.equal(b.name, 'Clean Sites KC LLC'); assert.equal(b.kcArea, false);
+  await markProspect(a, 'contacted');
+  const [s] = await withStatus([a]);
+  assert.equal(s.mark.status, 'contacted');
+  await assert.rejects(markProspect(a, 'bogus'));
+});

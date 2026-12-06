@@ -51,7 +51,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads, emails, visitors };
+const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg, extra] = h.split(':');
@@ -654,5 +654,51 @@ async function visitors() {
     <aside class="panel"><h2>Where visitors came from</h2>${d.sources.length ? `<table class="table"><tbody>${d.sources.map(([s, n]) => `<tr><td>${esc(NAMES[s] || s)}</td><td class="num">${n}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nothing yet.</p>'}
     <p class="hint">Tip: add <code>?utm_source=flyer</code> (or facebook, church, etc.) to links you share, and they show up here by name.</p></aside>
   </div>`;
+}
+
+/* ---------- prospects: KC contractors to invite ---------- */
+const PSTATUS = { '': 'Not contacted', contacted: 'Contacted', replied: 'Replied', 'not-a-fit': 'Not a fit', customer: 'Signed up' };
+async function prospects(arg) {
+  const meta = await api('prospects');
+  const trade = arg && meta.trades.includes(arg) ? arg : '';
+  main.innerHTML = `
+  <div class="page-head"><div><h1>Prospects</h1><p class="muted">Contractors and service companies with a Kansas City, MO business license (city public record). Pick a trade, look up their website, and invite them.</p></div></div>
+  <div class="row" style="flex-wrap:wrap;gap:10px;margin:0 0 14px">
+    <label class="small">Trade <select id="p-trade"><option value="">Choose a trade</option>${meta.trades.map((t) => `<option value="${esc(t)}" ${t === trade ? 'selected' : ''}>${esc(INDUSTRY[t] || t)}</option>`).join('')}</select></label>
+    <label class="small">Show <select id="p-show"><option value="todo">Not contacted yet</option><option value="all">Everyone</option>${Object.entries(PSTATUS).filter(([k]) => k).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+    <label class="small"><input type="checkbox" id="p-kc" checked> Kansas City area only</label>
+    <input id="p-q" type="search" placeholder="Search name or city" style="min-width:200px">
+  </div>
+  <p class="small muted">${meta.marked ? `So far: ${Object.entries(meta.byStatus).map(([k, n]) => `${n} ${esc((PSTATUS[k] || k).toLowerCase())}`).join(' · ')}` : 'Mark each business as you contact them, so you never reach out twice.'}</p>
+  <div id="p-list">${trade ? '<p class="muted">Loading the city list…</p>' : '<div class="empty"><p>Choose a trade to see businesses.</p></div>'}</div>`;
+  $('#p-trade').addEventListener('change', (e) => { location.hash = 'prospects:' + e.target.value; });
+  if (!trade) return;
+  const [d, pv] = await Promise.all([api('prospects?trade=' + encodeURIComponent(trade)), fetch('/api/preview?trade=' + encodeURIComponent(trade)).then((r) => r.ok ? r.json() : null).catch(() => null)]);
+  const site = location.origin;
+  const intro = (p) => `Hi,\n\nI'm Adam with Revantage KC. I help Kansas City ${(INDUSTRY[trade] || 'trade').toLowerCase()} companies find work: government bids that fit them and early private job leads from city records${pv?.leadCount ? ` (this month we found ${pv.leadCount} for ${(pv.trade || '').toLowerCase()} in the KC area)` : ''}.\n\nI'd be glad to run a free search for ${p.name}. It takes 2 minutes and there's no payment info:\n${site}/free-search.html?utm_source=prospects\n\nThanks,\nAdam\nRevantage KC`;
+  const draw = () => {
+    const show = $('#p-show').value, kc = $('#p-kc').checked, q = $('#p-q').value.trim().toLowerCase();
+    const rows = d.rows.filter((p) => (!kc || p.kcArea) && (show === 'all' || (show === 'todo' ? !p.mark && !p.customer : p.mark?.status === show)) && (!q || `${p.name} ${p.legal} ${p.city}`.toLowerCase().includes(q)));
+    $('#p-list').innerHTML = `<p class="small muted">${rows.length} of ${d.rows.length} businesses · city list from ${esc(fmt(d.at))} <button class="btn btn-secondary btn-sm" id="p-fresh">Refresh</button></p>
+    ${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Business</th><th>Where</th><th>Status</th><th></th></tr></thead><tbody>${rows.slice(0, 300).map((p) => `<tr>
+      <td><strong>${esc(p.name)}</strong>${p.legal ? `<br><span class="small muted">${esc(p.legal)}</span>` : ''}<br><span class="small muted">${esc(p.type)}</span>${p.customer ? ' <span class="chip chip-good">Already a customer</span>' : ''}</td>
+      <td class="small">${esc(p.address)}<br>${esc(p.city)}, ${esc(p.state)} ${esc(p.zip)}</td>
+      <td><select data-pid="${esc(p.id)}" aria-label="Status for ${esc(p.name)}">${Object.entries(PSTATUS).map(([k, v]) => `<option value="${k}" ${(p.mark?.status || '') === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>${p.mark ? `<br><span class="small muted">${esc(fmt(p.mark.at))}</span>` : ''}</td>
+      <td class="small"><a href="https://www.google.com/search?q=${encodeURIComponent(`"${p.name}" ${p.city} ${p.state}`)}" target="_blank" rel="noopener">Find website and phone</a><br><button class="btn btn-secondary btn-sm" data-pintro="${esc(p.id)}" style="margin-top:4px">Copy intro email</button></td></tr>`).join('')}</tbody></table></div>${rows.length > 300 ? '<p class="hint">Showing the first 300. Search or filter to see the rest.</p>' : ''}` : '<div class="empty"><p>Nobody matches. Try "Everyone".</p></div>'}`;
+    $('#p-fresh').addEventListener('click', async (e) => { e.target.disabled = true; try { Object.assign(d, await api('prospects?fresh=1&trade=' + encodeURIComponent(trade))); draw(); toast('City list refreshed.'); } catch (err) { toast(err.message, true); e.target.disabled = false; } });
+  };
+  $('#p-list').addEventListener('change', async (e) => {
+    const sel = e.target.closest('[data-pid]'); if (!sel) return;
+    const p = d.rows.find((x) => x.id === sel.dataset.pid);
+    try { const r = await api('prospect', { method: 'POST', body: { id: p.id, name: p.name, trade, status: sel.value } }); p.mark = sel.value ? r.mark : null; toast(`${p.name}: ${PSTATUS[sel.value]}`); if ($('#p-show').value !== 'all') draw(); } catch (err) { toast(err.message, true); }
+  });
+  $('#p-list').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-pintro]'); if (!b) return;
+    const p = d.rows.find((x) => x.id === b.dataset.pintro);
+    try { await navigator.clipboard.writeText(intro(p)); toast('Intro email copied. Paste it into Gmail or their website contact form.'); } catch { toast('Copy was blocked by the browser.', true); }
+  });
+  for (const id of ['#p-show', '#p-kc']) $(id).addEventListener('change', draw);
+  $('#p-q').addEventListener('input', draw);
+  draw();
 }
 }

@@ -14,6 +14,7 @@ import { runLeadAlerts, pendingFor, sendLeadAlert } from '../lib/alerts.mjs';
 import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
+import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
 // finished over several clicks without anyone getting it twice.
@@ -366,6 +367,23 @@ export default async (req) => {
     }
 
     /* ---- free-search follow-ups ---- */
+    /* ---- prospects: KC contractors to invite as customers ---- */
+    if (route === 'prospects' && m === 'GET') {
+      const trade = url.searchParams.get('trade') || '';
+      if (!PROSPECT_TYPES[trade]) {
+        const marks = await getAll('prospect:');
+        return json({ trades: Object.keys(PROSPECT_TYPES), marked: marks.length, byStatus: marks.reduce((o, x) => ({ ...o, [x.status]: (o[x.status] || 0) + 1 }), {}) });
+      }
+      const key = `prospects-cache:${trade}`;
+      let cache = await store.get(key);
+      if (!cache || Date.now() - new Date(cache.at) > 3 * 86400e3 || url.searchParams.get('fresh')) { cache = { at: new Date().toISOString(), rows: await fetchProspects(trade) }; await store.set(key, cache); }
+      return json({ at: cache.at, rows: await withStatus(cache.rows) });
+    }
+    if (route === 'prospect' && m === 'POST') {
+      const b = await body(req);
+      if (!/^\d{1,12}$/.test(String(b.id || ''))) return json({ error: 'Bad id' }, 400);
+      return json({ mark: await markProspect(b, b.status || '', b.note || '') });
+    }
     if (route === 'autofollow' && m === 'GET') {
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
       return json({ on: await autoFollowOn(), gmail: canSendGmail(), log: await store.get('log:followups'), upcoming: (await runFollowUps({ site, dry: true })).rows });
