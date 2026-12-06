@@ -666,7 +666,7 @@ async function prospects(arg) {
   <div class="row" style="flex-wrap:wrap;gap:10px;margin:0 0 14px">
     <label class="small">Trade <select id="p-trade"><option value="">Choose a trade</option>${meta.trades.map((t) => `<option value="${esc(t)}" ${t === trade ? 'selected' : ''}>${esc(INDUSTRY[t] || t)}</option>`).join('')}</select></label>
     <label class="small">Show <select id="p-show"><option value="todo">Not contacted yet</option><option value="all">Everyone</option>${Object.entries(PSTATUS).filter(([k]) => k).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
-    <label class="small"><input type="checkbox" id="p-kc" checked> Kansas City area only</label>
+    <label class="small">Area <select id="p-area"><option value="kc">Kansas City area</option><option value="northland">Northland (north of the river)</option><option value="missouri">Missouri side, south of the river</option><option value="kansas">Kansas side</option><option value="all">Anywhere</option></select></label>
     <input id="p-q" type="search" placeholder="Search name or city" style="min-width:200px">
   </div>
   <p class="small muted">${meta.marked ? `So far: ${Object.entries(meta.byStatus).map(([k, n]) => `${n} ${esc((PSTATUS[k] || k).toLowerCase())}`).join(' · ')}` : 'Mark each business as you contact them, so you never reach out twice.'}</p>
@@ -677,8 +677,8 @@ async function prospects(arg) {
   const site = location.origin;
   const intro = (p) => `Hi,\n\nI'm Adam with Revantage KC. I help Kansas City ${(INDUSTRY[trade] || 'trade').toLowerCase()} companies find work: government bids that fit them and early private job leads from city records${pv?.leadCount ? ` (this month we found ${pv.leadCount} for ${(pv.trade || '').toLowerCase()} in the KC area)` : ''}.\n\nI'd be glad to run a free search for ${p.name}. It takes 2 minutes and there's no payment info:\n${site}/free-search.html?utm_source=prospects\n\nThanks,\nAdam\nRevantage KC`;
   const draw = () => {
-    const show = $('#p-show').value, kc = $('#p-kc').checked, q = $('#p-q').value.trim().toLowerCase();
-    const rows = d.rows.filter((p) => (!kc || p.kcArea) && (show === 'all' || (show === 'todo' ? !p.mark && !p.customer : p.mark?.status === show)) && (!q || `${p.name} ${p.legal} ${p.city}`.toLowerCase().includes(q)));
+    const show = $('#p-show').value, area = $('#p-area').value, q = $('#p-q').value.trim().toLowerCase();
+    const rows = d.rows.filter((p) => (area === 'all' || (area === 'kc' ? p.kcArea : p.area === area)) && (show === 'all' || (show === 'todo' ? !p.mark && !p.customer : p.mark?.status === show)) && (!q || `${p.name} ${p.legal} ${p.city}`.toLowerCase().includes(q)));
     $('#p-list').innerHTML = `<p class="small muted">${rows.length} of ${d.rows.length} businesses · city list from ${esc(fmt(d.at))} <button class="btn btn-secondary btn-sm" id="p-fresh">Refresh</button></p>
     ${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Business</th><th>Where</th><th>Status</th><th></th></tr></thead><tbody>${rows.slice(0, 300).map((p) => `<tr>
       <td><strong>${esc(p.name)}</strong>${p.legal ? `<br><span class="small muted">${esc(p.legal)}</span>` : ''}<br><span class="small muted">${esc(p.type)}</span>${p.customer ? ' <span class="chip chip-good">Already a customer</span>' : ''}</td>
@@ -697,7 +697,7 @@ async function prospects(arg) {
     const p = d.rows.find((x) => x.id === b.dataset.pintro);
     try { await navigator.clipboard.writeText(intro(p)); toast('Intro email copied. Paste it into Gmail or their website contact form.'); } catch { toast('Copy was blocked by the browser.', true); }
   });
-  for (const id of ['#p-show', '#p-kc']) $(id).addEventListener('change', draw);
+  for (const id of ['#p-show', '#p-area']) $(id).addEventListener('change', draw);
   $('#p-q').addEventListener('input', draw);
   draw();
 }

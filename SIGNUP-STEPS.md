@@ -15,7 +15,7 @@ Do this first, so every alert from the other sites lands in one place and your w
 1. Open **https://mail.google.com** and sign in as revantagekc@gmail.com.
 2. Click in the **search bar** at the top. Copy and paste this whole line into it:
 
-   `from:(publicpurchase.com OR bidnetdirect.com OR questcdn.com OR missouribuys.mo.gov OR sok.ks.gov OR opengov.com OR portkc.com OR mopublicnotices.com OR kansaspublicnotices.com)`
+   `from:(publicpurchase.com OR bidnetdirect.com OR questcdn.com OR missouribuys.mo.gov OR sok.ks.gov OR opengov.com OR portkc.com OR mopublicnotices.com OR kansaspublicnotices.com OR civicplus.com OR libertymissouri.gov OR co.platte.mo.us OR nkc.org OR gladstone.mo.us OR lps53.org OR parkhill.k12.mo.us OR plattecountyschooldistrict.com)`
 
 3. Click the **sliders icon** at the right end of the search bar (it says "Show search options").
 4. Click **Create filter** at the bottom right of the box.
@@ -61,7 +61,7 @@ What you get: bids from the City of Independence, Metropolitan Community College
 1. Click **Register** (top right). It's free.
 2. Fill in the business details and pick the same categories as in Step 3.
 3. Sign in, then search agencies for **Independence**. Open it and click **Register with this agency** (or similar).
-4. Do the same for **Metropolitan Community College**.
+4. Do the same for **Metropolitan Community College** and the **City of Parkville** (Parkville posts its bids here).
 5. Search agencies for **Missouri** and **Kansas**, and register with any others within about an hour of KC.
 
 ✅ Done when: Independence and MCC show in your list of agencies.
@@ -105,6 +105,31 @@ What you get: bids from the State of Kansas and its agencies.
 2. Fill in the business details and pick commodity codes the same way as Step 6.
 
 ✅ Done when: you get a confirmation email.
+
+---
+
+## ☐ Step 7b. Northland bid alerts: Liberty, Platte County, North KC and schools (20 minutes)
+
+These Northland websites block computer programs, so your site can't read them directly. Their **email alerts** still work: the alerts land in your Bid alerts folder and your site reads them from there.
+
+**Already have the Bid alerts filter from Step 1?** Update it first so these emails go in the folder: in Gmail click the **gear** → **See all settings** → **Filters and Blocked Addresses** → **edit** next to your Bid alerts filter. Replace the **From** box with the new line from Step 1, click **Continue**, then **Update filter**.
+
+Sign up for each of these with revantagekc@gmail.com. Look for a button like **Notify Me**, **Email alerts**, **Subscribe** or **Vendor registration**:
+
+| ☐ | Who | Website | What to do |
+|---|---|---|---|
+| ☐ | City of Liberty | https://www.libertymissouri.gov/Bids.aspx | Click **Notify Me**, pick **Bid Postings**, choose email. |
+| ☐ | Platte County | https://www.co.platte.mo.us/bid-notices | Register on their e-bidding portal (link on that page). |
+| ☐ | North Kansas City (city) | https://www.nkc.org (search "Bids and RFPs") | Sign up for notifications if offered. If not, check the page once a month. |
+| ☐ | City of Gladstone | https://www.gladstone.mo.us (search "bids") | Sign up for bid notices if offered. |
+| ☐ | Liberty Public Schools | https://www.lps53.org/departments/purchasing/quotes-bids-and-rfp-opportunities | Register as a vendor or sign up for bid notices. |
+| ☐ | Park Hill School District | https://www.parkhill.k12.mo.us (search "purchasing" or "bids") | Register as a vendor. |
+| ☐ | Platte County R-3 Schools | https://www.plattecountyschooldistrict.com (Business and Community → Vendors) | Register as a vendor. |
+| ☐ | Kearney and Smithville | each city's website, search "bids" | Sign up for bid notices if offered. |
+
+Already automatic, nothing to do: **Clay County**, **North Kansas City Schools**, **Kansas City, MO** (including the airport) and **MoDOT**.
+
+If an alert email comes from an address that isn't in the filter, forward it to Claude and it will be added.
 
 ---
 

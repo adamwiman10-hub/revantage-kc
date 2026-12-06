@@ -30,6 +30,10 @@ const TYPE_TRADE = Object.fromEntries(Object.entries(PROSPECT_TYPES).flatMap(([t
 const title = (s) => String(s || '').toLowerCase().replace(/\b([a-z])/g, (c) => c.toUpperCase()).replace(/\b(Llc|Kc|Hvac|Ii|Iii|Usa)\b/g, (w) => w.toUpperCase()).replace(/'S\b/g, "'s").trim();
 const norm = (s) => String(s || '').toLowerCase().replace(/\b(llc|inc|co|corp|company|the)\b|[^a-z0-9]/g, '');
 
+// North of the Missouri River: KC North, Gladstone, NKC, Liberty, Parkville,
+// Riverside, Platte City, Smithville, Kearney, Excelsior Springs and nearby.
+const NORTHLAND = new Set(['64116', '64117', '64118', '64119', '64150', '64151', '64152', '64153', '64154', '64155', '64156', '64157', '64158', '64161', '64163', '64164', '64165', '64166', '64167', '64168', '64068', '64069', '64060', '64089', '64079', '64024', '64048', '64098', '64062', '64072', '64454', '64439', '64444', '64477', '64492']);
+export const areaOf = (zip) => NORTHLAND.has(zip) ? 'northland' : /^66[012]/.test(zip) ? 'kansas' : /^64[01]/.test(zip) ? 'missouri' : 'other';
 const BIZ = /\b(llc|l\.l\.c|inc|corp|co|company|services?|construction|contracting|contractors?|roofing|concrete|plumbing|electric|heating|cooling|lawn|landscap|cleaning|janitorial|pest|security|solutions|group|enterprises?|builders?|homes|remodel|exteriors?|systems|kc|of)\b/i;
 export function toProspect(r) {
   // Sole owners often list their own name as the trade name; show the
@@ -42,6 +46,7 @@ export function toProspect(r) {
     name: title(name),
     legal: other && BIZ.test(other) ? title(other) : '', // owners' personal names are left out
     kcArea: /^(64[01]|66[012])/.test(zip),
+    area: areaOf(zip),
     type: r.business_type || '',
     trade: TYPE_TRADE[r.business_type] || 'other',
     address: title(r.address),

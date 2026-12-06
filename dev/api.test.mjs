@@ -666,3 +666,9 @@ test('prospects: city license records become a clean list; personal names left o
   assert.equal(s.mark.status, 'contacted');
   await assert.rejects(markProspect(a, 'bogus'));
 });
+
+test('prospects: Northland zip codes are grouped together', async () => {
+  const { areaOf } = await import('../netlify/lib/prospects.mjs');
+  assert.equal(areaOf('64068'), 'northland'); assert.equal(areaOf('64118'), 'northland'); assert.equal(areaOf('64152'), 'northland');
+  assert.equal(areaOf('64130'), 'missouri'); assert.equal(areaOf('66062'), 'kansas'); assert.equal(areaOf('66614'), 'other');
+});
