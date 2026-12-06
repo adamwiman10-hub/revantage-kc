@@ -302,7 +302,7 @@ export default async (req) => {
       const leadSent = (await store.get(`leadsent:${c.email}`)) || { ids: [] };
       const reportLeads = pendingFor(c, (await store.get('leads:public'))?.items || [], new Set(leadSent.ids));
       const rep = buildReport(c, picked, {
-        intro: b.intro, now: new Date(), siteUrl: site, notes, leads: reportLeads,
+        intro: b.intro, now: new Date(), siteUrl: site, notes, leads: reportLeads, leadsFirst: b.leadsFirst !== false,
         reminders: earlier.filter((r) => r.days <= 7).map((r) => ({ ...r, url: `${site}/contract.html?id=${encodeURIComponent(r.id)}` })),
         upcoming: earlier.filter((r) => r.days <= 45),
         shareUrl: `${site}/r/${shareToken}`,

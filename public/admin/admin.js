@@ -239,12 +239,14 @@ async function findMatches(c) {
   $('#build').addEventListener('click', () => buildReport(c, [...box.querySelectorAll('input:checked')].map((i) => i.value), '', titles));
 }
 
+let leadsFirst = true;
 async function buildReport(c, ids, intro, titles, notes, shareToken) {
   const box = $('#report');
   box.innerHTML = '<p class="muted">Building…</p>';
-  const rep = await api('report', { method: 'POST', body: { email: c.email, ids, intro, notes, shareToken } });
+  const rep = await api('report', { method: 'POST', body: { email: c.email, ids, intro, notes, shareToken, leadsFirst } });
   const ent = c.plan === 'enterprise';
   box.innerHTML = `<h2 id="rep-h" tabindex="-1">Report preview</h2>
+    <label class="row small" style="margin:0 0 10px"><input type="checkbox" id="leadsfirst" ${leadsFirst ? 'checked' : ''}> Show private job leads first</label>
     <div class="field"><label for="intro">Opening line <span class="opt">optional, replaces the standard one</span></label><textarea id="intro" rows="2">${esc(intro || '')}</textarea></div>
     ${ids.length ? `<details class="panel" ${Object.values(rep.summaries).some((v) => !v) ? 'open' : ''}><summary><strong>Contract summaries</strong> <span class="muted small">${Object.values(rep.summaries).filter(Boolean).length} of ${ids.length} written</span></summary>
       <p class="hint">In plain English: what the job is, when it happens and anything unusual. Each summary is saved with the contract and reused for every customer who gets it.</p>
@@ -264,6 +266,7 @@ async function buildReport(c, ids, intro, titles, notes, shareToken) {
   $('#rep-h').focus();
   const sums = () => Object.fromEntries([...box.querySelectorAll('[data-sum]')].map((el) => [el.dataset.sum, el.value]));
   $('#redo').addEventListener('click', () => buildReport(c, ids, $('#intro').value, titles, sums(), rep.shareToken));
+  $('#leadsfirst').addEventListener('change', (e) => { leadsFirst = e.target.checked; buildReport(c, ids, $('#intro').value, titles, sums(), rep.shareToken); });
   $('#copyto').addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.recipients.join(', ')); toast('Addresses copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
   $('#gmail').addEventListener('click', async () => {
     // Open the draft first, while the click still counts as the user's action, then copy.
@@ -275,12 +278,12 @@ async function buildReport(c, ids, intro, titles, notes, shareToken) {
   $('#send')?.addEventListener('click', async (e) => {
     if (!confirm(`Send this report to ${rep.recipients.join(', ')}?\n\nSubject: ${rep.subject}`)) return;
     e.target.disabled = true; e.target.textContent = 'Sending…';
-    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, send: true } }); toast(`Report sent to ${rep.recipients.join(', ')}.`); customer(c.email); }
+    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, send: true, leadsFirst } }); toast(`Report sent to ${rep.recipients.join(', ')}.`); customer(c.email); }
     catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Send email'; }
   });
   $('#sent').addEventListener('click', async (e) => {
     e.target.disabled = true;
-    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, save: true } }); toast('Saved. Next report date updated.'); customer(c.email); }
+    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, save: true, leadsFirst } }); toast('Saved. Next report date updated.'); customer(c.email); }
     catch (err) { toast(err.message, true); e.target.disabled = false; }
   });
 }

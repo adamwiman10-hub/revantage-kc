@@ -91,6 +91,7 @@ export function buildReport(customer, matches, opts = {}) {
   const kicker = plan === 'sample' ? 'Free sample' : plan === 'starter' ? `Weekly report · ${dt(now, { month: 'short', day: 'numeric' })}` : `Daily alert · ${dt(now, { weekday: 'short', month: 'short', day: 'numeric' })}`;
   const s = n === 1 ? '' : 's';
   const opening = opts.intro?.trim() || (!n ? `I checked new listings for ${biz} and found nothing that fits well this time. I will keep looking.`
+    : plan === 'sample' && opts.leadsFirst && (opts.leads || []).length ? `Here is your free sample: early private job leads near you, plus ${n} open government contract${s} that ${n === 1 ? 'fits' : 'fit'} ${biz.replace(/\.$/, '')}. I checked ${n === 1 ? 'it' : 'each one'} by hand.`
     : plan === 'sample' ? `Here is your free sample: ${n} open government contract${s} that ${n === 1 ? 'fits' : 'fit'} ${biz.replace(/\.$/, '')}. I checked ${n === 1 ? 'it' : 'each one'} by hand.`
     : plan === 'starter' ? `Here ${n === 1 ? 'is this week\'s best contract' : `are this week's ${n} best contracts`} for ${biz}. I checked ${n === 1 ? 'it' : 'each one'} by hand before sending it.`
     : `${n} new contract${s} that ${n === 1 ? 'fits' : 'fit'} ${biz.replace(/\.$/, '')}. I checked ${n === 1 ? 'it' : 'each one'} by hand before sending it.`);
@@ -145,8 +146,9 @@ ${team.length ? box(`Also sent to your team: ${team.map(esc).join(', ')}`, C.sof
 ${reminders.length ? `<div style="border:1px solid ${C.line};border-left:4px solid ${C.bad};border-radius:8px;padding:14px 16px;margin:0 0 20px">${label('Deadline reminders')}<ul style="margin:0;padding-left:18px;font-size:14px">${reminders.map((r) => { const d = daysTo(r.deadline, now); return `<li style="margin:0 0 3px"><strong>${d <= 0 ? 'Due today' : `Due in ${d} day${d === 1 ? '' : 's'}`}:</strong> ${r.url ? `<a href="${esc(r.url)}" target="_blank" style="color:${C.accent}">${esc(r.title)}</a>` : esc(r.title)}${r.sentAt ? ` <span style="color:${C.mute}">(sent ${esc(dueShort(r.sentAt))})</span>` : ''}</li>`; }).join('')}</ul></div>` : ''}
 <p style="margin:0 0 6px;font-size:16px">Hi ${esc(who)},</p>
 <p style="margin:0 0 18px;font-size:15px">${esc(opening)}</p>
-${strip}${body}
-${leadsHtml}
+${opts.leadsFirst ? `${leadsHtml}
+<div style="height:14px"></div>${strip}${body}` : `${strip}${body}
+${leadsHtml}`}
 ${deadlineRows.length ? `<p style="margin:22px 0 8px;font-size:15px;font-weight:700;color:${C.navy}">Deadline list</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;border-collapse:collapse;margin:0 0 8px">${deadlineRows.map((r) => `<tr><td style="padding:8px 0;border-bottom:1px solid ${C.line};width:80px;font-weight:700;color:${C.navy};vertical-align:top">${esc(dueShort(r.deadline))}</td><td style="padding:8px 0;border-bottom:1px solid ${C.line}">${esc(r.title)}${r.earlier ? ` <span style="color:${C.mute}">(sent earlier)</span>` : ''}</td></tr>`).join('')}</table>` : ''}
 ${shareUrl ? `<div style="text-align:center;margin:12px 0 8px">${button('View or download this report (PDF)', shareUrl)}</div><p style="margin:0 0 16px;font-size:13px;color:${C.mute};text-align:center">Forward this link to anyone on your team: <a href="${esc(shareUrl)}" style="color:${C.accent}">${esc(shareUrl)}</a></p>` : ''}
 ${full ? box(`<strong>Question about a solicitation?</strong> Reply with the contract name and your question. I will dig through the documents and get back to you${plan === 'enterprise' ? ' the same business day' : ' within one business day'}.`, C.info) : ''}
@@ -156,12 +158,11 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
 <p style="margin:0 0 10px">${n ? 'Want help putting a bid together on any of these? Just reply to this email.' : 'Questions? Just reply to this email.'}</p>
 <p style="margin:0;font-weight:700;color:${C.navy}">${esc(sender.name)}</p><p style="margin:0;color:${C.mute};font-size:14px">${['Revantage KC', sender.phone, sender.email].filter(Boolean).map(esc).join(' · ')}</p>
 </div>
-<p style="margin:24px 0 0;font-size:12px;color:#64748b">${plan === 'sample' ? `You received this free sample because you asked for one on our website.` : `You get this ${plan === 'starter' ? 'every week' : 'every weekday'} on the ${plan[0].toUpperCase() + plan.slice(1)} plan for ${esc(biz)}.${manage ? ` <a href="${esc(manage)}" style="color:${C.accent}">Manage your plan</a>` : ''}${site ? ` · <a href="${esc(site)}/my.html" style="color:${C.accent}">Your dashboard</a> · <a href="${esc(site)}/welcome.html" style="color:${C.accent}">Update your business profile</a>` : ''}`}<br>Match notes are guidance, not eligibility rulings. Always confirm requirements in the official notice. Revantage KC is a private company, not a government agency.</p>
+<p style="margin:24px 0 0;font-size:12px;color:#64748b">${plan === 'sample' ? `You received this free sample because you asked for one.` : `You get this ${plan === 'starter' ? 'every week' : 'every weekday'} on the ${plan[0].toUpperCase() + plan.slice(1)} plan for ${esc(biz)}.${manage ? ` <a href="${esc(manage)}" style="color:${C.accent}">Manage your plan</a>` : ''}${site ? ` · <a href="${esc(site)}/my.html" style="color:${C.accent}">Your dashboard</a> · <a href="${esc(site)}/welcome.html" style="color:${C.accent}">Update your business profile</a>` : ''}`}<br>Match notes are guidance, not eligibility rulings. Always confirm requirements in the official notice. Revantage KC is a private company, not a government agency.</p>
 </div></div>`;
 
   const line = (t) => `   ${t}`;
-  const text = [`Revantage KC: ${kicker}`, '', `Hi ${who},`, '', opening, '',
-    ...reminders.flatMap((r, i) => [...(i ? [] : ['DEADLINE REMINDERS']), `- ${r.title}: due ${dueLong(r.deadline)}`, ...(i === reminders.length - 1 ? [''] : [])]),
+  const GOV_TEXT = [
     ...matches.flatMap((m, i) => {
       const o = m.opp; const summary = String(notes[o.id] || o.summary || '').trim();
       return [`${i + 1}. ${o.title}`, line(`Buyer: ${o.agency}`), line(`Where: ${place(o)}`), line(`Due: ${dueLong(o.deadline)}`), line(`Value: ${value(o)}`),
@@ -170,8 +171,16 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
         ...(full ? eligibility(m, p, o, now).map(([ok, t]) => line(`${ok ? 'OK' : '!'} ${t}`)) : []),
         ...flags(m, o, now).map((f) => line(`Heads up: ${f}`)),
         ...(detail(o) ? [line(`Details: ${detail(o)}`)] : []), ''];
-    }),
-    ...(leads.length ? ['EARLY PRIVATE JOB LEADS NEAR YOU (from public records, not posted jobs)', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}: ${l.title}${l.where ? `, ${l.where}` : ''}`), ...(plan === 'sample' && site ? [`Every early lead in your trade, from $19 a month: ${site}/pricing.html`] : []), ''] : []),
+    })
+  ];
+  const LEAD_TEXT = [
+    ...(leads.length ? ['EARLY PRIVATE JOB LEADS NEAR YOU (from public records, not posted jobs)', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}: ${l.title}${l.where ? `, ${l.where}` : ''}`), ...(plan === 'sample' && site ? [`Every early lead in your trade, from $19 a month: ${site}/pricing.html`] : []), ''] : [])
+  ];
+  const text = [`Revantage KC: ${kicker}`, '', `Hi ${who},`, '', opening, '',
+    ...reminders.flatMap((r, i) => [...(i ? [] : ['DEADLINE REMINDERS']), `- ${r.title}: due ${dueLong(r.deadline)}`, ...(i === reminders.length - 1 ? [''] : [])]),
+    ...(opts.leadsFirst ? [] : GOV_TEXT),
+    ...LEAD_TEXT,
+    ...(opts.leadsFirst ? GOV_TEXT : []),
     ...(deadlineRows.length ? ['DEADLINE LIST', ...deadlineRows.map((r) => `${dueShort(r.deadline)}  ${r.title}${r.earlier ? ' (sent earlier)' : ''}`), ''] : []),
     ...(shareUrl ? [`View or download this report: ${shareUrl}`, ''] : []),
     ...(plan === 'sample' && n && site ? [`Want contracts like these every week? Plans start at $49 a month: ${site}/pricing.html`, ''] : []),
