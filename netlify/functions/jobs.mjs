@@ -5,7 +5,7 @@ import { json } from '../lib/core.mjs';
 import { allOpps } from '../lib/opps.mjs';
 import { INDUSTRY_NAICS, INDUSTRY_LABELS } from '../lib/match.mjs';
 
-const TRADES = ['concrete', 'excavation', 'construction', 'roofing', 'electrical', 'hvac', 'masonry', 'metal', 'landscaping', 'cleaning', 'pest', 'security', 'it', 'engineering', 'printing', 'waste', 'rental', 'catering'];
+const TRADES = ['concrete', 'excavation', 'construction', 'roofing', 'electrical', 'hvac', 'masonry', 'cabinets', 'metal', 'landscaping', 'cleaning', 'pest', 'security', 'it', 'engineering', 'printing', 'waste', 'rental', 'catering'];
 export function tradeOf(naics) {
   const code = String(naics || '');
   if (!code) return 'other';

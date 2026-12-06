@@ -14,6 +14,7 @@ export const INDUSTRY_NAICS = {
   roofing: ['23816','324122'],
   metal: ['332','23812'],
   masonry: ['23814','23819'],
+  cabinets: ['33711','33721','23835','337212'],
   excavation: ['23891','23711','23799'],
   security: ['5616'],
   pest: ['56171'],
@@ -43,6 +44,7 @@ export const INDUSTRY_LABELS = {
   roofing: 'Roofing',
   metal: 'Metal fabrication',
   masonry: 'Masonry and restoration',
+  cabinets: 'Cabinets and millwork',
   excavation: 'Excavation',
   security: 'Security',
   pest: 'Pest control',
@@ -76,6 +78,7 @@ export const INDUSTRY_WORDS = {
   roofing: 'roofing roof reroof shingle membrane gutter',
   metal: 'steel metal fabrication welding railing structural',
   masonry: 'masonry brick stone tuckpointing restoration block',
+  cabinets: 'cabinet cabinets cabinetry casework millwork woodwork woodworking countertop countertops vanity vanities shelving shelves carpentry kitchen built-in trim',
   excavation: 'excavation grading earthwork sewer water main storm drainage culvert utility trenching demolition site',
   security: 'security guard surveillance camera access control alarm',
   pest: 'pest control extermination termite rodent',
@@ -112,6 +115,12 @@ const list = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,\s]+/)).map
 const money = (v) => { const n = Number(String(v ?? '').replace(/[$,\s]/g, '')); return Number.isFinite(n) && String(v ?? '').trim() !== '' ? n : null; };
 const daysUntil = (iso, now) => Math.ceil((new Date(iso).getTime() - now) / 86400e3);
 
+// Trades that usually work under a general contractor: a building job that
+// mentions their kind of work is a real fit, even though the listing is
+// coded as general construction.
+const RELATED = { cabinets: ['236', '2383'], electrical: ['236'], hvac: ['236'], roofing: ['236'], masonry: ['236'], concrete: ['236'] };
+const hitsAny = (p, opp) => { const t = words(`${opp.title} ${opp.summary || ''}`); return [...words(`${p.services || ''} ${INDUSTRY_WORDS[p.industry] || ''}`).keys()].some((w) => t.has(w)); };
+
 export function score(profile, opp, now = Date.now()) {
   const p = profile || {};
   const parts = [], barriers = [], verify = [];
@@ -126,6 +135,7 @@ export function score(profile, opp, now = Date.now()) {
   else if (naics.some((c) => c.slice(0, 4) === on.slice(0, 4))) add('Industry', 30, 27, 'good', `Close to your NAICS codes (${on})`);
   else if (prefixes.some((x) => on.startsWith(x))) add('Industry', 30, 27, 'good', `Fits ${INDUSTRY_LABELS[p.industry] || 'your industry'}`);
   else if (naics.some((c) => c.slice(0, 3) === on.slice(0, 3))) add('Industry', 30, 14, 'partial', `Related industry (${on})`);
+  else if ((RELATED[p.industry] || []).some((x) => on.startsWith(x)) && hitsAny(p, opp)) add('Industry', 30, 22, 'partial', 'Building job that needs your trade');
   else if (opp.naicsGuessed) add('Industry', 30, 6, 'poor', 'Probably outside your industry');
   else add('Industry', 30, 0, 'poor', `Outside your industry (NAICS ${on})`);
 

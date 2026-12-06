@@ -11,6 +11,7 @@ const RULES = [
   [/\b(traffic signals?|street ?lights?|lighting|electrical|generator|wiring|fiber optic)/i, '238210'],
   [/\b(hvac|plumbing|boiler|chiller|mechanical|heating|air condition|cooling tower)/i, '238220'],
   [/\b(masonry|brick|tuckpoint|stone restoration|historic restoration)/i, '238140'],
+  [/\b(cabinet|casework|millwork|countertop|architectural woodwork)/i, '337212'],
   [/\b(structural steel|steel fabrication|welding|railings?|metal fabrication|ornamental)/i, '332312'],
   [/\b(sidewalks?|curbs?|ada ramps?|concrete|flatwork)/i, '238110'],
   [/\b(asphalt|paving|pavement|resurfac|seal ?coat|coldmill|mill and overlay|chip seal|parking lots?|street (repair|improvement)s?)/i, '237310'],
