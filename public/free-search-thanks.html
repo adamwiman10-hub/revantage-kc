@@ -28,11 +28,34 @@
 <h1>Your request is in</h1>
 <p class="big">We saved your details and will review current opportunities for your business.</p>
 <p>We will contact you at the email address you gave. Your report is sent only after a person has reviewed it.</p>
+<section class="panel" id="preview" hidden aria-live="polite" style="margin:24px 0">
+  <h2 id="pv-h" style="margin-top:0">A first look at what we found</h2>
+  <p id="pv-sum"></p>
+  <div id="pv-list"></div>
+  <p class="hint" id="pv-note">Early leads come from Kansas City area public records: repair orders, permits, new businesses and development plans. They are not posted jobs. Your full report from a person will have the details.</p>
+</section>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('trade')) return;
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  fetch('/api/preview?' + new URLSearchParams({ trade: q.get('trade'), city: q.get('city') || '', state: q.get('state') || '' })).then((r) => r.ok ? r.json() : null).then((d) => {
+    if (!d || (!d.leadCount && !d.govCount)) return;
+    const trade = (d.trade || 'your trade').toLowerCase();
+    const parts = [];
+    if (d.leadCount) parts.push(`<strong>${d.leadCount} early private job leads</strong> for ${esc(trade)} in the Kansas City area right now${d.likely ? ` (${d.likely} marked <em>likely need</em>)` : ''}`);
+    if (d.govCount) parts.push(`<strong>${d.govCount} open government contract${d.govCount === 1 ? '' : 's'}</strong> that look like a fit`);
+    document.getElementById('pv-sum').innerHTML = 'We found ' + parts.join(', plus ') + '.';
+    document.getElementById('pv-list').innerHTML = d.examples.length ? `<p style="margin:14px 0 8px"><strong>A few examples:</strong></p><ul class="plain">${d.examples.map((l) => `<li style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px"><span class="small" style="font-weight:700;text-transform:uppercase;color:var(--brand,#0369a1)">${esc(l.type)}</span> <span class="chip ${l.strength === 'likely' ? 'chip-good' : 'chip-neutral'}">${l.strength === 'likely' ? 'Likely need' : 'Possible need'}</span><br>${l.title !== l.type ? `<strong>${esc(l.title)}</strong><br>` : ""}${l.city ? `<span class="small muted">${esc(l.city)}</span>` : ''}</li>`).join('')}</ul><p class="small muted">Street addresses are included for subscribers.</p>` : '';
+    document.getElementById('preview').hidden = false;
+  }).catch(() => {});
+})();
+</script>
 <div class="cta-row"><a class="btn btn-primary" href="pricing.html">See plans and pricing</a><a class="btn btn-secondary" href="how-it-works.html">How it works</a></div></div></section></main>
 <footer class="site-foot">
   <div class="wrap foot-grid">
     <div><a class="brand" href="index.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0369a1"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a><p>Government contract discovery and bid assistance for businesses in Kansas City and beyond.</p></div>
-    <div><h2>Product</h2><a href="how-it-works.html">How it works</a><a href="industries.html">Industries</a><a href="pricing.html">Pricing</a><a href="free-search.html">Free contract search</a><a href="jobs.html">KC jobs open now</a><a href="get-quotes.html">Need work done? Get quotes</a></div>
+    <div><h2>Product</h2><a href="how-it-works.html">How it works</a><a href="industries.html">Industries</a><a href="pricing.html">Pricing</a><a href="free-search.html">Free contract search</a><a href="bid-ready.html">Get bid-ready</a><a href="jobs.html">KC jobs open now</a><a href="get-quotes.html">Need work done? Get quotes</a></div>
     <div><h2>Company</h2><a href="about.html">About</a><a href="contact.html">Contact</a><a href="pricing.html#manage">Manage your subscription</a><a href="my.html">Customer sign in</a></div>
     <div><h2>Reach us</h2><a href="mailto:revantagekc@gmail.com">revantagekc@gmail.com</a><a data-phone hidden></a><span>Kansas City</span><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of service</a></div>
   </div>

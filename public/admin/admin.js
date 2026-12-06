@@ -83,7 +83,7 @@ async function start() {
 
 /* ---------- Today ---------- */
 async function today() {
-  const [me, cus, inb, wins, drafts] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins'), api('drafts').catch(() => ({ rows: [] }))]);
+  const [me, cus, inb, wins, drafts, af] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins'), api('drafts').catch(() => ({ rows: [] })), api('autofollow').catch(() => null)]);
   const draft = Object.fromEntries(drafts.rows.map((d) => [d.email, d]));
   const due = cus.rows.filter((c) => c.due.due);
   const active = cus.rows.filter((c) => ['active', 'trialing', 'past_due'].includes(c.status));
@@ -99,7 +99,7 @@ async function today() {
     ...(s.gmail ? [] : [[s.alerts, 'You get an email for every new request', '']]).filter(([ok]) => ok),
     [s.phone, 'Your phone number appears in reports', 'Add CONTACT_PHONE to show your number in reports'],
   ];
-  const followups = cus.rows.filter((c) => !PLAN[c.plan] && ['lead', 'profile-only'].includes(c.status) && c.lastReportAt && !c.followedUpAt && Date.now() - new Date(c.lastReportAt) >= 3 * 86400e3);
+  const followups = cus.rows.filter((c) => !c.followUpsOff && !PLAN[c.plan] && ['lead', 'profile-only'].includes(c.status) && c.lastReportAt && !c.followedUpAt && Date.now() - new Date(c.lastReportAt) >= 3 * 86400e3);
   main.innerHTML = `
   <div class="page-head"><h1>Today</h1><p class="muted">${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p></div>
   <div class="stats">
@@ -116,6 +116,11 @@ async function today() {
       ${(() => { const leads = fresh.filter((r) => r.kind.startsWith('free-search')); return leads.length ? `<ul class="list">${leads.map((r) => `<li><div class="row between"><div><h3>${esc(r.fields.business_name)}</h3><p class="meta">${esc(r.fields.contact_name)} · ${esc((INDUSTRY[r.fields.industry] || INDUSTRY_OLD[r.fields.industry]) || r.fields.industry)} · ${esc(r.fields.city)}, ${esc(r.fields.state)} · ${esc(fmt(r.created, true))}</p></div><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(r.email)}">Find matches</a></div></li>`).join('')}</ul>` : '<div class="empty"><p>No new free-search requests.</p></div>'; })()}
       <h2>Follow-ups due</h2>
       <p class="sub">Free-sample leads who got their report 3 or more days ago and have not subscribed.</p>
+      ${af ? `<div class="panel" style="margin:0 0 14px"><div class="row between"><div><strong>Automatic follow-ups: ${af.on ? (af.gmail ? 'On' : 'On, but waiting for Gmail') : 'Off'}</strong>
+        <p class="small muted" style="margin:4px 0 0">${af.on ? 'Every morning around 9 a.m.: a check-in on day 3, then new leads in their trade on day 7. Two emails at most, each with a link to stop them.' : 'Turn on to send the day-3 and day-7 follow-ups for you.'}${af.on && !af.gmail ? ' Add GMAIL_APP_PASSWORD in Netlify to start sending.' : ''}</p>
+        ${af.upcoming.length ? `<p class="small" style="margin:6px 0 0">Next run: ${af.upcoming.map((r) => `${esc(r.email)} (day ${r.stage === 1 ? 3 : 7})`).join(', ')}</p>` : ''}
+        ${af.log ? `<p class="small muted" style="margin:4px 0 0">Last run ${esc(fmt(af.log.at, true))}: ${af.log.ok ? (af.log.off ? 'switched off' : af.log.error ? esc(af.log.error) : `${af.log.sent} sent`) : `<span class="err">${esc(af.log.error)}</span>`}</p>` : ''}</div>
+        <div class="row">${af.on && af.gmail && af.upcoming.length ? '<button class="btn btn-secondary btn-sm" id="af-run">Send now</button>' : ''}<button class="btn btn-secondary btn-sm" id="af-toggle">${af.on ? 'Turn off' : 'Turn on'}</button></div></div></div>` : ''}
       ${followups.length ? `<ul class="list">${followups.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(c.profile.contact_name || '')} · ${esc(c.email)} · sample sent ${esc(ago(c.lastReportAt))}</p></div><div class="row">${s.gmail ? `<button class="btn btn-primary btn-sm" data-sendfu="${esc(c.email)}">Send follow-up</button><button class="btn btn-secondary btn-sm" data-fu="${esc(c.email)}">I followed up another way</button>` : `<button class="btn btn-secondary btn-sm" data-copyfu="${esc(c.email)}">Copy follow-up email</button><button class="btn btn-primary btn-sm" data-fu="${esc(c.email)}">Mark followed up</button>`}</div></div></li>`).join('')}</ul>` : '<div class="empty"><p>No follow-ups due.</p></div>'}
     </section>
     <aside>
@@ -141,6 +146,8 @@ async function today() {
   main.querySelectorAll('[data-fu]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true; try { await api('followup', { method: 'POST', body: { email: b.dataset.fu } }); toast('Marked as followed up.'); today(); } catch (e) { toast(e.message, true); b.disabled = false; }
   }));
+  $('#af-toggle')?.addEventListener('click', async (e) => { e.target.disabled = true; try { await api('autofollow', { method: 'POST', body: { on: !af.on } }); toast(af.on ? 'Automatic follow-ups turned off.' : 'Automatic follow-ups turned on.'); today(); } catch (err) { toast(err.message, true); e.target.disabled = false; } });
+  $('#af-run')?.addEventListener('click', async (e) => { if (!confirm(`Send follow-ups now to ${af.upcoming.length} ${af.upcoming.length === 1 ? 'person' : 'people'}?`)) return; e.target.disabled = true; try { const r = await api('autofollow', { method: 'POST', body: { runNow: true } }); toast(`${r.sent} follow-up${r.sent === 1 ? '' : 's'} sent.`); today(); } catch (err) { toast(err.message, true); e.target.disabled = false; } });
   main.querySelectorAll('[data-reward]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Did both businesses get their free month?')) return;
     b.disabled = true; try { await api('ref-reward', { method: 'POST', body: { email: b.dataset.reward } }); toast('Saved in both customers\' history.'); today(); } catch (e) { toast(e.message, true); b.disabled = false; }

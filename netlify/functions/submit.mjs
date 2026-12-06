@@ -83,6 +83,8 @@ export default async (req) => {
   const rows = kind === 'contact' ? [['Name', f.name], ['Email', f.email], ['Phone', f.phone], ['Subject', f.subject], ['Message', f.message]]
     : [['Business', f.business_name], ['Contact', f.contact_name], ['Email', f.email], ['Phone', f.phone], ['Industry', INDUSTRY_LABELS[f.industry] || f.industry], ['Services', f.services], ['Location', where], ['Certifications', (f.certifications || []).join(', ')], ['NAICS', f.naics], ['Notes', f.notes], ['Referred by', sub.referredBy], ['Received', new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' })]];
   await notifyOwner(subject, rows, kind === 'contact' ? `${site}/admin/#inbox` : `${site}/admin/#customer:${encodeURIComponent(f.email)}`);
+  // The thank-you page shows what we found for this trade and city (no personal details in the link).
+  if (kind.startsWith('free-search') && INDUSTRY_LABELS[f.industry]) return redirect(`${form.to}?${new URLSearchParams({ trade: f.industry, city: (f.city || '').slice(0, 60), state: (f.state || '').slice(0, 2) })}`);
   return redirect(form.to);
 };
 export const config = { path: '/api/submit' };

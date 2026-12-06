@@ -13,6 +13,7 @@ import { openJobs, buildWeekly, unsubUrl } from '../lib/emails.mjs';
 import { runLeadAlerts, pendingFor, sendLeadAlert } from '../lib/alerts.mjs';
 import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
+import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
 // finished over several clicks without anyone getting it twice.
@@ -365,6 +366,16 @@ export default async (req) => {
     }
 
     /* ---- free-search follow-ups ---- */
+    if (route === 'autofollow' && m === 'GET') {
+      const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+      return json({ on: await autoFollowOn(), gmail: canSendGmail(), log: await store.get('log:followups'), upcoming: (await runFollowUps({ site, dry: true })).rows });
+    }
+    if (route === 'autofollow' && m === 'POST') {
+      const b = await body(req);
+      if (b.runNow) { const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''); const r = await runFollowUps({ site }); await store.set('log:followups', { ok: true, ...r }); return json(r); }
+      await store.set('settings:autofollow', { on: !!b.on });
+      return json({ on: !!b.on });
+    }
     if (route === 'followup' && m === 'POST') {
       const b = await body(req);
       const c = await store.get(`cust:${normEmail(b.email)}`);

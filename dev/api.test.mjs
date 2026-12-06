@@ -53,7 +53,7 @@ const FS = { 'form-name': 'free-search', contact_name: 'Dana Lee', business_name
 
 test('free search is saved and creates a lead', async () => {
   const r = await submit(form(FS));
-  assert.equal(r.status, 303); assert.equal(r.headers.get('location'), '/free-search-thanks.html');
+  assert.equal(r.status, 303); assert.match(r.headers.get('location'), /^\/free-search-thanks\.html\?trade=cleaning&city=Kansas\+City&state=MO$/);
   const c = await db().get('cust:dana@example.com');
   assert.equal(c.status, 'lead'); assert.equal(c.profile.business_name, 'Bright Floors LLC'); assert.deepEqual(c.profile.certifications, ['small', 'sam']);
 });
@@ -610,4 +610,47 @@ test('reports that build themselves: due customers get the best new matches pick
   assert.ok(row, 'due customer listed');
   assert.ok(row.picks <= 8);
   if (row.picks) assert.ok(row.top >= 60);
+});
+
+test('free-search preview: counts and examples with city only, no street address', async () => {
+  const { previewFor } = await import('../netlify/lib/followups.mjs');
+  const now = Date.now();
+  const items = [
+    { id: 'a', type: 'Sidewalk repair ordered', title: 'Sidewalk repair ordered', address: '1234 Main St, Kansas City, MO', trades: ['concrete'], date: new Date(now - DAY1).toISOString(), strength: 'likely' },
+    { id: 'b', type: 'New project planned', title: 'New project: Corner Plaza', address: '9161 Metcalf Avenue, Overland Park, KS', trades: ['concrete', 'construction'], date: new Date(now - DAY1).toISOString() },
+    { id: 'c', type: 'Tree down', title: 'Tree down', address: '1 Elm, Kansas City, MO', trades: ['landscaping'], date: new Date(now).toISOString() },
+  ];
+  const p = previewFor({ industry: 'concrete', city: 'Kansas City', state: 'MO' }, items, [], now);
+  assert.equal(p.leadCount, 2); assert.equal(p.likely, 1); assert.equal(p.govCount, 0);
+  assert.equal(p.examples[0].city, 'Kansas City, MO');
+  assert.ok(!JSON.stringify(p).includes('1234 Main'), 'no street address');
+  const preview = (await import('../netlify/functions/preview.mjs')).default;
+  assert.equal((await preview(new Request('https://x.test/api/preview?trade=nope'))).status, 400);
+  assert.equal((await preview(new Request('https://x.test/api/preview?trade=concrete&city=Olathe&state=KS'))).status, 200);
+});
+const DAY1 = 86400e3;
+
+test('automatic follow-ups: day 3, then day 7, then stop; never for paying or unsubscribed', async () => {
+  const { followUpStage, buildFollowUp, runFollowUps } = await import('../netlify/lib/followups.mjs');
+  const now = Date.now();
+  const base = { email: 'f@u.test', status: 'lead', plan: null, profile: { contact_name: 'Pat Jones', business_name: 'Pat Paving', industry: 'concrete' } };
+  assert.equal(followUpStage({ ...base, lastReportAt: new Date(now - 2 * DAY1).toISOString() }, now), 0);
+  assert.equal(followUpStage({ ...base, lastReportAt: new Date(now - 3 * DAY1).toISOString() }, now), 1);
+  assert.equal(followUpStage({ ...base, lastReportAt: new Date(now - 7 * DAY1).toISOString(), followedUpAt: new Date(now - 4 * DAY1).toISOString() }, now), 2);
+  assert.equal(followUpStage({ ...base, lastReportAt: new Date(now - 7 * DAY1).toISOString(), followedUpAt: new Date(now - 1 * DAY1).toISOString() }, now), 0, 'needs 3 days between emails');
+  assert.equal(followUpStage({ ...base, lastReportAt: new Date(now - 9 * DAY1).toISOString(), followedUpAt: new Date(now - 5 * DAY1).toISOString(), followup2At: new Date(now - DAY1).toISOString() }, now), 0);
+  assert.equal(followUpStage({ ...base, plan: 'leads', status: 'active', lastReportAt: new Date(now - 5 * DAY1).toISOString() }, now), 0);
+  assert.equal(followUpStage({ ...base, followUpsOff: true, lastReportAt: new Date(now - 5 * DAY1).toISOString() }, now), 0);
+  const m1 = buildFollowUp(1, base, { site: 'https://s.test', unsub: 'https://s.test/u' });
+  assert.match(m1.text, /^Hi Pat,/); assert.match(m1.html, /Stop these emails/);
+  const m2 = buildFollowUp(2, base, { site: 'https://s.test', unsub: 'https://s.test/u', preview: { trade: 'Concrete', leadCount: 12, likely: 4, govCount: 2, examples: [{ type: 'Sidewalk repair ordered', title: 'Sidewalk repair ordered', city: 'Kansas City, MO', strength: 'likely' }] } });
+  assert.match(m2.subject, /12 early job leads for concrete/); assert.match(m2.text, /2 open government contracts/);
+  const { upsertCustomer } = await import('../netlify/lib/core.mjs');
+  await upsertCustomer('due3@fu.test', { ...base, email: 'due3@fu.test', lastReportAt: new Date(now - 4 * DAY1).toISOString() });
+  const dry = await runFollowUps({ site: 'https://s.test', dry: true, now });
+  assert.ok(dry.rows.some((r) => r.email === 'due3@fu.test' && r.stage === 1));
+  const unsubscribe = (await import('../netlify/functions/unsubscribe.mjs')).default;
+  const { unsubUrl } = await import('../netlify/lib/emails.mjs');
+  assert.equal((await unsubscribe(new Request(unsubUrl('https://x.test', 'followups', 'due3@fu.test')))).status, 200);
+  assert.equal((await db().get('cust:due3@fu.test')).followUpsOff, true);
 });
