@@ -2,7 +2,7 @@
 // emailed to them (no passwords). The link is single-use and expires in 30
 // minutes; the session cookie lasts 30 days and is signed with SESSION_SECRET.
 import crypto from 'node:crypto';
-import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS } from '../lib/core.mjs';
+import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS, refCode } from '../lib/core.mjs';
 import { allOpps } from '../lib/opps.mjs';
 import { leadsFor, leadStrength } from '../lib/emails.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
@@ -94,6 +94,7 @@ export default async (req) => {
       leadCount: mine.length,
       wins: (await getAll(`win:${email}:`)).sort((a, b) => b.at.localeCompare(a.at)),
       portal: process.env.STRIPE_PORTAL_LINK || '',
+      refLink: `${s}/?ref=${refCode(email)}`,
     });
   }
 

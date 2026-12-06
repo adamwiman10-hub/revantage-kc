@@ -1,7 +1,7 @@
 // Receives every form on the public site, saves it, and sends the visitor on.
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS } from '../lib/match.mjs';
-import { db, id, normEmail, validEmail, upsertCustomer, redirect, htmlPage, esc, PROFILE_FIELDS } from '../lib/core.mjs';
+import { db, id, normEmail, validEmail, upsertCustomer, redirect, htmlPage, esc, PROFILE_FIELDS, findByRef } from '../lib/core.mjs';
 
 const FORMS = {
   'free-search':        { to: '/free-search-thanks.html', label: 'Free contract search', required: ['contact_name', 'business_name', 'email', 'industry', 'services', 'city', 'state'] },
@@ -25,7 +25,7 @@ export default async (req) => {
 
   const fields = {};
   for (const [k, v] of fd) {
-    if (typeof v !== 'string' || ['form-name', 'company_fax', 'form'].includes(k)) continue;
+    if (typeof v !== 'string' || ['form-name', 'company_fax', 'form', 'ref'].includes(k)) continue;
     const val = v.trim().slice(0, k === 'message' || k === 'notes' || k === 'services' ? 4000 : 400);
     if (k === 'certifications') (fields.certifications ||= []).push(val.slice(0, 20));
     else if (val) fields[k] = val;
@@ -52,7 +52,15 @@ export default async (req) => {
     for (const k of PROFILE_FIELDS) if (fields[k] != null) profile[k] = fields[k];
     if (kind === 'free-search' || kind === 'free-search-quick') profile.certifications ||= [];
     const cur = await db().get(`cust:${fields.email}`);
+    // Referral: remember who sent them, once, and never self-referrals.
+    const referrer = !cur?.referredBy && await findByRef(String(fd.get('ref') || '').trim().toLowerCase());
+    if (referrer && referrer.email !== fields.email) {
+      sub.referredBy = referrer.email;
+      await db().set(`sub:${sub.id}`, sub);
+      await upsertCustomer(referrer.email, { event: `Referred ${fields.business_name || fields.email}` });
+    }
     await upsertCustomer(fields.email, {
+      ...(referrer && referrer.email !== fields.email ? { referredBy: referrer.email } : {}),
       profile,
       marketing: fields.marketing === '1' || cur?.marketing || false,
       ...(cur ? {} : { status: kind === 'subscriber-profile' ? 'profile-only' : 'lead' }),
@@ -73,7 +81,7 @@ export default async (req) => {
     : kind === 'subscriber-profile' ? `New customer profile: ${f.business_name}`
     : `New free search: ${f.business_name} (${INDUSTRY_LABELS[f.industry] || f.industry}, ${where})`;
   const rows = kind === 'contact' ? [['Name', f.name], ['Email', f.email], ['Phone', f.phone], ['Subject', f.subject], ['Message', f.message]]
-    : [['Business', f.business_name], ['Contact', f.contact_name], ['Email', f.email], ['Phone', f.phone], ['Industry', INDUSTRY_LABELS[f.industry] || f.industry], ['Services', f.services], ['Location', where], ['Certifications', (f.certifications || []).join(', ')], ['NAICS', f.naics], ['Notes', f.notes], ['Received', new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' })]];
+    : [['Business', f.business_name], ['Contact', f.contact_name], ['Email', f.email], ['Phone', f.phone], ['Industry', INDUSTRY_LABELS[f.industry] || f.industry], ['Services', f.services], ['Location', where], ['Certifications', (f.certifications || []).join(', ')], ['NAICS', f.naics], ['Notes', f.notes], ['Referred by', sub.referredBy], ['Received', new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' })]];
   await notifyOwner(subject, rows, kind === 'contact' ? `${site}/admin/#inbox` : `${site}/admin/#customer:${encodeURIComponent(f.email)}`);
   return redirect(form.to);
 };

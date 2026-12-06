@@ -1,7 +1,7 @@
 // Private API behind the admin console. Every route except login needs the
 // signed session cookie; every change also needs the x-rkc header, which a
 // form on another website cannot send.
-import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normEmail, validEmail, upsertCustomer, dueInfo, id, PROFILE_FIELDS, PLANS } from '../lib/core.mjs';
+import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normEmail, validEmail, upsertCustomer, dueInfo, id, PROFILE_FIELDS, PLANS, refCode } from '../lib/core.mjs';
 import { rank, rankLeads } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
 import { refreshLocal } from '../lib/local.mjs';
@@ -89,7 +89,7 @@ export default async (req) => {
       const c = await store.get(`cust:${normEmail(url.searchParams.get('email'))}`);
       if (!c) return json({ error: 'Not found' }, 404);
       const reports = (await getAll(`report:${c.email}:`)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 20).map(({ html, ...r }) => r);
-      return json({ customer: { ...c, due: dueInfo(c) }, reports });
+      return json({ customer: { ...c, due: dueInfo(c), refCode: refCode(c.email) }, reports });
     }
     if (route === 'customer' && m === 'POST') {
       const b = await body(req);
@@ -260,6 +260,42 @@ export default async (req) => {
     }
 
     /* ---- matching and reports ---- */
+    /* ---- reports that build themselves: best picks for every due customer ---- */
+    if (route === 'drafts' && m === 'GET') {
+      const due = (await getAll('cust:')).filter((c) => dueInfo(c).due);
+      if (!due.length) return json({ rows: [] });
+      const opps = await allOpps();
+      const leadItems = (await store.get('leads:public'))?.items || [];
+      const rows = await Promise.all(due.map(async (c) => {
+        const sent = new Set((await getAll(`report:${c.email}:`)).flatMap((r) => r.oppIds || []));
+        const picks = rank(c.profile, opps).filter((r) => r.score >= 60 && !sent.has(r.opp.id)).slice(0, 8);
+        const leadSent = new Set(((await store.get(`leadsent:${c.email}`)) || { ids: [] }).ids);
+        const leads = pendingFor(c, leadItems, leadSent).length;
+        return { email: c.email, picks: picks.length, top: picks[0]?.score || 0, leads: Math.min(leads, 6) };
+      }));
+      return json({ rows });
+    }
+    /* ---- visitor counts ---- */
+    if (route === 'stats' && m === 'GET') {
+      const days = Math.min(Number(url.searchParams.get('days')) || 30, 90);
+      const out = [];
+      for (let i = days - 1; i >= 0; i--) {
+        const d = new Date(Date.now() - i * 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+        out.push((await store.get(`stats:${d}`)) || { day: d, views: 0, visits: 0, pages: {}, sources: {}, refs: 0 });
+      }
+      const sum = (key) => { const t = {}; for (const d of out) for (const [k, v] of Object.entries(d[key] || {})) t[k] = (t[k] || 0) + v; return Object.entries(t).sort((a, b) => b[1] - a[1]).slice(0, 15); };
+      const subs = (await getAll('sub:')).filter((r) => Date.now() - new Date(r.created) < days * 86400e3 && r.kind.startsWith('free-search')).length;
+      return json({ days: out.map(({ day, views, visits }) => ({ day, views, visits })), pages: sum('pages'), sources: sum('sources'), freeSearches: subs, refs: out.reduce((n, d) => n + (d.refs || 0), 0) });
+    }
+    /* ---- referral rewards ---- */
+    if (route === 'ref-reward' && m === 'POST') {
+      const c = await store.get(`cust:${normEmail((await body(req)).email)}`);
+      if (!c?.referredBy) return json({ error: 'Not found' }, 404);
+      const at = new Date().toISOString();
+      await upsertCustomer(c.email, { refRewardedAt: at, event: 'Referral reward: free month given' });
+      await upsertCustomer(c.referredBy, { event: `Referral reward: free month given for referring ${c.profile?.business_name || c.email}` });
+      return json({ ok: true });
+    }
     if (route === 'match' && m === 'GET') {
       const c = await store.get(`cust:${normEmail(url.searchParams.get('email'))}`);
       if (!c) return json({ error: 'Not found' }, 404);
@@ -307,6 +343,7 @@ export default async (req) => {
         upcoming: earlier.filter((r) => r.days <= 45),
         shareUrl: `${site}/r/${shareToken}`,
         portalUrl: process.env.STRIPE_PORTAL_LINK || '',
+        refUrl: `${site}/?ref=${refCode(c.email)}`,
         sender: { name: process.env.SENDER_NAME || 'Adam', phone: process.env.CONTACT_PHONE || '', email: process.env.CONTACT_EMAIL || 'revantagekc@gmail.com' },
       });
       const team = String(c.profile?.team || '').split(/[\s,;]+/).filter((e) => validEmail(normEmail(e))).map(normEmail).slice(0, 10);

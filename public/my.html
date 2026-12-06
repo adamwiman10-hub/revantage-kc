@@ -68,6 +68,10 @@
     ${d.paid ? (d.leads.length ? `<p class="hint">Early leads from Kansas City area public records that fit your trade: properties that will likely need your kind of work soon. These are not posted jobs, so nobody is taking bids yet. Reach out first, before the owner starts looking. <strong>Likely need</strong>: the owner was ordered to fix something or a problem was reported. <strong>Possible need</strong>: something new is happening there that usually leads to hiring.</p><div class="table-wrap"><table><thead><tr><th>Lead</th><th>Date</th><th>Address</th></tr></thead><tbody>${d.leads.map((l, i) => `<tr${i >= 25 ? ' class="more-lead" hidden' : ''}><td><strong>${esc(l.title)}</strong><br><span class="chip ${l.strength === 'likely' ? 'chip-good' : 'chip-neutral'}">${l.strength === 'likely' ? 'Likely need' : 'Possible need'}</span> <span class="small muted">${esc(l.type)} · ${esc(l.source)}</span>${l.tip ? `<br><span class="small">${esc(l.tip)}</span>` : ''}</td><td class="small">${esc(day(l.date))}</td><td>${l.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address)}" target="_blank" rel="noopener">${esc(l.address)}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>${d.leads.length > 25 ? `<p><button class="btn btn-secondary" type="button" id="more-leads">Show all ${d.leads.length} leads</button></p>` : ''}` : `<p class="muted">No leads in your trade right now. ${d.industry ? '' : 'Your profile has no trade set. <a href="contact.html?subject=Set%20my%20trade">Tell us your trade</a>.'}</p>`)
       : `<p>We found <strong>${d.leadCount}</strong> early leads for private work in your trade in the last 3 weeks: repair orders, new businesses, new homes and remodels from Kansas City area public records.</p><p><a class="btn btn-primary" href="pricing.html">Get them from $19 a month</a></p>`}
     </section>
+    <section class="panel" id="refer"><h2>Refer a business, get a month free</h2>
+      <p>Know another contractor or service business in Kansas City? Send them your link. When they subscribe to any plan, <strong>you both get a month free</strong>.</p>
+      <div class="row"><input id="ref-link" value="${esc(d.refLink)}" readonly style="flex:1;min-width:0" aria-label="Your referral link"><button class="btn btn-primary" type="button" id="ref-copy">Copy link</button></div>
+    </section>
     <section class="panel" id="win"><h2>Report a win</h2>
       <p>Won a job we sent you? Tell us. It helps us send you more of what works.</p>
       <form id="win-form" class="form">
@@ -86,6 +90,7 @@
     <p class="row">${d.portal ? `<a class="btn btn-secondary" href="${esc(d.portal)}">Manage your subscription</a>` : ''}<a class="btn btn-secondary" href="welcome.html">Update your business profile</a><button class="btn btn-secondary" id="my-out" type="button">Sign out</button></p>`;
     $('my-app').hidden = false;
     $('more-leads')?.addEventListener('click', (e) => { document.querySelectorAll('.more-lead').forEach((r) => (r.hidden = false)); e.target.remove(); });
+    $('ref-copy').addEventListener('click', async (e) => { try { await navigator.clipboard.writeText(d.refLink); e.target.textContent = 'Copied'; } catch { $('ref-link').select(); } });
     $('my-out').addEventListener('click', async () => { await post('logout').catch(() => {}); location.reload(); });
     $('win-form').addEventListener('submit', async (e) => {
       e.preventDefault(); const f = new FormData(e.target); const b = e.submitter; b.disabled = true;

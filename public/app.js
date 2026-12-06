@@ -32,3 +32,18 @@ if (stripeButtons.length || phoneSlots.length) {
 const subj = new URLSearchParams(location.search).get('subject');
 const subjField = document.querySelector('form[name="contact"] [name="subject"]');
 if (subj && subjField && !subjField.value) subjField.value = subj.slice(0, 150);
+// Private visitor counts: page and source only. No cookies, nothing personal.
+try {
+  const q = new URLSearchParams(location.search);
+  const ref = (q.get('ref') || '').toLowerCase();
+  if (/^[0-9a-f]{8}$/.test(ref)) sessionStorage.setItem('rkc_ref', ref);
+  const first = !sessionStorage.getItem('rkc_v');
+  sessionStorage.setItem('rkc_v', '1');
+  if (!/^\/(admin|r)\//.test(location.pathname) && navigator.webdriver !== true) {
+    const body = JSON.stringify({ p: location.pathname, r: first ? (document.referrer ? new URL(document.referrer).hostname : '') : '', s: first ? (q.get('utm_source') || (ref ? 'referral' : '')) : '', v: first ? 1 : 0, ref: first && ref ? 1 : 0 });
+    if (!navigator.sendBeacon?.('/api/hit', new Blob([body], { type: 'application/json' }))) fetch('/api/hit', { method: 'POST', body, keepalive: true, headers: { 'content-type': 'application/json' } }).catch(() => {});
+  }
+  // Referral: carry the code into any sign-up form on the site.
+  const saved = sessionStorage.getItem('rkc_ref');
+  if (saved) for (const f of document.querySelectorAll('form[method="post" i]')) { if (!f.querySelector('[name="ref"]')) { const i = document.createElement('input'); i.type = 'hidden'; i.name = 'ref'; i.value = saved; f.append(i); } }
+} catch {}

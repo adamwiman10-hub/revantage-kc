@@ -108,3 +108,10 @@ export function dueInfo(c, now = Date.now()) {
   const next = new Date(c.lastReportAt).getTime() + plan.every * 86400e3 - 3 * 3600e3; // 3h grace
   return next <= now ? { due: true, reason: plan.every === 1 ? 'Daily report due' : 'Weekly report due' } : { due: false, nextAt: new Date(next + 3 * 3600e3).toISOString() };
 }
+
+/* Referral code: short and stable for each customer, e.g. ?ref=3f9a1c2b */
+export const refCode = (email) => crypto.createHash('sha256').update('ref|' + normEmail(email)).digest('hex').slice(0, 8);
+export async function findByRef(code) {
+  if (!/^[0-9a-f]{8}$/.test(code || '')) return null;
+  return (await getAll('cust:')).find((c) => refCode(c.email) === code) || null;
+}

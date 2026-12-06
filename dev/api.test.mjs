@@ -556,3 +556,58 @@ test('storm reports: grouped by town and day, near KC only, flooded roads skippe
   assert.deepEqual(l.map((x) => x.title), ['Hail damage likely near Olathe', 'Flooding reported near Shawnee']);
   assert.equal(l[0].ref, '2 reports'); assert.match(l[0].tip, /1.75 inches/);
 });
+
+test('visitor counts: daily totals by page and source, bots and admin pages skipped', async () => {
+  const hit = (await import('../netlify/functions/hit.mjs')).default;
+  const send = (b, ua = 'Mozilla/5.0') => hit(new Request('https://revantagekc.netlify.app/api/hit', { method: 'POST', headers: { 'user-agent': ua, 'content-type': 'application/json' }, body: JSON.stringify(b) }));
+  await send({ p: '/', r: 'www.google.com', v: 1 });
+  await send({ p: '/pricing.html', v: 0 });
+  await send({ p: '/free-search.html', s: 'Facebook', v: 1 });
+  await send({ p: '/', r: '', v: 1, ref: 1, s: 'referral' });
+  await send({ p: '/', v: 1 }, 'Googlebot/2.1');
+  await send({ p: '/admin/', v: 1 });
+  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+  const s = await db().get(`stats:${day}`);
+  assert.equal(s.views, 4); assert.equal(s.visits, 3); assert.equal(s.refs, 1);
+  assert.deepEqual(s.pages, { '/': 2, '/pricing': 1, '/free-search': 1 });
+  assert.deepEqual(s.sources, { google: 1, facebook: 1, referral: 1 });
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const st = await (await call('stats?days=7', { cookie })).json();
+  assert.equal(st.days.length, 7); assert.equal(st.days.at(-1).visits, 3);
+  assert.equal(st.pages[0][0], '/');
+});
+
+test('referrals: link code saved on the new customer, self-referral ignored, reward recorded', async () => {
+  const { refCode, upsertCustomer } = await import('../netlify/lib/core.mjs');
+  await upsertCustomer('owner@ref.test', { profile: { business_name: 'Ref Owner Co' }, plan: 'starter', status: 'active' });
+  const code = refCode('owner@ref.test');
+  assert.match(code, /^[0-9a-f]{8}$/);
+  await submit(form({ ...FS, email: 'new@ref.test', business_name: 'New Biz', ref: code }));
+  const c = await db().get('cust:new@ref.test');
+  assert.equal(c.referredBy, 'owner@ref.test');
+  assert.equal(c.profile.ref, undefined);
+  await submit(form({ ...FS, email: 'owner@ref.test', ref: code }));
+  assert.equal((await db().get('cust:owner@ref.test')).referredBy, undefined, 'no self-referral');
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('ref-reward', { method: 'POST', cookie, body: { email: 'new@ref.test' } })).status, 200);
+  assert.ok((await db().get('cust:new@ref.test')).refRewardedAt);
+  assert.ok((await db().get('cust:owner@ref.test')).history.some((h) => /free month given for referring New Biz/.test(h.text)));
+  const rep = buildReport({ email: 'x@y.z', plan: 'starter', profile: { business_name: 'X' } }, [], { now: new Date(NOW), refUrl: 'https://s.test/?ref=abc12345' });
+  assert.match(rep.html, /you both get a month free/); assert.match(rep.text, /\?ref=abc12345/);
+  const sample = buildReport({ email: 'x@y.z', plan: null, profile: { business_name: 'X' } }, [], { now: new Date(NOW), refUrl: 'https://s.test/?ref=abc12345' });
+  assert.doesNotMatch(sample.html, /month free/);
+});
+
+test('reports that build themselves: due customers get the best new matches picked', async () => {
+  const { upsertCustomer } = await import('../netlify/lib/core.mjs');
+  await upsertCustomer('due@draft.test', { profile, plan: 'professional', status: 'active', lastReportAt: null });
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const d = await (await call('drafts', { cookie })).json();
+  const row = d.rows.find((r) => r.email === 'due@draft.test');
+  assert.ok(row, 'due customer listed');
+  assert.ok(row.picks <= 8);
+  if (row.picks) assert.ok(row.top >= 60);
+});

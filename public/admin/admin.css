@@ -19,3 +19,10 @@
 td .btn{white-space:nowrap}
 @media (max-width:620px){.match{grid-template-columns:auto 1fr}.match .score{grid-column:2;justify-self:start}.report-frame{height:480px}}
 .prefilled{background:#f0f9ff;border-color:#7dd3fc}
+/* Visitors */
+.bars { display: flex; align-items: flex-end; gap: 3px; height: 140px; margin: 8px 0 6px; }
+.bar { flex: 1; height: 100%; display: flex; align-items: flex-end; background: #f1f5f9; border-radius: 3px; }
+.bar span { display: block; width: 100%; min-height: 2px; background: #0369a1; border-radius: 3px; }
+.table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table td { padding: 7px 0; border-bottom: 1px solid #e2e8f0; }
+.table td.num { text-align: right; font-weight: 700; width: 60px; }

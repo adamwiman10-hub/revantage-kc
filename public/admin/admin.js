@@ -51,14 +51,14 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads, emails };
+const views = { today, inbox, customers, opportunities, leads, emails, visitors };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
-  const [name, arg] = h.split(':');
+  const [name, arg, extra] = h.split(':');
   for (const a of document.querySelectorAll('[data-nav]')) a.toggleAttribute('aria-current', a.dataset.nav === (name === 'customer' ? 'customers' : name));
   $('#side-nav').classList.remove('open');
   main.innerHTML = '<p class="muted">Loading…</p>';
-  try { if (name === 'customer') await customer(arg); else await (views[name] || today)(arg); }
+  try { if (name === 'customer') await customer(arg, extra); else await (views[name] || today)(arg); }
   catch (err) { if (err.message !== 'Signed out') main.innerHTML = `<div class="flash flash-error">${esc(err.message)}</div>`; }
   main.focus({ preventScroll: true });
   badges();
@@ -83,7 +83,8 @@ async function start() {
 
 /* ---------- Today ---------- */
 async function today() {
-  const [me, cus, inb, wins] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins')]);
+  const [me, cus, inb, wins, drafts] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins'), api('drafts').catch(() => ({ rows: [] }))]);
+  const draft = Object.fromEntries(drafts.rows.map((d) => [d.email, d]));
   const due = cus.rows.filter((c) => c.due.due);
   const active = cus.rows.filter((c) => ['active', 'trialing', 'past_due'].includes(c.status));
   const fresh = inb.rows.filter((r) => r.status === 'new');
@@ -109,7 +110,7 @@ async function today() {
   </div>
   <div class="two-col">
     <section><h2>Reports to send</h2>
-      ${due.length ? `<ul class="list">${due.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(PLAN[c.plan] || c.plan || 'No plan')} · last report ${esc(ago(c.lastReportAt))} · ${esc(c.due.reason)}</p></div><a class="btn btn-primary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Prepare report</a></div></li>`).join('')}</ul>`
+      ${due.length ? `<ul class="list">${due.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(PLAN[c.plan] || c.plan || 'No plan')} · last report ${esc(ago(c.lastReportAt))} · ${esc(c.due.reason)}</p>${(() => { const d = draft[c.email]; return d ? `<p class="small" style="margin:4px 0 0">${d.picks ? `<strong>Ready:</strong> ${d.picks} contract${d.picks === 1 ? '' : 's'} picked (best match ${d.top})` : 'No new contracts scored 60 or more'}${d.leads ? ` · ${d.leads} private lead${d.leads === 1 ? '' : 's'}` : ''}</p>` : ''; })()}</div><a class="btn btn-primary btn-sm" href="#customer:${encodeURIComponent(c.email)}:review">Review and send</a></div></li>`).join('')}</ul><p class="hint">Each report is already built with the best new matches ticked. Open it, check it, and press Send.</p>`
         : `<div class="empty"><p>No reports due right now.</p></div>`}
       <h2>Free searches waiting</h2>
       ${(() => { const leads = fresh.filter((r) => r.kind.startsWith('free-search')); return leads.length ? `<ul class="list">${leads.map((r) => `<li><div class="row between"><div><h3>${esc(r.fields.business_name)}</h3><p class="meta">${esc(r.fields.contact_name)} · ${esc((INDUSTRY[r.fields.industry] || INDUSTRY_OLD[r.fields.industry]) || r.fields.industry)} · ${esc(r.fields.city)}, ${esc(r.fields.state)} · ${esc(fmt(r.created, true))}</p></div><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(r.email)}">Find matches</a></div></li>`).join('')}</ul>` : '<div class="empty"><p>No new free-search requests.</p></div>'; })()}
@@ -118,6 +119,7 @@ async function today() {
       ${followups.length ? `<ul class="list">${followups.map((c) => `<li><div class="row between"><div><h3>${esc(c.profile.business_name || c.email)}</h3><p class="meta">${esc(c.profile.contact_name || '')} · ${esc(c.email)} · sample sent ${esc(ago(c.lastReportAt))}</p></div><div class="row">${s.gmail ? `<button class="btn btn-primary btn-sm" data-sendfu="${esc(c.email)}">Send follow-up</button><button class="btn btn-secondary btn-sm" data-fu="${esc(c.email)}">I followed up another way</button>` : `<button class="btn btn-secondary btn-sm" data-copyfu="${esc(c.email)}">Copy follow-up email</button><button class="btn btn-primary btn-sm" data-fu="${esc(c.email)}">Mark followed up</button>`}</div></div></li>`).join('')}</ul>` : '<div class="empty"><p>No follow-ups due.</p></div>'}
     </section>
     <aside>
+      ${(() => { const owed = cus.rows.filter((c) => c.referredBy && PLAN[c.plan] && ['active', 'trialing', 'past_due'].includes(c.status) && !c.refRewardedAt); const name = (e) => { const x = cus.rows.find((r) => r.email === e); return x?.profile?.business_name || e; }; return owed.length ? `<section class="panel"><h2>Referral rewards to give</h2><p class="hint">These customers signed up from a referral and are now paying. Give both businesses one free month, then press Done.</p><ul class="plain">${owed.map((c) => `<li><strong>${esc(c.profile.business_name || c.email)}</strong> (referred by ${esc(name(c.referredBy))})<br><button class="btn btn-secondary btn-sm" data-reward="${esc(c.email)}">Done: both got a free month</button></li>`).join('')}</ul></section>` : ''; })()}
       <section class="panel"><h2>Customer wins</h2>
       ${wins.rows.length ? `<ul class="plain">${wins.rows.slice(0, 10).map((w) => `<li><strong>${esc(w.business || w.email)}</strong> won ${esc(w.title)}${w.amount ? ` (${esc(w.amount)})` : ''} · ${esc(fmt(w.at))}${w.quote ? `<br><span class="small">"${esc(w.quote)}"</span>` : ''}<br><span class="small">${w.share ? '<span class="chip chip-good">OK to quote on the website</span>' : '<span class="muted">Private, don\'t quote</span>'}</span></li>`).join('')}</ul>` : '<p class="hint">When customers win a job, they can report it from their dashboard at /my.html. Wins and quotes show here. Ask the ones marked "OK to quote" for a Google review too.</p>'}</section>
       <section class="panel"><h2>Setup</h2><ul class="plain setup">${setup.map(([ok, y, n]) => `<li class="${ok ? '' : 'no'}">${esc(ok ? y : n)}</li>`).join('')}</ul>
@@ -138,6 +140,10 @@ async function today() {
   }));
   main.querySelectorAll('[data-fu]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true; try { await api('followup', { method: 'POST', body: { email: b.dataset.fu } }); toast('Marked as followed up.'); today(); } catch (e) { toast(e.message, true); b.disabled = false; }
+  }));
+  main.querySelectorAll('[data-reward]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Did both businesses get their free month?')) return;
+    b.disabled = true; try { await api('ref-reward', { method: 'POST', body: { email: b.dataset.reward } }); toast('Saved in both customers\' history.'); today(); } catch (e) { toast(e.message, true); b.disabled = false; }
   }));
 }
 
@@ -181,7 +187,7 @@ async function customers() {
 }
 
 /* ---------- One customer ---------- */
-async function customer(email) {
+async function customer(email, mode) {
   const { customer: c, reports } = await api('customer?email=' + encodeURIComponent(email));
   const p = c.profile || {};
   main.innerHTML = `
@@ -207,7 +213,7 @@ async function customer(email) {
         [!(p.certifications || []).includes('sam'), 'SAM.gov registration', 'Required for federal bids. Free at sam.gov.'],
       ].filter(([miss]) => miss); return gaps.length ? `<section class="panel"><h2>Raise their match scores</h2><p class="hint">Ask the customer for these, then add them under Edit profile. A complete profile is how good jobs reach 90 or more.</p><ul class="plain">${gaps.map(([, t, why]) => `<li><strong>${esc(t)}</strong><br><span class="small muted">${esc(why)}</span></li>`).join('')}</ul></section>` : ''; })()}
       <section class="panel"><h2>Profile</h2><dl class="kv">
-        ${[['Contact', p.contact_name], ['Email', c.email], ['Phone', p.phone], ['Industry', INDUSTRY[p.industry] || INDUSTRY_OLD[p.industry]], ['Services', p.services], ['Location', [p.city, p.state].filter(Boolean).join(', ')], ['Travel radius', p.travel_radius && p.travel_radius + ' miles'], ['Other states', p.service_states], ['Nationwide', p.nationwide ? 'Yes' : ''], ['NAICS', p.naics], ['Certifications', [].concat(p.certifications || []).map((x) => CERTS[x] || x).join(', ')], ['Contract size', (p.pref_min || p.pref_max) && `$${p.pref_min || 0} to ${p.pref_max ? '$' + p.pref_max : 'any'}`], ['Liability coverage', p.insurance_amount && '$' + p.insurance_amount], ['Bonding', p.bonding_capacity && '$' + p.bonding_capacity], ['Experience', p.experience], ['Team (Enterprise)', p.team], ['Their notes', p.notes], ['Your notes', c.adminNotes]].filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
+        ${[['Contact', p.contact_name], ['Email', c.email], ['Phone', p.phone], ['Industry', INDUSTRY[p.industry] || INDUSTRY_OLD[p.industry]], ['Services', p.services], ['Location', [p.city, p.state].filter(Boolean).join(', ')], ['Travel radius', p.travel_radius && p.travel_radius + ' miles'], ['Other states', p.service_states], ['Nationwide', p.nationwide ? 'Yes' : ''], ['NAICS', p.naics], ['Certifications', [].concat(p.certifications || []).map((x) => CERTS[x] || x).join(', ')], ['Contract size', (p.pref_min || p.pref_max) && `$${p.pref_min || 0} to ${p.pref_max ? '$' + p.pref_max : 'any'}`], ['Liability coverage', p.insurance_amount && '$' + p.insurance_amount], ['Bonding', p.bonding_capacity && '$' + p.bonding_capacity], ['Experience', p.experience], ['Team (Enterprise)', p.team], ['Their notes', p.notes], ['Your notes', c.adminNotes], ['Referred by', c.referredBy], ['Referral link', `${location.origin}/?ref=${c.refCode}`]].filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
       </dl></section>
       <section class="panel"><h2>Reports sent</h2>${reports.length ? `<ul class="plain">${reports.map((r) => `<li>${esc(fmt(r.at, true))}: ${esc(r.count)} match${r.count === 1 ? '' : 'es'}</li>`).join('')}</ul>` : '<p class="muted">None yet.</p>'}</section>
       <section class="panel"><h2>History</h2><ul class="plain small">${(c.history || []).slice().reverse().map((h) => `<li><span class="muted">${esc(fmt(h.at, true))}</span> ${esc(h.text)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ul></section>
@@ -215,9 +221,11 @@ async function customer(email) {
   </div>`;
   $('#edit').addEventListener('click', () => profileForm(c));
   $('#find').addEventListener('click', () => findMatches(c));
+  // From Today's "Review and send": matches are scored and the report is built straight away.
+  if (mode === 'review') { await findMatches(c, true); $('#rep-h')?.scrollIntoView({ block: 'start' }); }
 }
 
-async function findMatches(c) {
+async function findMatches(c, auto) {
   const box = $('#matches'); $('#report').innerHTML = '';
   box.innerHTML = '<p class="muted">Scoring listings…</p>';
   const { rows } = await api('match?email=' + encodeURIComponent(c.email));
@@ -237,6 +245,7 @@ async function findMatches(c) {
   box.addEventListener('change', count); count();
   const titles = Object.fromEntries(rows.map((r) => [r.opp.id, r.opp.title]));
   $('#build').addEventListener('click', () => buildReport(c, [...box.querySelectorAll('input:checked')].map((i) => i.value), '', titles));
+  if (auto) await buildReport(c, [...pre], '', titles);
 }
 
 let leadsFirst = true;
@@ -611,5 +620,32 @@ async function emails() {
   main.querySelectorAll('[data-alert]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true; try { const r = await api('lead-alerts', { method: 'POST', body: { email: b.dataset.alert } }); const x = r.rows[0]; toast(x?.error || (x?.sent ? `Sent ${x.count} leads.` : 'Nothing new to send.'), !!x?.error); emails(); } catch (err) { toast(err.message, true); b.disabled = false; }
   }));
+}
+
+/* ---------- visitors ---------- */
+async function visitors() {
+  const d = await api('stats?days=30');
+  const max = Math.max(1, ...d.days.map((x) => x.visits));
+  const tot = (k) => d.days.reduce((n, x) => n + x[k], 0);
+  const week = d.days.slice(-7).reduce((n, x) => n + x.visits, 0);
+  const visits = tot('visits');
+  const NAMES = { direct: 'Typed in or bookmark', google: 'Google', facebook: 'Facebook', instagram: 'Instagram', bing: 'Bing', referral: 'Customer referral link' };
+  main.innerHTML = `
+  <div class="page-head"><h1>Visitors</h1><p class="muted">Last 30 days. Private counts only: no cookies and nothing personal is saved.</p></div>
+  <div class="stats">
+    <div class="stat"><span>Visits</span><strong>${visits}</strong><small>${week} in the last 7 days</small></div>
+    <div class="stat"><span>Pages viewed</span><strong>${tot('views')}</strong><small>${visits ? (tot('views') / visits).toFixed(1) : 0} per visit</small></div>
+    <div class="stat"><span>Free searches</span><strong>${d.freeSearches}</strong><small>${visits ? ((d.freeSearches / visits) * 100).toFixed(1) : 0}% of visits</small></div>
+    <div class="stat"><span>From referral links</span><strong>${d.refs}</strong><small>Visits from a customer's link</small></div>
+  </div>
+  <section class="panel"><h2>Visits per day</h2>
+    <div class="bars" role="img" aria-label="Visits per day for the last 30 days">${d.days.map((x) => `<div class="bar" title="${esc(x.day)}: ${x.visits} visits, ${x.views} pages"><span style="height:${Math.round((x.visits / max) * 100)}%"></span></div>`).join('')}</div>
+    <div class="row between small muted"><span>${esc(fmt(d.days[0].day + 'T18:00:00Z'))}</span><span>Today</span></div>
+  </section>
+  <div class="two-col">
+    <section class="panel"><h2>Top pages</h2>${d.pages.length ? `<table class="table"><tbody>${d.pages.map(([p, n]) => `<tr><td><a href="${esc(p)}" target="_blank" rel="noopener">${esc(p === '/' ? 'Home page' : p)}</a></td><td class="num">${n}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No visits counted yet. Counting starts with this update.</p>'}</section>
+    <aside class="panel"><h2>Where visitors came from</h2>${d.sources.length ? `<table class="table"><tbody>${d.sources.map(([s, n]) => `<tr><td>${esc(NAMES[s] || s)}</td><td class="num">${n}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Nothing yet.</p>'}
+    <p class="hint">Tip: add <code>?utm_source=flyer</code> (or facebook, church, etc.) to links you share, and they show up here by name.</p></aside>
+  </div>`;
 }
 }

@@ -153,6 +153,7 @@ ${deadlineRows.length ? `<p style="margin:22px 0 8px;font-size:15px;font-weight:
 ${shareUrl ? `<div style="text-align:center;margin:12px 0 8px">${button('View or download this report (PDF)', shareUrl)}</div><p style="margin:0 0 16px;font-size:13px;color:${C.mute};text-align:center">Forward this link to anyone on your team: <a href="${esc(shareUrl)}" style="color:${C.accent}">${esc(shareUrl)}</a></p>` : ''}
 ${full ? box(`<strong>Question about a solicitation?</strong> Reply with the contract name and your question. I will dig through the documents and get back to you${plan === 'enterprise' ? ' the same business day' : ' within one business day'}.`, C.info) : ''}
 ${plan === 'enterprise' ? box(`<strong>Priority support:</strong> ${sender.phone ? `Call or text me directly at ${esc(sender.phone)}.` : 'Reply any time.'} Enterprise questions are answered first.`, C.info) : ''}
+${plan !== 'sample' && opts.refUrl ? box(`<strong>Know a business that could use this?</strong> Send them your link. When they subscribe, you both get a month free: <a href="${esc(opts.refUrl)}" style="color:${C.accent}">${esc(opts.refUrl)}</a>`, C.soft) : ''}
 ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</strong> Plans start at $49 a month, and every match is checked by hand like these were.${site ? ` <a href="${esc(site)}/pricing.html" style="color:${C.accent};font-weight:700">See the plans</a>` : ''}`, C.info) : ''}
 <div style="border-top:1px solid ${C.line};margin:24px 0 0;padding:18px 0 0;font-size:15px">
 <p style="margin:0 0 10px">${n ? 'Want help putting a bid together on any of these? Just reply to this email.' : 'Questions? Just reply to this email.'}</p>
@@ -183,6 +184,7 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
     ...(opts.leadsFirst ? GOV_TEXT : []),
     ...(deadlineRows.length ? ['DEADLINE LIST', ...deadlineRows.map((r) => `${dueShort(r.deadline)}  ${r.title}${r.earlier ? ' (sent earlier)' : ''}`), ''] : []),
     ...(shareUrl ? [`View or download this report: ${shareUrl}`, ''] : []),
+    ...(plan !== 'sample' && opts.refUrl ? [`Know a business that could use this? Send them your link. When they subscribe, you both get a month free: ${opts.refUrl}`, ''] : []),
     ...(plan === 'sample' && n && site ? [`Want contracts like these every week? Plans start at $49 a month: ${site}/pricing.html`, ''] : []),
     n ? 'Want help putting a bid together on any of these? Just reply to this email.' : 'Questions? Just reply to this email.', '',
     sender.name, ['Revantage KC', sender.phone, sender.email].filter(Boolean).join(' · '), '',
