@@ -15,7 +15,7 @@ import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
-import { getClient, saveClient, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
+import { getClient, saveClient, deleteClient, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
 import { recordSent, backfill, toCheck, saveAward, recentAwards, subLeadsFor, introToWinner, lookupSamAward } from '../lib/awards.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
@@ -295,6 +295,9 @@ export default async (req) => {
     }
     if (route === 'client' && m === 'POST') {
       try { return json({ client: await saveClient(await body(req)) }); } catch (e) { return json({ error: e.message }, 400); }
+    }
+    if (route === 'client' && m === 'DELETE') {
+      try { return json(await deleteClient(url.searchParams.get('slug'))); } catch (e) { return json({ error: e.message }, 404); }
     }
     if (route === 'client-test' && m === 'POST') {
       const c = await getClient((await body(req)).slug);

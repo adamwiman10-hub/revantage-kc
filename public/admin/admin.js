@@ -795,13 +795,14 @@ function clientForm(c) {
       <div class="field"><label for="cf-areas">Areas served <span class="opt">optional</span></label><textarea id="cf-areas" name="areas" rows="5">${esc(v.areas.join('\n'))}</textarea></div></div>
     <label class="check"><input type="checkbox" name="smsConsent" ${v.smsConsent ? 'checked' : ''}><span>Show a "Text me about my quote" box on the form (only if the client will text leads)</span></label>
     <label class="check"><input type="checkbox" name="active" ${v.active ? 'checked' : ''}><span>Page is live</span></label>
+    <label class="check"><input type="checkbox" name="hidden" ${v.hidden ? 'checked' : ''}><span>Hidden test client: keep this page out of Google</span></label>
     <div class="row"><button class="btn btn-primary" type="submit">${c ? 'Save' : 'Create the page'}</button><button class="btn btn-secondary" type="button" id="cf-cancel">Cancel</button></div></form></section>`;
   $('#cf-name').focus();
   $('#cf-cancel').addEventListener('click', () => { box.innerHTML = ''; });
   $('#clf').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
-    const b = { ...fd, smsConsent: !!fd.smsConsent, active: !!fd.active, ...(c ? { slug: c.slug } : { isNew: true }) };
+    const b = { ...fd, smsConsent: !!fd.smsConsent, active: !!fd.active, hidden: !!fd.hidden, ...(c ? { slug: c.slug } : { isNew: true }) };
     try { const r = await api('client', { method: 'POST', body: b }); toast(c ? 'Saved.' : `Page created at /c/${r.client.slug}/`); location.hash = `client:${r.client.slug}`; if (c) clientView(c.slug); }
     catch (err) { toast(err.message, true); }
   });
@@ -813,8 +814,8 @@ async function clientView(slug) {
   const copy = async (t, msg) => { try { await navigator.clipboard.writeText(t); toast(msg); } catch { toast('Copy was blocked by the browser.', true); } };
   const curl = `curl -sS -X POST ${d.site}/api/client-lead -H "content-type: application/json" -d '{"client_id":"${c.slug}","name":"Test Lead","phone":"555-0100","email":"test@example.com","message":"Test from curl","source":"curl-test"}'`;
   main.innerHTML = `<p><a href="#clients">← All clients</a></p>
-  <div class="page-head"><div><h1>${esc(c.name)}</h1><p class="row"><span class="chip">${esc(c.niche)}</span><span class="chip">${esc(c.city)}, ${esc(c.state)}</span>${c.active ? '<span class="chip chip-good">Live</span>' : '<span class="chip chip-neutral">Paused</span>'}${c.email ? `<span class="chip">Leads emailed to ${esc(c.email)}</span>` : '<span class="chip chip-warn">No client email: leads are not emailed to them</span>'}${c.webhook ? '<span class="chip">CRM connected</span>' : ''}</p></div>
-    <div class="row"><a class="btn btn-secondary btn-sm" href="${esc(d.page)}" target="_blank" rel="noopener">Open their page</a><button class="btn btn-secondary btn-sm" id="cl-edit">Edit</button></div></div>
+  <div class="page-head"><div><h1>${esc(c.name)}</h1><p class="row"><span class="chip">${esc(c.niche)}</span><span class="chip">${esc(c.city)}, ${esc(c.state)}</span>${c.active ? '<span class="chip chip-good">Live</span>' : '<span class="chip chip-neutral">Paused</span>'}${c.email ? `<span class="chip">Leads emailed to ${esc(c.email)}</span>` : '<span class="chip chip-warn">No client email: leads are not emailed to them</span>'}${c.webhook ? '<span class="chip">CRM connected</span>' : ''}${c.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : ''}</p></div>
+    <div class="row"><a class="btn btn-secondary btn-sm" href="${esc(d.page)}" target="_blank" rel="noopener">Open their page</a><button class="btn btn-secondary btn-sm" id="cl-edit">Edit</button><button class="btn btn-secondary btn-sm" id="cl-del">Delete client</button></div></div>
   <div id="cl-form"></div>
   <div class="grid-3" style="gap:12px;margin:0 0 18px">${[['Page visits', s.views], ['Quote requests', s.leads], ['Call taps', s.calls], ['Visitors who reached out', s.rate == null ? '–' : s.rate + '%'], ['Reached their CRM', `${s.crmOk}${s.crmFail ? ` (${s.crmFail} failed)` : ''}`], ['Time to reach CRM', s.avgMs == null ? '–' : (s.avgMs / 1000).toFixed(1) + ' sec']].map(([k, v]) => `<div class="panel"><p class="small muted" style="margin:0">${esc(k)}</p><p style="font-size:1.6rem;font-weight:800;margin:2px 0 0">${esc(v)}</p></div>`).join('')}</div>
   <section class="panel"><h2>Links</h2><dl class="kv">
@@ -824,6 +825,11 @@ async function clientView(slug) {
     <div class="row" style="margin-top:10px">${c.webhook ? '<button class="btn btn-secondary" id="cl-test">Send a test lead to their CRM</button>' : ''}${c.webhook && s.crmFail ? '<button class="btn btn-secondary" id="cl-resend">Resend leads the CRM missed</button>' : ''}</div></section>
   <section><h2>Recent leads</h2>${d.leads.length ? `<div style="overflow-x:auto"><table class="table"><thead><tr><th>When</th><th>What</th><th>Name</th><th>Phone</th><th>Email</th><th>Source</th><th>Emailed</th><th>CRM</th></tr></thead><tbody>${d.leads.map((l) => `<tr><td class="small">${esc(fmt(l.at, true))}</td><td>${l.event === 'call' ? 'Tapped call' : esc(l.fields.service || 'Quote request')}${l.test ? ' <span class="chip chip-neutral">test</span>' : ''}</td><td>${esc(l.fields.name || '')}</td><td>${esc(l.fields.phone || '')}</td><td>${esc(l.fields.email || '')}</td><td class="small">${esc(l.source)}</td><td>${l.event === 'call' ? '' : l.clientEmail?.ok ? '<span class="chip chip-good">Yes</span>' : l.clientEmail ? `<span class="chip ${l.clientEmail.skipped ? 'chip-neutral' : 'chip-bad'}" title="${esc(l.clientEmail.error || '')}">No</span><br><span class="small muted">${esc(l.clientEmail.error || '')}</span>` : ''}</td><td>${!c.webhook && !l.crm?.ok ? '<span class="small muted">No CRM</span>' : l.crm?.ok ? `<span class="chip chip-good">Sent</span> <span class="small muted">${(l.crm.ms / 1000).toFixed(1)}s</span>` : `<span class="chip chip-bad" title="${esc(l.crm?.error || '')}">Not sent</span><br><span class="small muted">${esc(l.crm?.error || '')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p>No leads yet.</p></div>'}</section>`;
   $('#cl-edit').addEventListener('click', () => clientForm(c));
+  $('#cl-del').addEventListener('click', async () => {
+    if (!confirm(`Delete ${c.name}?\n\nTheir page at /c/${c.slug}/ stops working, and their leads and numbers are deleted for good.`)) return;
+    try { await api('client?slug=' + encodeURIComponent(c.slug), { method: 'DELETE' }); toast(`${c.name} deleted.`); location.hash = 'clients'; }
+    catch (err) { toast(err.message, true); }
+  });
   document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copy({ page: d.page, dash: d.dashboard, curl }[b.dataset.copy], 'Copied.')));
   $('#cl-test')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Sending…';

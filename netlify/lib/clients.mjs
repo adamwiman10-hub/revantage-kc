@@ -45,6 +45,7 @@ export async function saveClient(f) {
     services: lines(f.services, 12, 80), badges: lines(f.badges, 6, 60), areas: lines(f.areas, 12, 40),
     webhook, smsConsent: f.smsConsent === true || f.smsConsent === '1' || f.smsConsent === 'on',
     active: f.active !== false && f.active !== '0',
+    hidden: f.hidden === true || f.hidden === '1' || f.hidden === 'on',
     key: cur?.key || crypto.randomBytes(18).toString('base64url'),
     created: cur?.created || new Date().toISOString(), updated: new Date().toISOString(),
   };
@@ -61,6 +62,16 @@ async function bump(slug, patch, t = Date.now()) {
   const s = (await db().get(k)) || { day: dayKey(t), views: 0, leads: 0, calls: 0, crmOk: 0, crmFail: 0, msTotal: 0, msCount: 0 };
   for (const [f, n] of Object.entries(patch)) s[f] = (s[f] || 0) + n;
   await db().set(k, s);
+}
+// Removes a client and everything saved for it: settings, leads and numbers.
+export async function deleteClient(slug) {
+  const store = db();
+  const s = slugify(slug);
+  if (!s || !(await store.get(`client:${s}`))) throw new Error('Client not found');
+  let n = 0;
+  for (const prefix of [`clientlead:${s}:`, `clientstat:${s}:`, `clientrate:${s}:`]) for (const k of await store.keys(prefix)) { await store.del(k); n++; }
+  await store.del(`client:${s}`);
+  return { deleted: s, records: n + 1 };
 }
 export const countView = (slug) => bump(slug, { views: 1 }).catch(() => {});
 export async function statsFor(slug, days = 30, now = Date.now()) {
@@ -201,7 +212,7 @@ ${c.areas.length ? `<section class="section"><div class="wrap"><h2>Areas we serv
 <footer class="cl-foot"><div class="wrap">${esc(c.name)} · ${esc(where)}${c.phone ? ` · ${esc(c.phone)}` : ''}<br>Website by <a href="/">Revantage KC</a> · <a href="/privacy.html">Privacy policy</a></div></footer>
 <script>(function(){var q=new URLSearchParams(location.search),s=q.get('utm_source')||q.get('source')||(document.referrer&&!document.referrer.startsWith(location.origin)?(new URL(document.referrer)).hostname.replace(/^www\\./,''):'');document.querySelectorAll('[data-source]').forEach(function(i){if(s)i.value=s.slice(0,60)});
 document.querySelectorAll('[data-call]').forEach(function(a){a.addEventListener('click',function(){var f=new FormData();f.append('client_id',${JSON.stringify(c.slug)});f.append('event','call');f.append('source',s||'landing-page');f.append('timestamp',Date.now());navigator.sendBeacon&&navigator.sendBeacon('/api/client-lead',f)})})})();</script>`;
-  return shell(`${c.name} | ${c.niche} in ${where}`, `${c.name}: ${niche} in ${where}. ${intro}`.slice(0, 160), body);
+  return shell(`${c.name} | ${c.niche} in ${where}`, `${c.name}: ${niche} in ${where}. ${intro}`.slice(0, 160), body, { noindex: !!c.hidden });
 }
 
 export function renderThanks(c) {

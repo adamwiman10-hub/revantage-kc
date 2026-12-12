@@ -3,7 +3,7 @@
 import { safeEqual } from '../lib/core.mjs';
 import { getClient, countView, renderClientPage, renderThanks, renderDashboard, statsFor, leadsFor } from '../lib/clients.mjs';
 
-const html = (body, status = 200, cache = 'no-store') => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': cache } });
+const html = (body, status = 200, extra = {}) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...extra } });
 const notFound = () => html('<!doctype html><meta charset="utf-8"><title>Not found</title><p>This page does not exist. <a href="/">Revantage KC</a></p>', 404);
 
 export default async (req) => {
@@ -15,12 +15,12 @@ export default async (req) => {
   if (!c || c.slug !== slug) return notFound();
   if (sub === 'dashboard') {
     if (!safeEqual(url.searchParams.get('key') || '', c.key)) return notFound();
-    return html(renderDashboard(c, await statsFor(c.slug), (await leadsFor(c.slug, 50)).filter((l) => !l.test)));
+    return html(renderDashboard(c, await statsFor(c.slug), (await leadsFor(c.slug, 50)).filter((l) => !l.test)), 200, { 'x-robots-tag': 'noindex, nofollow' });
   }
   if (!c.active) return notFound();
-  if (sub === 'thanks') return html(renderThanks(c));
+  if (sub === 'thanks') return html(renderThanks(c), 200, { 'x-robots-tag': 'noindex' });
   if (sub) return notFound();
   if (!/bot|crawl|spider|preview|headless/i.test(req.headers.get('user-agent') || '')) await countView(c.slug);
-  return html(renderClientPage(c));
+  return html(renderClientPage(c), 200, c.hidden ? { 'x-robots-tag': 'noindex, nofollow' } : {});
 };
 export const config = { path: ['/c/*'] };

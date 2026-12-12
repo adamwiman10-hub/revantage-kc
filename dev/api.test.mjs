@@ -825,3 +825,21 @@ test('client lead emails: content, and saved with the lead', async () => {
   const s = await cl.statsFor(c.slug);
   assert.equal(s.leads, 1); assert.equal(s.crmFail, 0);
 });
+
+test('hidden test clients stay out of Google, and deleting removes everything', async () => {
+  const cl = await import('../netlify/lib/clients.mjs');
+  const pageFn = (await import('../netlify/functions/client-page.mjs')).default;
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  const c = await cl.saveClient({ name: 'Hidden Test Roofing', city: 'Olathe', niche: 'Roofing', hidden: true, isNew: true });
+  const p = await pageFn(new Request(`http://x/c/${c.slug}/`, { headers: { 'user-agent': 'Mozilla/5.0' } }));
+  assert.equal(p.headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.match(await p.text(), /<meta name="robots" content="noindex">/);
+  await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Del Me', phone: '1' }) }));
+  const r = await cl.deleteClient(c.slug);
+  assert.ok(r.records >= 3); // client, lead, numbers, spam counter
+  assert.equal(await cl.getClient(c.slug), null);
+  assert.equal((await cl.leadsFor(c.slug)).length, 0);
+  assert.equal((await cl.statsFor(c.slug)).leads, 0);
+  assert.equal((await pageFn(new Request(`http://x/c/${c.slug}/`))).status, 404);
+  await assert.rejects(cl.deleteClient(c.slug), /not found/);
+});
