@@ -363,7 +363,7 @@ export default async (req) => {
       const c = await getClient((await body(req)).slug);
       if (!c) return json({ error: 'Not found' }, 404);
       if (!c.webhook) return json({ error: 'Add the CRM webhook first' }, 400);
-      const lead = await captureLead(c, { name: 'Test Lead (Revantage KC)', phone: '555-0100', email: 'test@example.com', service: c.services[0] || c.niche, message: 'This is a test lead from Revantage KC. You can delete it.', source: 'admin-test' }, { test: true });
+      const lead = await captureLead(c, { name: 'Test Lead (Revantage KC)', phone: '816-555-0100', email: 'test@example.com', service: c.services[0] || c.niche, message: 'This is a test lead from Revantage KC. You can delete it.', source: 'admin-test' }, { test: true });
       return json({ crm: lead.crm });
     }
     if (route === 'client-resend' && m === 'POST') {

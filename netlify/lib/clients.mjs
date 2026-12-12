@@ -118,10 +118,19 @@ export async function forward(webhook, payload, { fetchFn = fetch, tries = 2 } =
   return { ...last, ms: Date.now() - started };
 }
 
+// US phone numbers: 10 digits, or 11 starting with 1. Shown as (816) 555-0100.
+export function normPhone(v) {
+  let d = String(v || '').replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '1') d = d.slice(1);
+  if (d.length !== 10 || /^[01]/.test(d)) return null;
+  return { pretty: `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`, e164: `+1${d}` };
+}
+const telHref = (p) => `tel:${normPhone(p)?.e164 || String(p || '').replace(/[^\d+]/g, '')}`;
+
 const payloadOf = (c, lead) => ({
   event: lead.event === 'call' ? 'call_click' : 'lead_captured', lead_id: lead.id, client_id: c.slug, client_name: c.name,
   source: lead.source, timestamp: lead.at, page: `/c/${c.slug}/`, test: !!lead.test,
-  ...(lead.event === 'call' ? {} : { name: lead.fields.name, phone: lead.fields.phone, email: lead.fields.email, address: lead.fields.address, service: lead.fields.service, message: lead.fields.message, sms_consent: !!lead.fields.sms_consent }),
+  ...(lead.event === 'call' ? {} : { phone: lead.fields.phone, phone_e164: normPhone(lead.fields.phone)?.e164 || '', name: lead.fields.name, email: lead.fields.email, address: lead.fields.address, service: lead.fields.service, message: lead.fields.message, sms_consent: !!lead.fields.sms_consent }),
 });
 
 // One form submission or call-button click.
@@ -133,8 +142,11 @@ export async function captureLead(c, input, { now = Date.now(), fetchFn, test = 
     sms_consent: input.sms_consent === '1' || input.sms_consent === true || input.sms_consent === 'on',
   };
   if (event === 'lead') {
-    const missing = [!fields.name && 'name', !fields.phone && !fields.email && 'phone or email'].filter(Boolean);
-    if (missing.length) { const e = new Error(`Missing: ${missing.join(', ')}`); e.status = 422; throw e; }
+    const missing = [!fields.name && 'name', !fields.phone && 'phone number'].filter(Boolean);
+    if (missing.length) { const e = new Error(`Missing: ${missing.join(', ')}.`); e.status = 422; throw e; }
+    const ph = normPhone(fields.phone);
+    if (!ph) { const e = new Error('Please enter a 10-digit phone number so they can call you back.'); e.status = 422; throw e; }
+    fields.phone = ph.pretty;
     // Spam limit: 30 leads an hour per client.
     const rk = `clientrate:${c.slug}:${new Date(now).toISOString().slice(0, 13)}`;
     const n = ((await db().get(rk))?.n || 0) + 1;
@@ -165,12 +177,14 @@ export async function resendFailed(c, { fetchFn } = {}) {
 export function leadEmail(c, lead, { dashboard = '' } = {}) {
   const f = lead.fields;
   const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', f.service], ['Address', f.address], ['Message', f.message], ['OK to text', f.sms_consent ? 'Yes' : ''], ['Found you through', lead.source]].filter(([, v]) => v);
-  const subject = `New quote request: ${f.name}${f.service ? `, ${f.service}` : ''}`.slice(0, 150);
-  const text = [`New quote request from your Revantage KC page.`, `Call them back fast. Most people hire whoever answers first.`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', dashboard ? `All your leads: ${dashboard}` : '', '', 'Sent by Revantage KC'].join('\n');
+  const subject = `New quote request: ${f.name}${f.phone ? `, ${f.phone}` : ''}${f.service ? `, ${f.service}` : ''}`.slice(0, 150);
+  const text = [`New quote request from your Revantage KC page.`, ...(f.phone ? [`CALL: ${f.phone}  (${telHref(f.phone)})`] : []), `Call them back fast. Most people hire whoever answers first.`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', dashboard ? `All your leads: ${dashboard}` : '', '', 'Sent by Revantage KC'].join('\n');
   const html = `<div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;color:#1e293b;line-height:1.5">
-<p style="font-size:18px;font-weight:800;margin:0 0 4px">New quote request</p><p style="margin:0 0 14px;color:#475569">Call them back fast. Most people hire whoever answers first.</p>
-<table cellpadding="0" cellspacing="0" style="font-size:15px;border-collapse:collapse;width:100%">${rows.map(([k, v]) => `<tr><td style="padding:7px 12px 7px 0;color:#475569;vertical-align:top;width:130px;border-bottom:1px solid #e2e8f0">${esc(k)}</td><td style="padding:7px 0;border-bottom:1px solid #e2e8f0">${k === 'Phone' ? `<a href="tel:${esc(String(v).replace(/[^\d+]/g, ''))}" style="color:#0369a1;font-weight:700">${esc(v)}</a>` : k === 'Email' ? `<a href="mailto:${esc(v)}" style="color:#0369a1">${esc(v)}</a>` : esc(v)}</td></tr>`).join('')}</table>
-${f.phone ? `<p style="margin:18px 0 0"><a href="tel:${esc(String(f.phone).replace(/[^\d+]/g, ''))}" style="display:inline-block;background:#0369a1;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:8px">Call ${esc(f.name.split(' ')[0])} now</a></p>` : ''}
+<p style="font-size:18px;font-weight:800;margin:0 0 4px">New quote request</p>
+${f.phone ? `<p style="margin:10px 0 4px;font-size:26px;font-weight:800"><a href="${esc(telHref(f.phone))}" style="color:#0369a1;text-decoration:none">&#128222; ${esc(f.phone)}</a></p>
+<p style="margin:0 0 6px"><a href="${esc(telHref(f.phone))}" style="display:inline-block;background:#0369a1;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:8px">Call ${esc(String(f.name || '').split(' ')[0] || 'them')} now</a></p>` : ''}
+<p style="margin:8px 0 14px;color:#475569">Call them back fast. Most people hire whoever answers first.</p>
+<table cellpadding="0" cellspacing="0" style="font-size:15px;border-collapse:collapse;width:100%">${rows.map(([k, v]) => `<tr><td style="padding:7px 12px 7px 0;color:#475569;vertical-align:top;width:130px;border-bottom:1px solid #e2e8f0">${esc(k)}</td><td style="padding:7px 0;border-bottom:1px solid #e2e8f0">${k === 'Phone' ? `<a href="${esc(telHref(v))}" style="color:#0369a1;font-weight:700">${esc(v)}</a>` : k === 'Email' ? `<a href="mailto:${esc(v)}" style="color:#0369a1">${esc(v)}</a>` : esc(v)}</td></tr>`).join('')}</table>
 ${dashboard ? `<p style="margin:18px 0 0;font-size:14px"><a href="${esc(dashboard)}" style="color:#0369a1">See all your leads and numbers</a></p>` : ''}
 <p style="margin:22px 0 0;font-size:12px;color:#64748b">Sent by Revantage KC for ${esc(c.name)}.</p></div>`;
   return { subject, text, html };
@@ -219,7 +233,7 @@ ${c.services.length ? `<div class="field"><label for="cl-service">What do you ne
 <div class="field"><label for="cl-msg">Tell us about the job <span class="opt">optional</span></label><textarea id="cl-msg" name="message" rows="3" maxlength="2000"></textarea></div>
 <div class="field"><label for="cl-addr">Address or neighborhood</label><input id="cl-addr" name="address" maxlength="200" autocomplete="street-address"></div>
 <div class="grid-2"><div class="field"><label for="cl-name">Your name</label><input id="cl-name" name="name" required maxlength="100" autocomplete="name"></div>
-<div class="field"><label for="cl-phone">Phone</label><input id="cl-phone" name="phone" required maxlength="30" type="tel" autocomplete="tel"></div></div>
+<div class="field"><label for="cl-phone">Phone number <span class="req">required</span></label><input id="cl-phone" name="phone" required maxlength="30" type="tel" inputmode="tel" autocomplete="tel" placeholder="(816) 555-0123" pattern="[^0-9]*([0-9][^0-9]*){10,11}" title="Enter a 10-digit phone number"></div></div>
 <div class="field"><label for="cl-email">Email <span class="opt">optional</span></label><input id="cl-email" name="email" maxlength="254" type="email" autocomplete="email"></div>
 ${c.smsConsent ? `<label class="check"><input type="checkbox" name="sms_consent" value="1"><span>Text me about my quote. Message and data rates may apply. Reply STOP to opt out.</span></label>` : ''}
 <button class="btn btn-primary" type="submit" style="width:100%">Get my free quote</button>

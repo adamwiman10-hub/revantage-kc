@@ -774,8 +774,13 @@ test('client funnels: page, leads to the CRM, numbers and private dashboard', as
 
     // CRM down: lead is still saved and counted as failed; resend fixes it.
     globalThis.fetch = async () => new Response('', { status: 503 });
-    res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Lee', email: 'lee@example.com' }) }));
+    res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Lee', phone: '1 (913) 555-0177', email: 'lee@example.com' }) }));
     assert.equal((await res.json()).crm.ok, false);
+    // A phone number is required, and it must be a real 10-digit number.
+    for (const bad of [{ name: 'No Phone', email: 'np@example.com' }, { name: 'Short', phone: '555-0100' }]) {
+      const rr = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, ...bad }) }));
+      assert.equal(rr.status, 422); assert.match((await rr.json()).error, /phone/i);
+    }
     await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, event: 'call' }) }));
     res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug }) }));
     assert.equal(res.status, 422);
@@ -808,9 +813,12 @@ test('client lead emails: content, and saved with the lead', async () => {
   const c = await cl.saveClient({ name: 'Mail Test Fencing', city: 'Olathe', state: 'KS', niche: 'Fencing', email: 'Owner@Example.com', isNew: true });
   assert.equal(c.email, 'owner@example.com');
   const m = cl.leadEmail(c, { fields: { name: 'Jo <b>Smith</b>', phone: '913-555-0100', email: 'jo@example.com', service: 'New fence' }, source: 'google' }, { dashboard: 'https://x/c/a/dashboard?key=k' });
-  assert.match(m.subject, /New quote request: Jo <b>Smith<\/b>, New fence/);
+  assert.match(m.subject, /New quote request: Jo <b>Smith<\/b>, 913-555-0100, New fence/);
+  // The phone number is the first thing in the email, and it can be tapped.
+  assert.ok(m.html.indexOf('tel:+19135550100') < m.html.indexOf('Call them back fast'));
+  assert.match(m.text.split('\n')[1], /^CALL: 913-555-0100/);
   assert.ok(!m.html.includes('<b>Smith'), 'lead text is escaped in the email');
-  assert.match(m.html, /href="tel:9135550100"/);
+  assert.match(m.html, /href="tel:\+19135550100"/);
   assert.match(m.text, /All your leads: https:\/\/x\/c\/a\/dashboard/);
   assert.deepEqual(await cl.emailClient({ ...c, email: '' }, { fields: {} }), { ok: false, skipped: true, error: 'No client email set' });
   // No webhook and no Gmail in tests: the lead is still saved, with why it was not emailed.
@@ -834,7 +842,7 @@ test('hidden test clients stay out of Google, and deleting removes everything', 
   const p = await pageFn(new Request(`http://x/c/${c.slug}/`, { headers: { 'user-agent': 'Mozilla/5.0' } }));
   assert.equal(p.headers.get('x-robots-tag'), 'noindex, nofollow');
   assert.match(await p.text(), /<meta name="robots" content="noindex">/);
-  await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Del Me', phone: '1' }) }));
+  await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Del Me', phone: '816-555-0123' }) }));
   const r = await cl.deleteClient(c.slug);
   assert.ok(r.records >= 3); // client, lead, numbers, spam counter
   assert.equal(await cl.getClient(c.slug), null);
@@ -953,4 +961,17 @@ test('business phones: builders looked up by name, wrong matches ignored, shown 
   assert.equal(calls, 2);
   // No key: nothing looked up.
   assert.equal(await addBusinessPhones(items, { key: '', fetchFn }), 0);
+});
+
+test('client lead webhook: phone number first, in both forms', async () => {
+  const cl = await import('../netlify/lib/clients.mjs');
+  const c = await cl.saveClient({ name: 'Hook Phone Plumbing', city: 'Olathe', state: 'KS', niche: 'Plumbing', webhook: 'https://hooks.example.com/x', isNew: true });
+  let sent;
+  const fetchFn = async (u, o) => { sent = JSON.parse(o.body); return new Response('ok', { status: 200 }); };
+  const lead = await cl.captureLead(c, { name: 'Ann', phone: '913.555.0142', message: 'Leak' }, { fetchFn, test: true });
+  assert.equal(lead.fields.phone, '(913) 555-0142');
+  assert.equal(sent.phone, '(913) 555-0142');
+  assert.equal(sent.phone_e164, '+19135550142');
+  assert.equal(Object.keys(sent).filter((k) => !['event', 'lead_id', 'client_id', 'client_name', 'source', 'timestamp', 'page', 'test'].includes(k))[0], 'phone');
+  await cl.deleteClient(c.slug);
 });
