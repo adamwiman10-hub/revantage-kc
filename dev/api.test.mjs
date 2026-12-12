@@ -926,3 +926,31 @@ test('one Add customer form: lead page made with the customer, linked, paused an
   await call('customer?email=merge%40example.com', { method: 'DELETE', cookie });
   assert.equal(await db().get('client:merge-test-roofing'), null);
 });
+
+test('business phones: builders looked up by name, wrong matches ignored, shown with a call button', async () => {
+  const { addBusinessPhones, sameBusiness } = await import('../netlify/lib/bizphone.mjs');
+  const { reachFor } = await import('../netlify/lib/reach.mjs');
+  assert.equal(sameBusiness('Clayton Properties Group Inc', 'Clayton Homes of Raymore'), true);
+  assert.equal(sameBusiness('Cobalt Construction Company LLC', 'Joe\'s Pizza'), false);
+  let calls = 0;
+  const fetchFn = async (u, o) => { calls++; const q = JSON.parse(o.body).textQuery; return new Response(JSON.stringify({ places: q.startsWith('Clayton') ? [{ displayName: { text: 'Clayton Properties Group' }, nationalPhoneNumber: '(816) 555-0100', websiteUri: 'https://example.com' }] : [{ displayName: { text: 'Something Else' }, nationalPhoneNumber: '(816) 555-0199' }] }), { status: 200 }); };
+  const items = [
+    { id: 'a', company: { name: 'Clayton Properties Group Inc', role: 'builder', area: 'Raymore, MO' }, address: '1 Main St, Raymore, MO' },
+    { id: 'b', company: { name: 'Clayton Properties Group Inc', role: 'builder', area: 'Raymore, MO' }, address: '2 Main St, Raymore, MO' },
+    { id: 'c', company: { name: 'Cobalt Construction Company LLC', role: 'builder', area: 'Raymore, MO' }, address: '3 Main St, Raymore, MO' },
+    { id: 'd', type: 'New home being built', address: '4 Oak St, Raymore, MO' },
+  ];
+  assert.equal(await addBusinessPhones(items, { key: 'k', fetchFn }), 2);
+  assert.equal(calls, 2);
+  assert.equal(items[1].company.phone, '(816) 555-0100');
+  assert.equal(items[2].company.phone, undefined);
+  assert.equal(items[3].company, undefined);
+  const r = reachFor(items[0]);
+  assert.equal(r.buttons[0].url, 'tel:8165550100');
+  assert.match(r.parts.map((x) => x[0]).join(''), /\(816\) 555-0100/);
+  // Saved: a second run asks Google nothing.
+  await addBusinessPhones(items.map((i) => ({ ...i, company: i.company && { ...i.company, phone: undefined } })), { key: 'k', fetchFn });
+  assert.equal(calls, 2);
+  // No key: nothing looked up.
+  assert.equal(await addBusinessPhones(items, { key: '', fetchFn }), 0);
+});

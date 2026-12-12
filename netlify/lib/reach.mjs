@@ -15,6 +15,13 @@ export function reachFor(l) {
   const where = [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(' ');
   if (l.company?.name) {
     const c = l.company;
+    if (c.phone) {
+      return {
+        parts: [[`Call the ${c.role || 'builder'}: `], [c.name, true], [' at '], [c.phone, true], ['. Ask for the construction or purchasing manager and offer your work on this job.']],
+        buttons: [{ label: `Call ${c.phone}`, url: `tel:${c.phone.replace(/[^\d+]/g, '')}`, primary: true },
+          ...(c.website ? [{ label: 'Their website', url: c.website }] : [])],
+      };
+    }
     return {
       parts: [[`Contact the ${c.role || 'builder'}: `], [c.name, true], ['. Ask for the construction or purchasing manager and offer your work on this job.']],
       buttons: [{ label: 'Find their phone and website', url: google(`"${c.name}" ${c.area || where} phone`), primary: true }],
@@ -28,6 +35,7 @@ export function reachFor(l) {
       parts: [['The city planner on this case is '], [p.name, true], [` (${[p.office, how].filter(Boolean).join(', ')}). Ask who the developer is for case ${l.ref || 'this project'}, then contact them before building starts.`]],
       buttons: [
         ...(p.email ? [{ label: 'Email the planner', url: `mailto:${p.email}?subject=${encodeURIComponent(subject)}`, primary: true }] : []),
+        ...(/\d{3}.*\d{4}/.test(p.phone || '') ? [{ label: `Call ${p.phone}`, url: `tel:${p.phone.replace(/[^\d+]/g, '')}`, primary: !p.email }] : []),
         ...(projectName(l) ? [{ label: 'Find the developer', url: google(`"${projectName(l)}" ${where} developer`) }] : []),
       ],
     };

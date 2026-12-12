@@ -17,6 +17,7 @@
 // customer. These are public records with no names or phone numbers.
 import { db } from './core.mjs';
 import { leadStrength } from './emails.mjs';
+import { addBusinessPhones } from './bizphone.mjs';
 
 const UA = 'RevantageKC/1.0 (leads for Kansas City small businesses; +https://revantagekc.netlify.app)';
 const API = 'https://data.kcmo.org/resource';
@@ -470,6 +471,7 @@ export async function refreshLeads() {
   const items = [...storms, ...opDev, ...olPlan, ...opRent, ...permits, ...op, ...olathe, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   for (const i of items) i.strength = leadStrength({ type: i.type });
+  await addBusinessPhones(items).catch(() => 0);
   const data = { fetchedAt: new Date().toISOString(), items, sources };
   await db().set('leads:public', data);
   return { count: items.length, sources };
