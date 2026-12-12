@@ -15,6 +15,7 @@ import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
+import { getClient, saveClient, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
 import { recordSent, backfill, toCheck, saveAward, recentAwards, subLeadsFor, introToWinner, lookupSamAward } from '../lib/awards.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
@@ -277,6 +278,35 @@ export default async (req) => {
         return { email: c.email, picks: picks.length, top: picks[0]?.score || 0, leads: Math.min(leads, 6) };
       }));
       return json({ rows });
+    }
+    /* ---- client funnels ---- */
+    if (route === 'clients' && m === 'GET') {
+      const site = (process.env.SITE_URL || url.origin).replace(/\/$/, '');
+      const list = await getAll('client:');
+      const rows = [];
+      for (const c of list.sort((a, z) => a.name.localeCompare(z.name))) rows.push({ ...c, stats: await statsFor(c.slug), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}` });
+      return json({ rows });
+    }
+    if (route === 'client' && m === 'GET') {
+      const c = await getClient(url.searchParams.get('slug'));
+      if (!c) return json({ error: 'Not found' }, 404);
+      const site = (process.env.SITE_URL || url.origin).replace(/\/$/, '');
+      return json({ client: c, stats: await statsFor(c.slug), leads: await clientLeads(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site });
+    }
+    if (route === 'client' && m === 'POST') {
+      try { return json({ client: await saveClient(await body(req)) }); } catch (e) { return json({ error: e.message }, 400); }
+    }
+    if (route === 'client-test' && m === 'POST') {
+      const c = await getClient((await body(req)).slug);
+      if (!c) return json({ error: 'Not found' }, 404);
+      if (!c.webhook) return json({ error: 'Add the CRM webhook first' }, 400);
+      const lead = await captureLead(c, { name: 'Test Lead (Revantage KC)', phone: '555-0100', email: 'test@example.com', service: c.services[0] || c.niche, message: 'This is a test lead from Revantage KC. You can delete it.', source: 'admin-test' }, { test: true });
+      return json({ crm: lead.crm });
+    }
+    if (route === 'client-resend' && m === 'POST') {
+      const c = await getClient((await body(req)).slug);
+      if (!c?.webhook) return json({ error: 'Add the CRM webhook first' }, 400);
+      return json(await resendFailed(c));
     }
     /* ---- visitor counts ---- */
     if (route === 'stats' && m === 'GET') {

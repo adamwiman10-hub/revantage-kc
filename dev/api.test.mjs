@@ -727,3 +727,76 @@ test('Olathe permits and planning cases become leads', async () => {
   ], now);
   assert.equal(c.length, 1); assert.equal(c[0].title, 'New project: Foxfield Village Townhomes'); assert.equal(c[0].type, 'New project planned');
 });
+
+test('client funnels: page, leads to the CRM, numbers and private dashboard', async () => {
+  const cl = await import('../netlify/lib/clients.mjs');
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  const pageFn = (await import('../netlify/functions/client-page.mjs')).default;
+  assert.equal(cl.slugify('Smith & Sons Roofing, LLC'), 'smith-and-sons-roofing');
+  for (const bad of ['http://x.com/h', 'https://localhost/h', 'https://10.0.0.1/h', 'https://crm.internal/h', 'nope']) assert.ok(cl.checkWebhook(bad), bad);
+  assert.equal(cl.checkWebhook('https://hooks.example.com/abc'), '');
+  await assert.rejects(cl.saveClient({ name: 'X Co', city: 'Olathe', niche: 'Roofing', webhook: 'https://127.0.0.1/x' }));
+  const c = await cl.saveClient({ name: 'Test <Roof> Pros', city: "Lee's Summit", niche: 'Roofing', phone: '816-555-0100', webhook: 'https://hooks.example.com/abc', services: 'Roof replacement\nGutters', badges: 'Licensed and insured', isNew: true });
+  assert.equal(c.slug, 'test-roof-pros');
+  await assert.rejects(cl.saveClient({ name: 'Test Roof Pros', city: 'X', niche: 'Y', isNew: true }), /already/);
+
+  const html = cl.renderClientPage(c);
+  assert.match(html, /Test &lt;Roof&gt; Pros/);
+  assert.ok(!html.includes('<Roof>'));
+  assert.ok(!html.includes('hooks.example.com'), 'webhook stays private');
+  for (const f of ['client_id', 'source', 'timestamp']) assert.match(html, new RegExp(`name="${f}"`));
+  assert.match(html, /href="tel:8165550100"/);
+
+  // CRM answers 500 once, then 200: one retry.
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (u, o) => { calls++; sent.push({ u: String(u), body: JSON.parse(o.body) }); return new Response('', { status: calls === 1 ? 500 : 200 }); };
+  try {
+    const r = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Pat', phone: '816-555-0199', message: 'Hail damage', source: 'curl-test' }) }));
+    const out = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(out.crm.ok, true);
+    assert.equal(calls, 2);
+    assert.equal(sent[1].u, 'https://hooks.example.com/abc');
+    assert.equal(sent[1].body.event, 'lead_captured');
+    assert.equal(sent[1].body.client_id, c.slug);
+    assert.equal(sent[1].body.name, 'Pat');
+
+    // Form post from the page: redirect to thanks. Too-fast or honeypot posts are dropped quietly.
+    const form = (extra) => { const f = new FormData(); for (const [k, v] of Object.entries({ client_id: c.slug, name: 'Sam', phone: '816-555-0111', timestamp: String(Date.now() - 10000), ...extra })) f.append(k, v); return f; };
+    let res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', body: form({}) }));
+    assert.equal(res.status, 303); assert.equal(res.headers.get('location'), `/c/${c.slug}/thanks`);
+    const before = calls;
+    await leadFn(new Request('http://x/api/client-lead', { method: 'POST', body: form({ company_fax: 'spam' }) }));
+    await leadFn(new Request('http://x/api/client-lead', { method: 'POST', body: form({ timestamp: String(Date.now()) }) }));
+    assert.equal(calls, before);
+
+    // CRM down: lead is still saved and counted as failed; resend fixes it.
+    globalThis.fetch = async () => new Response('', { status: 503 });
+    res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Lee', email: 'lee@example.com' }) }));
+    assert.equal((await res.json()).crm.ok, false);
+    await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, event: 'call' }) }));
+    res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug }) }));
+    assert.equal(res.status, 422);
+    let s = await cl.statsFor(c.slug);
+    assert.equal(s.leads, 3); assert.equal(s.calls, 1); assert.equal(s.crmOk, 2); assert.equal(s.crmFail, 2);
+    globalThis.fetch = async () => new Response('', { status: 200 });
+    const rs = await cl.resendFailed(c);
+    assert.equal(rs.ok, 2);
+    s = await cl.statsFor(c.slug);
+    assert.equal(s.crmOk, 4); assert.equal(s.crmFail, 0);
+  } finally { globalThis.fetch = realFetch; }
+
+  // Pages: the landing page counts a visit; the dashboard needs the private key.
+  let p = await pageFn(new Request(`http://x/c/${c.slug}/`, { headers: { 'user-agent': 'Mozilla/5.0' } }));
+  assert.equal(p.status, 200);
+  assert.equal((await cl.statsFor(c.slug)).views, 1);
+  p = await pageFn(new Request(`http://x/c/${c.slug}`));
+  assert.equal(p.status, 301);
+  assert.equal((await pageFn(new Request(`http://x/c/${c.slug}/dashboard?key=wrong`))).status, 404);
+  p = await pageFn(new Request(`http://x/c/${c.slug}/dashboard?key=${c.key}`));
+  assert.equal(p.status, 200);
+  assert.match(await p.text(), /Quote requests/);
+  assert.equal((await pageFn(new Request('http://x/c/nobody/'))).status, 404);
+});

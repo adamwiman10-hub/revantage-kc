@@ -1,0 +1,33 @@
+// Every quote form and call-button tap on a client page lands here. The lead
+// goes to the client's CRM webhook, is saved, and is counted in the numbers.
+// Accepts a normal form post (the page) or JSON (for testing with curl).
+import { json, redirect } from '../lib/core.mjs';
+import { getClient, captureLead } from '../lib/clients.mjs';
+import { notifyOwner } from '../lib/notify.mjs';
+
+export default async (req) => {
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
+  const isJson = (req.headers.get('content-type') || '').includes('application/json');
+  let input;
+  try { input = isJson ? await req.json() : Object.fromEntries(await req.formData()); } catch { return json({ error: 'Could not read the request' }, 400); }
+  const c = await getClient(String(input.client_id || ''));
+  if (!c || !c.active) return json({ error: 'Unknown client_id' }, 404);
+  const back = (ok) => isJson ? json(ok) : redirect(`/c/${c.slug}/thanks`);
+  // Spam traps: the hidden field is filled in, or the form was sent within 3 seconds of loading.
+  const ts = Number(input.timestamp);
+  if (String(input.company_fax || '').trim() || (!isJson && input.event !== 'call' && ts > 1e12 && Date.now() - ts < 3000)) return back({ ok: true });
+  try {
+    const lead = await captureLead(c, input);
+    if (lead.event === 'lead') {
+      const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+      await notifyOwner(`New lead for ${c.name}${lead.crm.ok ? '' : ' (CRM did not get it)'}`,
+        [['Client', c.name], ['Name', lead.fields.name], ['Phone', lead.fields.phone], ['Email', lead.fields.email], ['Needs', lead.fields.service], ['Message', lead.fields.message], ['Address', lead.fields.address], ['Source', lead.source], ['Sent to CRM', lead.crm.ok ? `Yes, in ${(lead.crm.ms / 1000).toFixed(1)} sec` : lead.crm.error]],
+        `${site}/admin/#client:${c.slug}`).catch(() => {});
+    }
+    return back({ ok: true, lead_id: lead.id, event: lead.event, crm: { ok: lead.crm.ok, status: lead.crm.status, ms: lead.crm.ms, error: lead.crm.error } });
+  } catch (e) {
+    if (e.status) return isJson ? json({ error: e.message }, e.status) : new Response(`${e.message} Go back and try again.`, { status: e.status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    throw e;
+  }
+};
+export const config = { path: '/api/client-lead' };

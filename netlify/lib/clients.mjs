@@ -1,0 +1,195 @@
+// Client funnels: a landing page for each client business at /c/{slug}/,
+// with a quote form and a call button. Every lead goes to the client's CRM
+// webhook and is counted in Revantage KC's numbers.
+//   client:{slug}                 settings (name, city, niche, webhook, ...)
+//   clientlead:{slug}:{id}        every lead, with how the CRM answered
+//   clientstat:{slug}:{YYYY-MM-DD} daily numbers: views, leads, calls, CRM ok/failed, response time
+//   clientrate:{slug}:{YYYY-MM-DDTHH} leads in that hour (spam limit)
+import crypto from 'node:crypto';
+import { db, getAll, esc, id } from './core.mjs';
+
+export const slugify = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/\b(llc|inc|corp|co|ltd)\b\.?/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
+const dayKey = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+const lines = (v, n, each) => (Array.isArray(v) ? v : String(v || '').split(/\n|;/)).map((x) => clean(x, each)).filter(Boolean).slice(0, n);
+
+// Only public https addresses: no localhost, bare IPs or internal names.
+export function checkWebhook(u) {
+  let url;
+  try { url = new URL(String(u || '').trim()); } catch { return 'The CRM webhook must be a full web address starting with https://'; }
+  if (url.protocol !== 'https:') return 'The CRM webhook must start with https://';
+  const h = url.hostname.toLowerCase();
+  if (!h.includes('.') || /^[\d.]+$/.test(h) || h.includes(':') || /(^|\.)(localhost|local|internal|lan|home|corp)$/.test(h)) return 'That webhook address is not a public website.';
+  if (url.username || url.password) return 'Leave the user name and password out of the webhook address.';
+  return '';
+}
+
+export async function getClient(slug) { return slug ? db().get(`client:${slugify(slug)}`) : null; }
+
+export async function saveClient(f) {
+  const name = clean(f.name, 120);
+  if (!name) throw new Error('Enter the business name');
+  const slug = slugify(f.slug || name);
+  if (!slug) throw new Error('Enter a business name with letters or numbers');
+  const cur = await db().get(`client:${slug}`);
+  if (f.isNew && cur) throw new Error(`There is already a client at /c/${slug}/. Open it to edit, or use a different name.`);
+  const webhook = clean(f.webhook, 500);
+  const bad = webhook ? checkWebhook(webhook) : '';
+  if (bad) throw new Error(bad);
+  const c = {
+    slug, name,
+    city: clean(f.city, 60), state: /^(MO|KS)$/i.test(f.state || '') ? f.state.toUpperCase() : (cur?.state || 'MO'),
+    niche: clean(f.niche, 60), phone: clean(f.phone, 30), email: clean(f.email, 120),
+    headline: clean(f.headline, 120), intro: clean(f.intro, 400),
+    services: lines(f.services, 12, 80), badges: lines(f.badges, 6, 60), areas: lines(f.areas, 12, 40),
+    webhook, smsConsent: f.smsConsent === true || f.smsConsent === '1' || f.smsConsent === 'on',
+    active: f.active !== false && f.active !== '0',
+    key: cur?.key || crypto.randomBytes(18).toString('base64url'),
+    created: cur?.created || new Date().toISOString(), updated: new Date().toISOString(),
+  };
+  if (!c.city) throw new Error('Enter the target city');
+  if (!c.niche) throw new Error('Enter the niche (for example roofing)');
+  await db().set(`client:${slug}`, c);
+  return c;
+}
+
+/* ---- numbers ---- */
+async function bump(slug, patch, t = Date.now()) {
+  const k = `clientstat:${slug}:${dayKey(t)}`;
+  const s = (await db().get(k)) || { day: dayKey(t), views: 0, leads: 0, calls: 0, crmOk: 0, crmFail: 0, msTotal: 0, msCount: 0 };
+  for (const [f, n] of Object.entries(patch)) s[f] = (s[f] || 0) + n;
+  await db().set(k, s);
+}
+export const countView = (slug) => bump(slug, { views: 1 }).catch(() => {});
+export async function statsFor(slug, days = 30, now = Date.now()) {
+  const from = dayKey(now - (days - 1) * 86400e3);
+  const rows = (await getAll(`clientstat:${slug}:`)).filter((s) => s.day >= from).sort((a, b) => a.day.localeCompare(b.day));
+  const t = rows.reduce((a, s) => { for (const k of ['views', 'leads', 'calls', 'crmOk', 'crmFail', 'msTotal', 'msCount']) a[k] += s[k] || 0; return a; }, { views: 0, leads: 0, calls: 0, crmOk: 0, crmFail: 0, msTotal: 0, msCount: 0 });
+  return { days, rows, ...t, avgMs: t.msCount ? Math.round(t.msTotal / t.msCount) : null, rate: t.views ? Math.round(((t.leads + t.calls) / t.views) * 1000) / 10 : null };
+}
+export async function leadsFor(slug, limit = 50) {
+  return (await getAll(`clientlead:${slug}:`)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+}
+
+/* ---- sending to the client's CRM ---- */
+export async function forward(webhook, payload, { fetchFn = fetch, tries = 2 } = {}) {
+  const bad = checkWebhook(webhook);
+  if (bad) return { ok: false, error: bad, ms: 0 };
+  const started = Date.now();
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await fetchFn(webhook, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', 'user-agent': 'RevantageKC-Leads/1.0' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(10000) });
+      if (r.ok) return { ok: true, status: r.status, ms: Date.now() - started };
+      last = { ok: false, status: r.status, error: `The CRM answered ${r.status}` };
+      if (r.status < 500 && r.status !== 429) break; // a 4xx won't fix itself on retry
+    } catch (e) { last = { ok: false, error: e.name === 'TimeoutError' ? 'The CRM took more than 10 seconds to answer' : `Could not reach the CRM (${e.message})` }; }
+  }
+  return { ...last, ms: Date.now() - started };
+}
+
+const payloadOf = (c, lead) => ({
+  event: lead.event === 'call' ? 'call_click' : 'lead_captured', lead_id: lead.id, client_id: c.slug, client_name: c.name,
+  source: lead.source, timestamp: lead.at, page: `/c/${c.slug}/`, test: !!lead.test,
+  ...(lead.event === 'call' ? {} : { name: lead.fields.name, phone: lead.fields.phone, email: lead.fields.email, address: lead.fields.address, service: lead.fields.service, message: lead.fields.message, sms_consent: !!lead.fields.sms_consent }),
+});
+
+// One form submission or call-button click.
+export async function captureLead(c, input, { now = Date.now(), fetchFn, test = false } = {}) {
+  const event = input.event === 'call' ? 'call' : 'lead';
+  const fields = event === 'call' ? {} : {
+    name: clean(input.name, 100), phone: clean(input.phone, 30), email: clean(input.email, 254).toLowerCase(),
+    address: clean(input.address, 200), service: clean(input.service, 80), message: clean(input.message, 2000),
+    sms_consent: input.sms_consent === '1' || input.sms_consent === true || input.sms_consent === 'on',
+  };
+  if (event === 'lead') {
+    const missing = [!fields.name && 'name', !fields.phone && !fields.email && 'phone or email'].filter(Boolean);
+    if (missing.length) { const e = new Error(`Missing: ${missing.join(', ')}`); e.status = 422; throw e; }
+    // Spam limit: 30 leads an hour per client.
+    const rk = `clientrate:${c.slug}:${new Date(now).toISOString().slice(0, 13)}`;
+    const n = ((await db().get(rk))?.n || 0) + 1;
+    await db().set(rk, { n });
+    if (n > 30 && !test) { const e = new Error('Too many requests right now. Please call instead.'); e.status = 429; throw e; }
+  }
+  const lead = { id: id(), at: new Date(now).toISOString(), event, source: clean(input.source, 60) || 'landing-page', fields, test };
+  const crm = c.webhook ? await forward(c.webhook, payloadOf(c, lead), { fetchFn }) : { ok: false, error: 'No CRM webhook set yet', ms: 0 };
+  lead.crm = crm;
+  await db().set(`clientlead:${c.slug}:${lead.id}`, lead);
+  if (!test) await bump(c.slug, { [event === 'call' ? 'calls' : 'leads']: 1, ...(crm.ok ? { crmOk: 1, msTotal: crm.ms, msCount: 1 } : c.webhook ? { crmFail: 1 } : {}) }, now);
+  return lead;
+}
+
+// Send leads the CRM missed again.
+export async function resendFailed(c, { fetchFn } = {}) {
+  let ok = 0, failed = 0;
+  for (const l of (await getAll(`clientlead:${c.slug}:`)).filter((x) => !x.crm?.ok && !x.test)) {
+    const crm = await forward(c.webhook, payloadOf(c, l), { fetchFn });
+    await db().set(`clientlead:${c.slug}:${l.id}`, { ...l, crm: { ...crm, resent: true } });
+    if (crm.ok) { ok++; await bump(c.slug, { crmOk: 1, crmFail: -1 }, new Date(l.at).getTime()); } else failed++;
+  }
+  return { ok, failed };
+}
+
+/* ---- the landing page ---- */
+const tel = (p) => String(p || '').replace(/[^\d+]/g, '');
+const shell = (title, desc, body, { noindex = false } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${noindex ? '<meta name="robots" content="noindex">' : ''}<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/app.css"><style>
+.cl-head{background:#0f172a;color:#fff}.cl-head .wrap{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:14px;padding-bottom:14px}
+.cl-name{font-weight:800;font-size:1.15rem;color:#fff;text-decoration:none}.cl-call{white-space:nowrap}
+.cl-hero{background:#0f172a;color:#cbd5e1;padding:40px 0 56px}.cl-hero h1{color:#fff;font-size:clamp(2rem,4.6vw,3.2rem);line-height:1.08;letter-spacing:-.03em;margin:0 0 .4em}
+.cl-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(24px,5vw,60px);align-items:start}
+.cl-form{background:#fff;color:#1e293b;border-radius:16px;padding:22px;box-shadow:0 20px 50px rgb(0 0 0/.3)}.cl-form h2{margin:0 0 12px;font-size:1.3rem}
+.cl-list{list-style:none;padding:0;margin:18px 0}.cl-list li{padding:6px 0 6px 28px;position:relative}.cl-list li::before{content:"✓";position:absolute;left:0;color:#38bdf8;font-weight:800}
+.cl-badges{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}.cl-badges span{border:1px solid rgb(148 163 184/.4);border-radius:999px;padding:5px 12px;font-size:.9rem;color:#e2e8f0}
+.cl-foot{padding:24px 0;font-size:.85rem;color:#64748b;border-top:1px solid #e2e8f0}
+@media (max-width:800px){.cl-grid{grid-template-columns:1fr}.cl-hero{padding-top:24px}}
+</style></head><body>${body}</body></html>`;
+
+export function renderClientPage(c, { now = Date.now() } = {}) {
+  const where = [c.city, c.state].filter(Boolean).join(', ');
+  const niche = c.niche.toLowerCase();
+  const headline = c.headline || `${c.city}'s trusted ${niche} company`;
+  const intro = c.intro || `Get a free, no-pressure quote from ${c.name}. Tell us what you need and we'll get back to you fast.`;
+  const call = c.phone ? `<a class="btn btn-primary cl-call" href="tel:${esc(tel(c.phone))}" data-call>Call ${esc(c.phone)}</a>` : '';
+  const body = `<header class="cl-head"><div class="wrap"><a class="cl-name" href="/c/${esc(c.slug)}/">${esc(c.name)}</a>${call}</div></header>
+<main id="main"><section class="cl-hero"><div class="wrap cl-grid">
+<div><p style="color:#38bdf8;font-weight:700;margin:0 0 8px">${esc(c.niche)} in ${esc(where)}</p><h1>${esc(headline)}</h1><p style="font-size:1.1rem">${esc(intro)}</p>
+${c.services.length ? `<ul class="cl-list">${c.services.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+${c.badges.length ? `<div class="cl-badges">${c.badges.map((b) => `<span>${esc(b)}</span>`).join('')}</div>` : ''}
+${call ? `<p style="margin:22px 0 0">${call.replace('btn-primary', 'btn-secondary')}</p>` : ''}</div>
+<form class="cl-form form" method="POST" action="/api/client-lead"><h2>Get your free quote</h2>
+<input type="hidden" name="client_id" value="${esc(c.slug)}"><input type="hidden" name="source" value="landing-page" data-source><input type="hidden" name="timestamp" value="${now}">
+<div class="hp" aria-hidden="true"><label>Leave this empty<input type="text" name="company_fax" tabindex="-1" autocomplete="off"></label></div>
+${c.services.length ? `<div class="field"><label for="cl-service">What do you need?</label><select id="cl-service" name="service"><option value="">Choose one</option>${c.services.map((s) => `<option>${esc(s)}</option>`).join('')}<option>Something else</option></select></div>` : ''}
+<div class="field"><label for="cl-msg">Tell us about the job <span class="opt">optional</span></label><textarea id="cl-msg" name="message" rows="3" maxlength="2000"></textarea></div>
+<div class="field"><label for="cl-addr">Address or neighborhood</label><input id="cl-addr" name="address" maxlength="200" autocomplete="street-address"></div>
+<div class="grid-2"><div class="field"><label for="cl-name">Your name</label><input id="cl-name" name="name" required maxlength="100" autocomplete="name"></div>
+<div class="field"><label for="cl-phone">Phone</label><input id="cl-phone" name="phone" required maxlength="30" type="tel" autocomplete="tel"></div></div>
+<div class="field"><label for="cl-email">Email <span class="opt">optional</span></label><input id="cl-email" name="email" maxlength="254" type="email" autocomplete="email"></div>
+${c.smsConsent ? `<label class="check"><input type="checkbox" name="sms_consent" value="1"><span>Text me about my quote. Message and data rates may apply. Reply STOP to opt out.</span></label>` : ''}
+<button class="btn btn-primary" type="submit" style="width:100%">Get my free quote</button>
+<p class="hint" style="margin:10px 0 0">By sending this you agree that ${esc(c.name)} may contact you about your request. We never sell your information.</p></form>
+</div></section>
+${c.areas.length ? `<section class="section"><div class="wrap"><h2>Areas we serve</h2><p>${c.areas.map(esc).join(' · ')}</p></div></section>` : ''}</main>
+<footer class="cl-foot"><div class="wrap">${esc(c.name)} · ${esc(where)}${c.phone ? ` · ${esc(c.phone)}` : ''}<br>Website by <a href="/">Revantage KC</a> · <a href="/privacy.html">Privacy policy</a></div></footer>
+<script>(function(){var q=new URLSearchParams(location.search),s=q.get('utm_source')||q.get('source')||(document.referrer&&!document.referrer.startsWith(location.origin)?(new URL(document.referrer)).hostname.replace(/^www\\./,''):'');document.querySelectorAll('[data-source]').forEach(function(i){if(s)i.value=s.slice(0,60)});
+document.querySelectorAll('[data-call]').forEach(function(a){a.addEventListener('click',function(){var f=new FormData();f.append('client_id',${JSON.stringify(c.slug)});f.append('event','call');f.append('source',s||'landing-page');f.append('timestamp',Date.now());navigator.sendBeacon&&navigator.sendBeacon('/api/client-lead',f)})})})();</script>`;
+  return shell(`${c.name} | ${c.niche} in ${where}`, `${c.name}: ${niche} in ${where}. ${intro}`.slice(0, 160), body);
+}
+
+export function renderThanks(c) {
+  return shell(`Thank you | ${c.name}`, '', `<header class="cl-head"><div class="wrap"><a class="cl-name" href="/c/${esc(c.slug)}/">${esc(c.name)}</a></div></header>
+<main id="main" class="section"><div class="wrap" style="max-width:640px"><h1>Thanks, we got your request</h1><p>${esc(c.name)} will contact you soon about your quote.${c.phone ? ` Need it sooner? Call <a href="tel:${esc(tel(c.phone))}">${esc(c.phone)}</a>.` : ''}</p><p><a class="btn btn-secondary" href="/c/${esc(c.slug)}/">Back to ${esc(c.name)}</a></p></div></main>`, { noindex: true });
+}
+
+// The client's own numbers page, opened with their private link.
+export function renderDashboard(c, s, leads) {
+  const n = (v) => Number(v || 0).toLocaleString('en-US');
+  const fmt = (t) => new Date(t).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return shell(`Your leads | ${c.name}`, '', `<header class="cl-head"><div class="wrap"><span class="cl-name">${esc(c.name)}: your leads</span></div></header>
+<main id="main" class="section"><div class="wrap"><p class="muted">Last ${s.days} days. Updates every time someone fills in your form or taps your call button.</p>
+<div class="grid-3" style="gap:12px;margin:0 0 20px">${[['Page visits', n(s.views)], ['Quote requests', n(s.leads)], ['Call button taps', n(s.calls)], ['Visitors who reached out', s.rate == null ? '–' : `${s.rate}%`], ['Sent to your CRM', `${n(s.crmOk)}${s.crmFail ? ` (${n(s.crmFail)} waiting)` : ''}`], ['Time to reach your CRM', s.avgMs == null ? '–' : `${(s.avgMs / 1000).toFixed(1)} sec`]].map(([k, v]) => `<div class="panel"><p class="muted" style="margin:0">${esc(k)}</p><p style="font-size:1.8rem;font-weight:800;margin:4px 0 0">${esc(v)}</p></div>`).join('')}</div>
+<h2>Recent requests</h2>${leads.length ? `<div style="overflow-x:auto"><table class="table" style="width:100%"><thead><tr><th>When</th><th>What</th><th>Name</th><th>Phone</th><th>Email</th><th>Source</th></tr></thead><tbody>${leads.map((l) => `<tr><td>${esc(fmt(l.at))}</td><td>${l.event === 'call' ? 'Tapped call' : esc(l.fields.service || 'Quote request')}</td><td>${esc(l.fields.name || '')}</td><td>${l.fields.phone ? `<a href="tel:${esc(tel(l.fields.phone))}">${esc(l.fields.phone)}</a>` : ''}</td><td>${esc(l.fields.email || '')}</td><td>${esc(l.source)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No requests yet.</p>'}
+<p class="small muted" style="margin-top:24px">Keep this link private: anyone with it can see your leads. Questions? Contact Revantage KC.</p></div></main>`, { noindex: true });
+}

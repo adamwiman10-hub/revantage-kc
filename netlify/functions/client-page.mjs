@@ -1,0 +1,26 @@
+// Client landing pages: /c/{slug}/, the thank-you page /c/{slug}/thanks and
+// the client's private numbers page /c/{slug}/dashboard?key=...
+import { safeEqual } from '../lib/core.mjs';
+import { getClient, countView, renderClientPage, renderThanks, renderDashboard, statsFor, leadsFor } from '../lib/clients.mjs';
+
+const html = (body, status = 200, cache = 'no-store') => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': cache } });
+const notFound = () => html('<!doctype html><meta charset="utf-8"><title>Not found</title><p>This page does not exist. <a href="/">Revantage KC</a></p>', 404);
+
+export default async (req) => {
+  const url = new URL(req.url);
+  const [, , slug = '', sub = ''] = url.pathname.split('/');
+  if (!slug) return notFound();
+  if (!url.pathname.startsWith(`/c/${slug}/`) && !sub) return Response.redirect(`${url.origin}/c/${slug}/${url.search}`, 301);
+  const c = await getClient(slug);
+  if (!c || c.slug !== slug) return notFound();
+  if (sub === 'dashboard') {
+    if (!safeEqual(url.searchParams.get('key') || '', c.key)) return notFound();
+    return html(renderDashboard(c, await statsFor(c.slug), (await leadsFor(c.slug, 50)).filter((l) => !l.test)));
+  }
+  if (!c.active) return notFound();
+  if (sub === 'thanks') return html(renderThanks(c));
+  if (sub) return notFound();
+  if (!/bot|crawl|spider|preview|headless/i.test(req.headers.get('user-agent') || '')) await countView(c.slug);
+  return html(renderClientPage(c));
+};
+export const config = { path: ['/c/*'] };
