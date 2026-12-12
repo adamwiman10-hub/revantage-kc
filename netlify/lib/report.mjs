@@ -75,7 +75,10 @@ const button = (t, href, primary = true) => `<a href="${esc(href)}" target="_bla
 const label = (t, color = C.navy) => `<p style="margin:0 0 4px;font-size:13px;font-weight:700;color:${color}">${esc(t)}</p>`;
 const box = (html, bg = C.soft, color = C.ink) => `<div style="background:${bg};border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:14px;color:${color}">${html}</div>`;
 
-export function buildReport(customer, matches, opts = {}) {
+export function buildReport(customer, allMatches, opts = {}) {
+  // The same contract is sometimes posted twice (an amendment gets a new id).
+  const seen = new Set();
+  const matches = allMatches.filter((m) => { const k = `${String(m.opp.title || '').toLowerCase().trim()}|${m.opp.deadline || ''}|${String(m.opp.agency || '').toLowerCase()}`; if (seen.has(k)) return false; seen.add(k); return true; });
   const now = (opts.now || new Date()).getTime();
   const site = (opts.siteUrl || '').replace(/\/$/, '');
   const notes = opts.notes || {};
@@ -134,10 +137,11 @@ ${detail(o) ? button('See the full contract', detail(o)) : ''}${full && o.url &&
   // Private jobs from KC public records that fit the customer's trade. Free
   // samples get a short taste with house numbers hidden.
   const block = (a) => String(a || '').replace(/^(\d+)(\d{2})\b/, (_, h) => `${h}00 block of`).replace(/^(\d{1,2})\b(?! block)/, 'Block of');
-  const leads = (opts.leads || []).slice(0, plan === 'sample' ? 3 : 6).map((l) => ({ ...l, where: plan === 'sample' ? block(l.address) : l.address }));
+  const noRepeat = (type, title) => { const t = String(title || ''); return type && t.toLowerCase().startsWith(String(type).toLowerCase()) ? t.slice(type.length).replace(/^[\s:,–-]+/, '') : t; };
+  const leads = (opts.leads || []).slice(0, plan === 'sample' ? 3 : 6).map((l) => ({ ...l, title: noRepeat(l.type, l.title), where: plan === 'sample' ? block(l.address) : l.address }));
   const leadsHtml = leads.length ? `<p style="margin:26px 0 4px;font-size:17px;font-weight:800;color:${C.navy}">Early private job leads near you</p>
 <p style="margin:0 0 10px;font-size:14px;color:${C.mute}">From Kansas City area public records this week: properties that will likely need your kind of work soon. These are not posted jobs. Reach out first, before the owner starts looking.</p>
-${leads.map((l) => `<div style="border:1px solid ${C.line};border-radius:10px;padding:12px 14px;margin:0 0 10px"><p style="margin:0;font-size:12px;font-weight:700;color:${C.accent};text-transform:uppercase">${esc(l.type)}${strengthTag(l)}</p><p style="margin:2px 0 0;font-weight:700;color:${C.navy}">${esc(l.title)}</p>${l.where ? `<p style="margin:2px 0 0;font-size:14px">${plan === 'sample' ? esc(l.where) : `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.where)}" style="color:${C.ink}">${esc(l.where)}</a>`}</p>` : ''}${l.tip ? `<p style="margin:6px 0 0;font-size:14px">${esc(l.tip)}</p>` : ''}${plan === 'sample' ? '' : reachHtml(l, C)}</div>`).join('')}
+${leads.map((l) => `<div style="border:1px solid ${C.line};border-radius:10px;padding:12px 14px;margin:0 0 10px"><p style="margin:0;font-size:12px;font-weight:700;color:${C.accent};text-transform:uppercase">${esc(l.type)}${strengthTag(l)}</p>${l.title ? `<p style="margin:2px 0 0;font-weight:700;color:${C.navy}">${esc(l.title)}</p>` : ''}${l.where ? `<p style="margin:2px 0 0;font-size:14px">${plan === 'sample' ? esc(l.where) : `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.where)}" style="color:${C.ink}">${esc(l.where)}</a>`}</p>` : ''}${l.tip ? `<p style="margin:6px 0 0;font-size:14px">${esc(l.tip)}</p>` : ''}${plan === 'sample' ? '' : reachHtml(l, C)}</div>`).join('')}
 ${plan === 'sample' ? box(`<strong>Want every early lead in your trade?</strong> Full addresses and how to reach each one (the builder, developer or owner), sent to you as they come in. Leads only is $19 a month, and every plan includes them.${site ? ` <a href="${esc(site)}/pricing.html" style="color:${C.accent};font-weight:700">See the plans</a>` : ''}`, C.info) : ''}` : '';
   const subs = plan === 'sample' ? [] : (opts.subs || []).slice(0, 3);
   const subsHtml = subLeadsHtml(subs, C);
@@ -150,6 +154,7 @@ ${team.length ? box(`Also sent to your team: ${team.map(esc).join(', ')}`, C.sof
 ${reminders.length ? `<div style="border:1px solid ${C.line};border-left:4px solid ${C.bad};border-radius:8px;padding:14px 16px;margin:0 0 20px">${label('Deadline reminders')}<ul style="margin:0;padding-left:18px;font-size:14px">${reminders.map((r) => { const d = daysTo(r.deadline, now); return `<li style="margin:0 0 3px"><strong>${d <= 0 ? 'Due today' : `Due in ${d} day${d === 1 ? '' : 's'}`}:</strong> ${r.url ? `<a href="${esc(r.url)}" target="_blank" style="color:${C.accent}">${esc(r.title)}</a>` : esc(r.title)}${r.sentAt ? ` <span style="color:${C.mute}">(sent ${esc(dueShort(r.sentAt))})</span>` : ''}</li>`; }).join('')}</ul></div>` : ''}
 <p style="margin:0 0 6px;font-size:16px">Hi ${esc(who)},</p>
 <p style="margin:0 0 18px;font-size:15px">${esc(opening)}</p>
+${plan !== 'sample' && site ? `<p style="margin:0 0 20px">${button('Open your dashboard', `${site}/my.html`)}</p><p style="margin:-12px 0 20px;font-size:13px;color:${C.mute}">See every lead and contract in one place, mark the ones you win, and update what you do. Sign in with this email address.</p>` : ''}
 ${opts.leadsFirst ? `${leadsHtml}
 <div style="height:14px"></div>${strip}${body}` : `${strip}${body}
 ${leadsHtml}`}
@@ -180,9 +185,10 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
     })
   ];
   const LEAD_TEXT = [
-    ...(leads.length ? ['EARLY PRIVATE JOB LEADS NEAR YOU (from public records, not posted jobs)', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}: ${l.title}${l.where ? `, ${l.where}` : ''}${plan === 'sample' ? '' : `\n  ${reachText(l)}`}`), ...(plan === 'sample' && site ? [`Every early lead in your trade, from $19 a month: ${site}/pricing.html`] : []), ''] : [])
+    ...(leads.length ? ['EARLY PRIVATE JOB LEADS NEAR YOU (from public records, not posted jobs)', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}${l.title ? `: ${l.title}` : ''}${l.where ? `, ${l.where}` : ''}${plan === 'sample' ? '' : `\n  ${reachText(l)}`}`), ...(plan === 'sample' && site ? [`Every early lead in your trade, from $19 a month: ${site}/pricing.html`] : []), ''] : [])
   ];
   const text = [`Revantage KC: ${kicker}`, '', `Hi ${who},`, '', opening, '',
+    ...(plan !== 'sample' && site ? [`Your dashboard (every lead and contract in one place; sign in with this email): ${site}/my.html`, ''] : []),
     ...reminders.flatMap((r, i) => [...(i ? [] : ['DEADLINE REMINDERS']), `- ${r.title}: due ${dueLong(r.deadline)}`, ...(i === reminders.length - 1 ? [''] : [])]),
     ...(opts.leadsFirst ? [] : GOV_TEXT),
     ...LEAD_TEXT,
