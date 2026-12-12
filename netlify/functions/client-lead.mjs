@@ -2,7 +2,8 @@
 // goes to the client's CRM webhook, is saved, and is counted in the numbers.
 // Accepts a normal form post (the page) or JSON (for testing with curl).
 import { json, redirect } from '../lib/core.mjs';
-import { getClient, captureLead } from '../lib/clients.mjs';
+import { db } from '../lib/core.mjs';
+import { getClient, captureLead, emailClient } from '../lib/clients.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 
 export default async (req) => {
@@ -20,11 +21,13 @@ export default async (req) => {
     const lead = await captureLead(c, input);
     if (lead.event === 'lead') {
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
-      await notifyOwner(`New lead for ${c.name}${lead.crm.ok ? '' : ' (CRM did not get it)'}`,
-        [['Client', c.name], ['Name', lead.fields.name], ['Phone', lead.fields.phone], ['Email', lead.fields.email], ['Needs', lead.fields.service], ['Message', lead.fields.message], ['Address', lead.fields.address], ['Source', lead.source], ['Sent to CRM', lead.crm.ok ? `Yes, in ${(lead.crm.ms / 1000).toFixed(1)} sec` : lead.crm.error]],
+      lead.clientEmail = await emailClient(c, lead, { dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}` });
+      await db().set(`clientlead:${c.slug}:${lead.id}`, lead);
+      await notifyOwner(`New lead for ${c.name}${c.webhook && !lead.crm.ok ? ' (CRM did not get it)' : ''}${c.email && !lead.clientEmail.ok ? ' (client email failed)' : ''}`,
+        [['Client', c.name], ['Name', lead.fields.name], ['Phone', lead.fields.phone], ['Email', lead.fields.email], ['Needs', lead.fields.service], ['Message', lead.fields.message], ['Address', lead.fields.address], ['Source', lead.source], ['Sent to CRM', c.webhook ? (lead.crm.ok ? `Yes, in ${(lead.crm.ms / 1000).toFixed(1)} sec` : lead.crm.error) : 'No CRM'], ['Emailed to client', lead.clientEmail.ok ? `Yes, to ${c.email}` : lead.clientEmail.error]],
         `${site}/admin/#client:${c.slug}`).catch(() => {});
     }
-    return back({ ok: true, lead_id: lead.id, event: lead.event, crm: { ok: lead.crm.ok, status: lead.crm.status, ms: lead.crm.ms, error: lead.crm.error } });
+    return back({ ok: true, lead_id: lead.id, event: lead.event, crm: { ok: lead.crm.ok, status: lead.crm.status, ms: lead.crm.ms, error: lead.crm.error }, client_email: lead.clientEmail ? { ok: lead.clientEmail.ok, error: lead.clientEmail.error } : undefined });
   } catch (e) {
     if (e.status) return isJson ? json({ error: e.message }, e.status) : new Response(`${e.message} Go back and try again.`, { status: e.status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
     throw e;

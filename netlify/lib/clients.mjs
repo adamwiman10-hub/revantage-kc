@@ -6,7 +6,8 @@
 //   clientstat:{slug}:{YYYY-MM-DD} daily numbers: views, leads, calls, CRM ok/failed, response time
 //   clientrate:{slug}:{YYYY-MM-DDTHH} leads in that hour (spam limit)
 import crypto from 'node:crypto';
-import { db, getAll, esc, id } from './core.mjs';
+import { db, getAll, esc, id, validEmail, normEmail } from './core.mjs';
+import { canSendGmail, sendGmail } from './mailer.mjs';
 
 export const slugify = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/\b(llc|inc|corp|co|ltd)\b\.?/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
 const dayKey = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
@@ -39,7 +40,7 @@ export async function saveClient(f) {
   const c = {
     slug, name,
     city: clean(f.city, 60), state: /^(MO|KS)$/i.test(f.state || '') ? f.state.toUpperCase() : (cur?.state || 'MO'),
-    niche: clean(f.niche, 60), phone: clean(f.phone, 30), email: clean(f.email, 120),
+    niche: clean(f.niche, 60), phone: clean(f.phone, 30), email: normEmail(f.email).slice(0, 254),
     headline: clean(f.headline, 120), intro: clean(f.intro, 400),
     services: lines(f.services, 12, 80), badges: lines(f.badges, 6, 60), areas: lines(f.areas, 12, 40),
     webhook, smsConsent: f.smsConsent === true || f.smsConsent === '1' || f.smsConsent === 'on',
@@ -49,6 +50,7 @@ export async function saveClient(f) {
   };
   if (!c.city) throw new Error('Enter the target city');
   if (!c.niche) throw new Error('Enter the niche (for example roofing)');
+  if (c.email && !validEmail(c.email)) throw new Error('That client email address does not look right');
   await db().set(`client:${slug}`, c);
   return c;
 }
@@ -128,6 +130,30 @@ export async function resendFailed(c, { fetchFn } = {}) {
     if (crm.ok) { ok++; await bump(c.slug, { crmOk: 1, crmFail: -1 }, new Date(l.at).getTime()); } else failed++;
   }
   return { ok, failed };
+}
+
+// Emails a new lead straight to the client, so they can call back right away.
+// Replies go to the lead (when they gave an email), not to Revantage KC.
+export function leadEmail(c, lead, { dashboard = '' } = {}) {
+  const f = lead.fields;
+  const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', f.service], ['Address', f.address], ['Message', f.message], ['OK to text', f.sms_consent ? 'Yes' : ''], ['Found you through', lead.source]].filter(([, v]) => v);
+  const subject = `New quote request: ${f.name}${f.service ? `, ${f.service}` : ''}`.slice(0, 150);
+  const text = [`New quote request from your Revantage KC page.`, `Call them back fast. Most people hire whoever answers first.`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', dashboard ? `All your leads: ${dashboard}` : '', '', 'Sent by Revantage KC'].join('\n');
+  const html = `<div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;color:#1e293b;line-height:1.5">
+<p style="font-size:18px;font-weight:800;margin:0 0 4px">New quote request</p><p style="margin:0 0 14px;color:#475569">Call them back fast. Most people hire whoever answers first.</p>
+<table cellpadding="0" cellspacing="0" style="font-size:15px;border-collapse:collapse;width:100%">${rows.map(([k, v]) => `<tr><td style="padding:7px 12px 7px 0;color:#475569;vertical-align:top;width:130px;border-bottom:1px solid #e2e8f0">${esc(k)}</td><td style="padding:7px 0;border-bottom:1px solid #e2e8f0">${k === 'Phone' ? `<a href="tel:${esc(String(v).replace(/[^\d+]/g, ''))}" style="color:#0369a1;font-weight:700">${esc(v)}</a>` : k === 'Email' ? `<a href="mailto:${esc(v)}" style="color:#0369a1">${esc(v)}</a>` : esc(v)}</td></tr>`).join('')}</table>
+${f.phone ? `<p style="margin:18px 0 0"><a href="tel:${esc(String(f.phone).replace(/[^\d+]/g, ''))}" style="display:inline-block;background:#0369a1;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:8px">Call ${esc(f.name.split(' ')[0])} now</a></p>` : ''}
+${dashboard ? `<p style="margin:18px 0 0;font-size:14px"><a href="${esc(dashboard)}" style="color:#0369a1">See all your leads and numbers</a></p>` : ''}
+<p style="margin:22px 0 0;font-size:12px;color:#64748b">Sent by Revantage KC for ${esc(c.name)}.</p></div>`;
+  return { subject, text, html };
+}
+
+export async function emailClient(c, lead, { dashboard = '' } = {}) {
+  if (!c.email) return { ok: false, skipped: true, error: 'No client email set' };
+  if (!canSendGmail()) return { ok: false, error: 'Email sending is not set up (GMAIL_APP_PASSWORD)' };
+  const m = leadEmail(c, lead, { dashboard });
+  try { await sendGmail({ to: c.email, subject: m.subject, html: m.html, text: m.text, ...(validEmail(lead.fields.email) ? { replyTo: lead.fields.email } : {}) }); return { ok: true, at: new Date().toISOString() }; }
+  catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
 
 /* ---- the landing page ---- */

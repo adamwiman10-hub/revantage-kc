@@ -32,6 +32,7 @@ Steps:
 
 2. **Check the lead path**
    - From Admin → Clients → the client, press **Send a test lead to their CRM** and confirm their CRM received it.
+   - Each lead is also emailed to the client's email (from `GMAIL_USER`, reply goes to the lead) and a copy to the owner. Set the client email in the client form.
    - Texting leads is not built. If the client wants it, it needs a Twilio account with keys in Netlify; add it to `captureLead` and only text people who ticked the text box.
 
 3. **Build check and deploy (only if code changed)**

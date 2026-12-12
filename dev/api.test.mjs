@@ -800,3 +800,28 @@ test('client funnels: page, leads to the CRM, numbers and private dashboard', as
   assert.match(await p.text(), /Quote requests/);
   assert.equal((await pageFn(new Request('http://x/c/nobody/'))).status, 404);
 });
+
+test('client lead emails: content, and saved with the lead', async () => {
+  const cl = await import('../netlify/lib/clients.mjs');
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  await assert.rejects(cl.saveClient({ name: 'Mail Test Co', city: 'Olathe', niche: 'Fencing', email: 'not-an-email', isNew: true }), /email/);
+  const c = await cl.saveClient({ name: 'Mail Test Fencing', city: 'Olathe', state: 'KS', niche: 'Fencing', email: 'Owner@Example.com', isNew: true });
+  assert.equal(c.email, 'owner@example.com');
+  const m = cl.leadEmail(c, { fields: { name: 'Jo <b>Smith</b>', phone: '913-555-0100', email: 'jo@example.com', service: 'New fence' }, source: 'google' }, { dashboard: 'https://x/c/a/dashboard?key=k' });
+  assert.match(m.subject, /New quote request: Jo <b>Smith<\/b>, New fence/);
+  assert.ok(!m.html.includes('<b>Smith'), 'lead text is escaped in the email');
+  assert.match(m.html, /href="tel:9135550100"/);
+  assert.match(m.text, /All your leads: https:\/\/x\/c\/a\/dashboard/);
+  assert.deepEqual(await cl.emailClient({ ...c, email: '' }, { fields: {} }), { ok: false, skipped: true, error: 'No client email set' });
+  // No webhook and no Gmail in tests: the lead is still saved, with why it was not emailed.
+  const r = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Jo', phone: '913-555-0100' }) }));
+  const out = await r.json();
+  assert.equal(r.status, 200);
+  assert.equal(out.client_email.ok, false);
+  assert.match(out.client_email.error, /GMAIL_APP_PASSWORD/);
+  const [saved] = await cl.leadsFor(c.slug);
+  assert.equal(saved.fields.name, 'Jo');
+  assert.match(saved.clientEmail.error, /GMAIL_APP_PASSWORD/);
+  const s = await cl.statsFor(c.slug);
+  assert.equal(s.leads, 1); assert.equal(s.crmFail, 0);
+});
