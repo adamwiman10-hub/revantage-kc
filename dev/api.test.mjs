@@ -843,3 +843,52 @@ test('hidden test clients stay out of Google, and deleting removes everything', 
   assert.equal((await pageFn(new Request(`http://x/c/${c.slug}/`))).status, 404);
   await assert.rejects(cl.deleteClient(c.slug), /not found/);
 });
+
+test('how to reach each lead, fixed company names, and quote requests sent to a customer', async () => {
+  const { reachFor, reachHtml, reachText } = await import('../netlify/lib/reach.mjs');
+  const L = await import('../netlify/lib/leads.mjs');
+  const { buildQuoteLead, buildLeadAlert } = await import('../netlify/lib/emails.mjs');
+  assert.equal(L.companyName('COBALT CONSTRUCTION COMPANY LL'), 'Cobalt Construction Company LLC');
+  assert.equal(L.companyName('KL ELECTRICAL, LLC'), 'KL Electrical, LLC');
+  assert.equal(L.companyName('CLAYTON PROPERTIES GROUP INC'), 'Clayton Properties Group Inc');
+
+  // Raymore: builder company. Owner-builders (private people) are never named.
+  const [ray, owner] = L.raymoreLeads([
+    { attributes: { Project_ID: '1', Description: 'NEW COMMERCIAL', Property: '351 N SUNSET LN', Contractor_Name: 'COBALT CONSTRUCTION COMPANY LL' } },
+    { attributes: { Project_ID: '2', Description: 'NEW RESIDENTIAL', Property: '9 ELM ST', Contractor_Name: 'JOHN SMITH' } }]);
+  assert.equal(ray.company.name, 'Cobalt Construction Company LLC');
+  assert.match(ray.title, /Company LLC$/);
+  let r = reachFor(ray);
+  assert.match(r.buttons[0].url, /google\.com\/search\?q=.*Cobalt/);
+  assert.equal(owner.company, undefined);
+  assert.ok(!JSON.stringify(owner).includes('Smith'));
+  r = reachFor(owner);
+  assert.match(r.parts.map((p) => p[0]).join(''), /aren't public\. Mail a postcard/);
+
+  // Olathe plans: the city planner's work email.
+  const [plan] = L.olathePlanLeads([{ attributes: { CASE_NUM: 'FP26-0026', E_CASE_NAME: '175 Commerce Centre East', E_PLANTYPE: 'Final Plat', E_STATUS: 'In Review', E_APP_DATE: Date.now() - 864e5, E_PLANNER: 'Nathan Jurey', E_JOB_TITLE: 'Planner II', E_EMAIL: 'nwjurey@olatheks.org' } }]);
+  assert.equal(plan.planner.email, 'nwjurey@olatheks.org');
+  r = reachFor(plan);
+  assert.equal(r.buttons[0].url, 'mailto:nwjurey@olatheks.org?subject=Developer%20for%20case%20FP26-0026');
+  assert.match(reachText(plan), /Nathan Jurey/);
+  const [noMail] = L.olathePlanLeads([{ attributes: { CASE_NUM: 'X1', E_CASE_NAME: 'Big Project Name', E_PLANTYPE: 'Rezoning', E_APP_DATE: Date.now(), E_PLANNER: 'Someone', E_EMAIL: 'someone@gmail.com' } }]);
+  assert.equal(noMail.planner.email, '', 'only city addresses are shown');
+
+  // Storms, teardowns, and a city case page that is not a web link.
+  assert.match(reachText({ source: 'Weather Service storm reports', address: 'Olathe, KS', type: 'Hail' }), /Drive the area/);
+  assert.match(reachText({ source: 'KCMO permits', address: '1 Main St, Kansas City, MO', type: 'House being torn down' }), /stop by when the crew is there/);
+  const bad = reachFor({ source: 'Overland Park development plans', title: 'New project: Test', address: 'X, Overland Park, KS', caseUrl: 'javascript:alert(1)' });
+  assert.ok(bad.buttons.every((b) => b.url.startsWith('https://')));
+  assert.ok(!reachHtml({ source: 'x', address: '<b>1 Main</b>', type: 't' }).includes('<b>1 Main'));
+
+  // Lead alerts include it.
+  const alert = buildLeadAlert({ customer: { profile: { business_name: 'Acme' } }, leads: [ray], site: 'https://s', unsub: 'https://s/u' });
+  assert.match(alert.html, /How to reach them/);
+  assert.match(alert.text, /Find their phone and website/);
+
+  // A quote request passed to a customer, with the person's contact details.
+  const q = buildQuoteLead({ customer: { profile: { business_name: 'Acme Concrete' } }, quote: { fields: { name: 'Pat Example', phone: '(913) 555-0142', email: 'pat@example.com', trade: 'concrete', details: 'New driveway', address: 'Olathe' } }, tradeLabel: 'Concrete, asphalt or paving' });
+  assert.match(q.subject, /New customer for Acme Concrete/);
+  assert.match(q.html, /href="tel:9135550142"/);
+  assert.match(q.text, /Email: pat@example.com/);
+});

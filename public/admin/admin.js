@@ -578,6 +578,7 @@ async function leads(pick) {
     <p>${esc(f.details)}</p>
     <p class="small muted">For ${esc({ home: 'their home', business: 'their business', property: 'a property they manage' }[f.who] || f.who || '—')} · ${esc({ soon: 'as soon as possible', month: 'within a month', later: 'next few months', pricing: 'just getting prices' }[f.timeline] || f.timeline || '')}</p>
     <p class="small">${who.length ? `Customers who fit: ${who.map((c) => `<a href="#customer:${encodeURIComponent(c.email)}">${esc(c.name)}</a>`).join(', ')}` : '<span class="muted">No customer in this trade yet. Good reason to sign one up.</span>'}</p>
+    <form class="row small" data-quote-send="${esc(q.id)}" style="margin:6px 0"><label class="sr" for="qs-${esc(q.id)}">Send to which customer</label><select id="qs-${esc(q.id)}" name="email" style="max-width:280px"><option value="">Send their name, phone and email to…</option>${[...who, ...d.customers.filter((c) => !who.includes(c))].map((c) => `<option value="${esc(c.email)}">${esc(c.name)}${who.includes(c) ? ' (fits)' : ''}</option>`).join('')}</select><button class="btn btn-primary btn-sm">Email to customer</button></form>
     ${markBox(q.id)}</li>`; }).join('')}</ul>` : '<p class="muted">No quote requests yet. Share your Get free quotes page on Facebook, Nextdoor and your Google Business Profile.</p>'}
   </section>
   <section class="panel"><div class="row between"><h2>Public-record leads (${items.length})</h2><button class="btn btn-secondary" id="refresh-leads">Update now</button></div>
@@ -588,6 +589,15 @@ async function leads(pick) {
     <label class="sr" for="lq2">Search</label><input id="lq2" type="search" placeholder="Search address or type"><span class="muted small" id="lcount2"></span></div>
     <div class="table-wrap"><table><thead><tr><th>Lead</th><th>Date</th><th>Address</th><th>Fits</th></tr></thead><tbody id="leadrows"></tbody></table></div>
   </section>`;
+  main.querySelectorAll('[data-quote-send]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = f.email.value, label = f.email.selectedOptions[0]?.textContent.replace(/ \(fits\)$/, '');
+    if (!email) return toast('Choose a customer first.', true);
+    if (!confirm(`Email this person's name, phone, email and job details to ${label}?`)) return;
+    const btn = f.querySelector('button'); btn.disabled = true;
+    try { await api('quote-send', { method: 'POST', body: { id: f.dataset.quoteSend, email } }); toast(`Sent to ${label}.`); leads(); }
+    catch (err) { toast(err.message, true); btn.disabled = false; }
+  }));
   $('#lm-form').addEventListener('submit', (e) => { e.preventDefault(); if (!$('#lm-cust').value) return toast('Choose a customer first.', true); leadMatches($('#lm-cust').value); });
   if (pick) leadMatches(pick);
   const draw = () => {

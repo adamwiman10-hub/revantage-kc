@@ -11,7 +11,7 @@ const FORMS = {
   'weekly-signup':      { to: '/weekly-thanks.html', label: 'Weekly jobs email signup', required: ['email'] },
   'quote-request':      { to: '/quote-thanks.html', label: 'Quote request', required: ['trade', 'details', 'address', 'name', 'phone', 'email', 'consent'] },
 };
-const TRADES = { concrete: 'Concrete, asphalt or paving', construction: 'Remodel, repair or building work', roofing: 'Roofing', electrical: 'Electrical', hvac: 'Plumbing, heating or cooling', excavation: 'Excavation, grading or utility lines', masonry: 'Masonry or brick', landscaping: 'Landscaping, mowing or snow removal', fence: 'Fencing or gates', cleaning: 'Cleaning or janitorial', pest: 'Pest control', it: 'Computers, network or IT', security: 'Security', waste: 'Trash hauling or dumpster', other: 'Something else' };
+export const TRADES = { concrete: 'Concrete, asphalt or paving', construction: 'Remodel, repair or building work', roofing: 'Roofing', electrical: 'Electrical', hvac: 'Plumbing, heating or cooling', excavation: 'Excavation, grading or utility lines', masonry: 'Masonry or brick', landscaping: 'Landscaping, mowing or snow removal', fence: 'Fencing or gates', cleaning: 'Cleaning or janitorial', pest: 'Pest control', it: 'Computers, network or IT', security: 'Security', waste: 'Trash hauling or dumpster', other: 'Something else' };
 const NAMES = { trade: 'What you need done', details: 'Job description', address: 'Job address or city', consent: 'Permission to share your request', contact_name: 'Your name', business_name: 'Business name', email: 'Email', industry: 'Main industry', services: 'What your business does', city: 'Business city', state: 'State', name: 'Your name', subject: 'Subject', message: 'Message' };
 
 export default async (req) => {

@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { esc } from './core.mjs';
 import { INDUSTRY_LABELS } from './match.mjs';
+import { reachHtml, reachText } from './reach.mjs';
 
 const C = { ink: '#0f172a', text: '#334155', muted: '#64748b', line: '#e2e8f0', accent: '#0369a1', soft: '#f0f9ff' };
 const KC_STATES = new Set(['MO', 'KS']);
@@ -97,13 +98,35 @@ export function buildLeadAlert({ customer, leads, site, unsub, address = '' }) {
 <p style="margin:2px 0 0;font-weight:bold;color:${C.ink}">${esc(l.title)}</p>
 ${l.address ? `<p style="margin:2px 0 0;font-size:14px"><a href="${esc(map(l.address))}" style="color:${C.text}">${esc(l.address)}</a></p>` : ''}
 ${l.tip ? `<p style="margin:6px 0 0;font-size:14px;line-height:1.45">${esc(l.tip)}</p>` : ''}
-<p style="margin:4px 0 0;font-size:12px;color:${C.muted}">${esc(l.source)}${l.date ? ` · ${day(l.date)}` : ''}${l.url ? ` · <a href="${esc(l.url)}" style="color:${C.muted}">Public record</a>` : ''}</p></div>`).join('');
+${reachHtml(l, C)}
+<p style="margin:6px 0 0;font-size:12px;color:${C.muted}">${esc(l.source)}${l.date ? ` · ${day(l.date)}` : ''}${l.url ? ` · <a href="${esc(l.url)}" style="color:${C.muted}">Public record</a>` : ''}</p></div>`).join('');
   const subject = `${leads.length} new early job lead${leads.length === 1 ? '' : 's'} for ${biz}`;
   const html = shell(`New job leads for ${biz}`, `<p style="margin:0 0 8px;line-height:1.5">These are early job leads from Kansas City area public records since my last email: properties that will likely need your kind of work soon. They are not posted jobs, so nobody is taking bids yet. Reach out first, before the owner starts looking. <b>Likely need</b> means the owner was ordered to fix something or a problem was reported. <b>Possible need</b> means something new is happening there that usually leads to hiring.</p>${items}
 <p style="margin:16px 0 0;font-size:14px"><a href="${site}/my.html" style="color:${C.accent}">See all your leads and contracts</a></p>
 <p style="margin:12px 0 0;font-size:14px">– ${esc(process.env.SENDER_NAME || 'Adam')}, Revantage KC</p>`,
   footerHtml({ why: 'You get these lead alerts with your Revantage KC plan.', unsub, address }));
-  const text = [`New job leads for ${biz}`, '', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}: ${l.title}${l.address ? `, ${l.address}` : ''}\n  ${l.tip || ''}`), '',
+  const text = [`New job leads for ${biz}`, '', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}: ${l.title}${l.address ? `, ${l.address}` : ''}\n  ${l.tip || ''}\n  ${reachText(l)}`), '',
     `All your leads: ${site}/my.html`, '', footerText({ why: 'Lead alerts come with your Revantage KC plan.', unsub, address })].join('\n');
   return { subject, html, text };
 }
+
+/* A person who asked for quotes on the Get free quotes page, passed to one
+   customer. They agreed to have their request shared with local contractors. */
+const WHO = { home: 'Their home', business: 'Their business', property: 'A property they manage' };
+const WHEN = { soon: 'As soon as possible', month: 'Within a month', later: 'In the next few months', pricing: 'Just getting prices' };
+export function buildQuoteLead({ customer, quote, tradeLabel = '' }) {
+  const f = quote.fields || {};
+  const biz = customer.profile?.business_name || 'your business';
+  const first = String(f.name || '').trim().split(/\s+/)[0] || 'them';
+  const telNum = String(f.phone || '').replace(/[^\d+]/g, '');
+  const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', tradeLabel || f.trade], ['Job', f.details], ['Where', f.address], ['For', WHO[f.who] || f.who], ['When', WHEN[f.timeline] || f.timeline]].filter(([, v]) => v);
+  const subject = `New customer for ${biz}: ${tradeLabel || 'quote request'} in ${f.address || 'the KC area'}`.slice(0, 150);
+  const html = shell(`Someone wants a quote`, `<p style="margin:0 0 10px;line-height:1.5">This person asked on our website for quotes from local contractors and agreed to be contacted. Call them soon: most people hire whoever gets back first.</p>
+<div style="border:2px solid #16a34a;border-radius:10px;padding:12px 14px">
+<table cellpadding="0" cellspacing="0" style="font-size:15px;border-collapse:collapse;width:100%">${rows.map(([k, v]) => `<tr><td style="padding:6px 12px 6px 0;color:${C.muted};vertical-align:top;width:90px">${esc(k)}</td><td style="padding:6px 0">${k === 'Phone' ? `<a href="tel:${esc(telNum)}" style="color:${C.accent};font-weight:bold">${esc(v)}</a>` : k === 'Email' ? `<a href="mailto:${esc(v)}" style="color:${C.accent}">${esc(v)}</a>` : esc(v)}</td></tr>`).join('')}</table>
+<p style="margin:12px 0 0">${telNum ? `<a href="tel:${esc(telNum)}" style="display:inline-block;margin:0 6px 6px 0;padding:9px 14px;border-radius:8px;background:${C.accent};color:#ffffff;text-decoration:none;font-weight:bold">Call ${esc(first)}</a>` : ''}${f.email ? `<a href="mailto:${esc(f.email)}" style="display:inline-block;margin:0 6px 6px 0;padding:9px 14px;border-radius:8px;border:1px solid ${C.accent};color:${C.accent};text-decoration:none;font-weight:bold">Email ${esc(first)}</a>` : ''}</p></div>
+<p style="margin:14px 0 0;font-size:14px">Let me know how it goes. – ${esc(process.env.SENDER_NAME || 'Adam')}, Revantage KC</p>`, '');
+  const text = [`Someone wants a quote`, '', 'This person asked on our website for quotes from local contractors and agreed to be contacted. Call them soon.', '', ...rows.map(([k, v]) => `${k}: ${v}`), '', `– ${process.env.SENDER_NAME || 'Adam'}, Revantage KC`].join('\n');
+  return { subject, html, text };
+}
+

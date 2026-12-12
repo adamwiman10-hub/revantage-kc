@@ -197,6 +197,7 @@ export function opDevLeads(features, now = Date.now()) {
       detail: [a.Application_Type, a.Hearing_Type && `${a.Hearing_Status || ''} at ${a.Hearing_Type}`.trim(),
         a.Key_Date > now && `hearing ${new Date(a.Key_Date).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' })}`].filter(Boolean).join(' · '),
       url: a.More_Info || 'https://www.opkansas.org/city-services/planning-development/development-review-process/',
+      ...(a.More_Info ? { caseUrl: a.More_Info } : {}),
     });
   }
   return out;
@@ -276,6 +277,9 @@ export function olathePlanLeads(features, now = Date.now()) {
     const label = name.includes(':') ? name.split(':').slice(1).join(':').trim() || name : name;
     out.push({
       id: `olplan-${a.CASE_NUM}`, source: 'Olathe development plans',
+      // The city lists the planner handling the case (a city employee's work
+      // contact). They can say who the developer is.
+      ...(a.E_PLANNER && (a.E_EMAIL || a.E_PHONE) ? { planner: { name: String(a.E_PLANNER).trim().slice(0, 80), title: String(a.E_JOB_TITLE || '').trim().slice(0, 60), email: /@olatheks\.org$/i.test(String(a.E_EMAIL || '').trim()) ? String(a.E_EMAIL).trim().toLowerCase() : '', phone: String(a.E_PHONE || '').trim().slice(0, 20), office: 'Olathe Planning' } } : {}),
       type: plat ? 'New subdivision planned' : 'New project planned',
       trades: plat ? ['excavation', 'concrete', 'landscaping', 'construction', 'electrical', 'hvac', 'roofing']
         : ['construction', 'concrete', 'excavation', 'electrical', 'hvac', 'roofing', 'masonry', 'landscaping', 'cleaning', 'it', 'security', 'cabinets'],
@@ -302,6 +306,13 @@ const RAYMORE_RULES = [
   [/COMMERCIAL ADDITION/i, 'Commercial remodel', ['construction', 'electrical', 'hvac', 'cleaning', 'it', 'security', 'cabinets'], 'A commercial space is being added on to or remodeled.'],
 ];
 const COMPANY = /\b(inc|llc|l\.l\.c|co|corp|company|homes?|builders?|building|construction|contracting|contractors?|remodel(ing)?|roofing|plumbing|electric(al)?|heating|air|hvac|mechanical|services?|group|enterprises?|development|design|exteriors?|restoration|pools?|things|solutions)\b/i;
+// Company names from city records: proper capitals for LLC, Inc and the
+// like, and the city's 30-letter cut-off ("COMPANY LL") put back to LLC.
+export const companyName = (s) => titleCase(String(s || '').trim().replace(/\s+/g, ' '))
+  .replace(/\b(L\.?L\.?C\.?|Llc)$/i, 'LLC').replace(/\b(Ll|L\.?L)$/i, 'LLC').replace(/\bLlc\b/g, 'LLC').replace(/\b(Llp|Pllc|Hvac|Kc|Usa)\b/g, (w) => w.toUpperCase())
+  .replace(/\b([B-DF-HJ-NP-TV-Z][b-df-hj-np-tv-z]{1,2})\b/g, (w) => /^(Mr|Ms|Mrs|Dr|St)$/.test(w) ? w : w.toUpperCase()) // initials like KL, JRB
+  .replace(/,\s*$/, '');
+
 export function raymoreLeads(features) {
   const seen = new Set();
   const out = [];
@@ -313,14 +324,15 @@ export function raymoreLeads(features) {
     const [, type, trades, tip] = rule;
     // Only name the builder when it is a company; owner-builders are private people.
     const name = String(a.Contractor_Name || a.Name || '').trim();
-    const builder = COMPANY.test(name) ? name : '';
+    const builder = COMPANY.test(name) ? companyName(name) : '';
     out.push({
       id: `ray-${a.Project_ID}`, source: 'Raymore permits', type, trades,
-      tip: builder ? `${tip} The builder on the permit is ${titleCase(builder)}.` : tip,
-      title: builder ? `${type}: ${titleCase(builder)}` : type,
+      tip: builder ? `${tip} The builder on the permit is ${builder}.` : tip,
+      title: builder ? `${type}: ${builder}` : type,
+      ...(builder ? { company: { name: builder, role: 'builder', area: 'Raymore, MO' } } : {}),
       address: `${titleCase(addr)}, Raymore, MO`,
       date: a.Issued_Date ? new Date(a.Issued_Date).toISOString() : null, ref: `Permit ${a.Project_ID}`,
-      detail: [titleCase(a.Description || ''), a.Square_Footage && Number(a.Square_Footage) > 0 && `${a.Square_Footage} sq ft`, builder && `builder ${titleCase(builder)}`].filter(Boolean).join(' · '),
+      detail: [titleCase(a.Description || ''), a.Square_Footage && Number(a.Square_Footage) > 0 && `${a.Square_Footage} sq ft`, builder && `builder ${builder}`].filter(Boolean).join(' · '),
       url: 'https://www.raymore.com/',
     });
   }
@@ -445,7 +457,7 @@ export async function refreshLeads() {
     orderByFields: 'ISSUEDATE DESC', resultRecordCount: '1000',
   })));
   const olPlan = await run('olplan', 'Olathe development plans', async () => olathePlanLeads(await arcgis(`${OLATHE_BASE}/9/query`, {
-    where: '1=1', outFields: 'CASE_NUM,CASE_NAME,E_CASE_NAME,E_PLANTYPE,E_STATUS,E_DESC,E_APP_DATE',
+    where: '1=1', outFields: 'CASE_NUM,CASE_NAME,E_CASE_NAME,E_PLANTYPE,E_STATUS,E_DESC,E_APP_DATE,E_PLANNER,E_JOB_TITLE,E_PHONE,E_EMAIL',
     orderByFields: 'E_APP_DATE DESC', resultRecordCount: '300',
   })));
   const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op, 'KCMO dangerous buildings': danger,

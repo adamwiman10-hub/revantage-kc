@@ -1,0 +1,68 @@
+// "How to reach them" for a private lead: the most direct contact the public
+// record allows. Builders and developers are businesses, so we point to them.
+// Homeowners' phone numbers and emails are not public, and we don't look them
+// up, so for those the advice is a postcard or a visit.
+import { esc } from './core.mjs';
+
+const google = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+const maps = (a) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
+const cityOf = (addr) => (String(addr || '').match(/,\s*([^,]+),\s*(MO|KS)\b/) || [])[1] || 'Kansas City';
+const stateOf = (addr) => (String(addr || '').match(/\b(MO|KS)\b/) || [])[1] || '';
+const projectName = (l) => String(l.title || '').replace(/^New (subdivision|project)(: )?/i, '').trim();
+
+// Returns { parts: [[text, bold?]...], buttons: [{ label, url, primary }] }.
+export function reachFor(l) {
+  const where = [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(' ');
+  if (l.company?.name) {
+    const c = l.company;
+    return {
+      parts: [[`Contact the ${c.role || 'builder'}: `], [c.name, true], ['. Ask for the construction or purchasing manager and offer your work on this job.']],
+      buttons: [{ label: 'Find their phone and website', url: google(`"${c.name}" ${c.area || where} phone`), primary: true }],
+    };
+  }
+  if (l.planner) {
+    const p = l.planner;
+    const how = [p.email, p.phone].filter(Boolean).join(', ');
+    const subject = `Developer for case ${l.ref || projectName(l)}`;
+    return {
+      parts: [['The city planner on this case is '], [p.name, true], [` (${[p.office, how].filter(Boolean).join(', ')}). Ask who the developer is for case ${l.ref || 'this project'}, then contact them before building starts.`]],
+      buttons: [
+        ...(p.email ? [{ label: 'Email the planner', url: `mailto:${p.email}?subject=${encodeURIComponent(subject)}`, primary: true }] : []),
+        ...(projectName(l) ? [{ label: 'Find the developer', url: google(`"${projectName(l)}" ${where} developer`) }] : []),
+      ],
+    };
+  }
+  if (/development plans/i.test(l.source || '')) {
+    return {
+      parts: [["The city's case page shows the plans and usually names the developer or their engineer. "], ['Contact the developer', true], [' before construction starts.']],
+      buttons: [
+        ...(/^https?:\/\//i.test(l.caseUrl || '') ? [{ label: "Open the city's case page", url: l.caseUrl, primary: true }] : []),
+        ...(projectName(l) ? [{ label: 'Find the developer', url: google(`"${projectName(l)}" ${where} developer`), primary: !/^https?:\/\//i.test(l.caseUrl || '') }] : []),
+      ],
+    };
+  }
+  if (/storm|weather/i.test(l.source || '')) {
+    return {
+      parts: [['Storm reports name a town, not a house. '], ['Drive the area', true], [' to spot damage, knock on doors, and post an offer in that town\'s local Facebook and Nextdoor groups.']],
+      buttons: [{ label: 'Open the area in Google Maps', url: maps(l.address) }],
+    };
+  }
+  const demo = /torn down|demolition/i.test(l.type || '');
+  return {
+    parts: [["The owner's phone and email aren't public. "], ['Mail a postcard', true], [' to this address or '], [demo ? 'stop by when the crew is there' : 'leave a door hanger', true], [demo ? " and ask who's building next." : '.']],
+    buttons: [{ label: 'Open in Google Maps', url: maps(l.address) }],
+  };
+}
+
+const C0 = { accent: '#0369a1', ink: '#0f172a' };
+export function reachHtml(l, C = C0) {
+  const r = reachFor(l);
+  const accent = C.accent || C0.accent;
+  return `<div style="margin:10px 0 0;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 12px;font-size:14px;line-height:1.45">
+<span style="display:block;font-size:11px;font-weight:800;letter-spacing:.04em;color:${accent};text-transform:uppercase;margin:0 0 3px">How to reach them</span>${r.parts.map(([t, b]) => b ? `<strong style="color:#0c4a6e">${esc(t)}</strong>` : esc(t)).join('')}
+${r.buttons.length ? `<div style="margin:8px 0 0">${r.buttons.map((x) => `<a href="${esc(x.url)}" style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;border-radius:7px;font-size:13px;font-weight:700;text-decoration:none;${x.primary ? `background:${accent};color:#ffffff` : `background:#ffffff;color:${accent};border:1px solid ${accent}`}">${esc(x.label)}</a>`).join('')}</div>` : ''}</div>`;
+}
+export function reachText(l) {
+  const r = reachFor(l);
+  return `How to reach them: ${r.parts.map(([t]) => t).join('')}${r.buttons.length ? ` ${r.buttons.map((x) => `${x.label}: ${x.url}`).join(' | ')}` : ''}`;
+}

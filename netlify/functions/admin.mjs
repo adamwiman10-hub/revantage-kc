@@ -9,7 +9,7 @@ import { refreshLeads } from '../lib/leads.mjs';
 import { parseBidText } from '../lib/parsebid.mjs';
 import { buildReport } from '../lib/report.mjs';
 import { canSendGmail, sendGmail, gmailUser, saveGmailDraft } from '../lib/mailer.mjs';
-import { openJobs, buildWeekly, unsubUrl } from '../lib/emails.mjs';
+import { openJobs, buildWeekly, unsubUrl, buildQuoteLead } from '../lib/emails.mjs';
 import { runLeadAlerts, pendingFor, sendLeadAlert } from '../lib/alerts.mjs';
 import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
@@ -193,6 +193,23 @@ export default async (req) => {
       const name = c.profile?.business_name || c.email;
       for (const l of leads) await store.set(`leadmark:${l.id}`, { id: l.id, sentTo: name, note: 'Emailed from Find matches', at: r.at });
       return json({ ok: true, count: leads.length, ...r });
+    }
+    if (route === 'quote-send' && m === 'POST') {
+      const b = await body(req);
+      const c = await store.get(`cust:${normEmail(b.email)}`);
+      const q = await store.get(`sub:${String(b.id || '').slice(0, 80)}`);
+      if (!c || !q || q.kind !== 'quote-request') return json({ error: 'Not found' }, 404);
+      if (!canSendGmail()) return json({ error: 'Email sending is not set up (GMAIL_APP_PASSWORD).' }, 400);
+      const { TRADES } = await import('./submit.mjs');
+      const mail = buildQuoteLead({ customer: c, quote: q, tradeLabel: TRADES[q.fields?.trade] || '' });
+      await sendGmail({ to: c.email, subject: mail.subject, html: mail.html, text: mail.text, ...(validEmail(q.fields?.email || '') ? { replyTo: q.fields.email } : {}) });
+      const name = c.profile?.business_name || c.email;
+      const prev = await store.get(`leadmark:${q.id}`);
+      const sentTo = [...new Set([...String(prev?.sentTo || '').split(', ').filter(Boolean), name])].join(', ');
+      const mark = { id: q.id, sentTo, note: 'Emailed with contact details', at: new Date().toISOString() };
+      await store.set(`leadmark:${q.id}`, mark);
+      await upsertCustomer(c.email, { event: `Quote request sent: ${TRADES[q.fields?.trade] || 'job'} in ${q.fields?.address || ''}` });
+      return json({ ok: true, mark });
     }
     if (route === 'lead-mark' && m === 'POST') {
       const b = await body(req);
