@@ -20,18 +20,18 @@ The shared client funnel is already built. Reuse it; do not copy files per clien
 - `netlify/lib/clients.mjs`: the landing page template (`renderClientPage`), lead capture (`captureLead`), CRM forwarding with a 10-second timeout and one retry, failed-lead saving, and daily numbers (`clientstat:{slug}:{day}`).
 - `netlify/functions/client-page.mjs`: serves `/c/{slug}/`, `/c/{slug}/thanks` and the client's private numbers page `/c/{slug}/dashboard?key=...`.
 - `netlify/functions/client-lead.mjs`: `/api/client-lead`. Takes the page's form post or JSON. Hidden fields `client_id`, `source`, `timestamp`; honeypot and a 30-an-hour limit.
-- Admin → Clients (`#clients`, `#client:{slug}`): add or edit a client, see numbers and leads, send a test lead, resend leads the CRM missed.
+- Admin → Customers: one **Add customer** form holds the profile and the **Lead page** section (niche, target city, client email, optional CRM webhook, trust badges, Hidden test). Saving makes or updates `client:{slug}` and links it with `clientSlug` on `cust:{email}`. The customer page shows the lead page numbers and leads, a test-lead button and a resend button. Unticking Lead page pauses it; deleting the customer deletes the page. Old `#client:{slug}` links redirect to the customer.
 - Each client is one blob, `client:{slug}`, made with `saveClient()`. Its slug comes from `slugify(name)` (LLC, Inc and Co are dropped).
 
 Steps:
 
 1. **Create the client**
-   - Save the client with `saveClient({ name, city, state, niche, phone, webhook, services, badges, areas, headline, intro, isNew: true })`. The easiest way is Admin → Clients → Add a client; to do it from code, run a short script against the production store only if the user asks.
+   - Save the client with `saveClient({ name, city, state, niche, phone, webhook, services, badges, areas, headline, intro, isNew: true })`. The easiest way is Admin → Customers → Add customer, with Lead page ticked; to do it from code, run a short script against the production store only if the user asks.
    - Use only details the client confirmed for services, badges, phone and areas. Never make up reviews, ratings, licenses or years in business. Ask for anything missing.
    - If the client needs something the shared template can't do, change `renderClientPage` for everyone rather than copying it.
 
 2. **Check the lead path**
-   - From Admin → Clients → the client, press **Send a test lead to their CRM** and confirm their CRM received it.
+   - From Admin → Customers → the customer, press **Send a test lead to their CRM** and confirm their CRM received it.
    - Each lead is also emailed to the client's email (from `GMAIL_USER`, reply goes to the lead) and a copy to the owner. Set the client email in the client form.
    - Texting leads is not built. If the client wants it, it needs a Twilio account with keys in Netlify; add it to `captureLead` and only text people who ticked the text box.
 
@@ -41,5 +41,5 @@ Steps:
 
 4. **Output**
    - The live page: `https://revantagekc.netlify.app/c/{slug}/`
-   - Their private numbers page link (from Admin → Clients → the client; send it only to the client)
+   - Their private numbers page link (from Admin → Customers → the customer; send it only to the client)
    - The test `curl` command shown on that same admin page

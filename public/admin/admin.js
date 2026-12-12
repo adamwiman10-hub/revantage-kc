@@ -51,11 +51,11 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients };
+const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg, extra] = h.split(':');
-  for (const a of document.querySelectorAll('[data-nav]')) a.toggleAttribute('aria-current', a.dataset.nav === (name === 'customer' ? 'customers' : name === 'client' ? 'clients' : name));
+  for (const a of document.querySelectorAll('[data-nav]')) a.toggleAttribute('aria-current', a.dataset.nav === (['customer', 'client', 'clients'].includes(name) ? 'customers' : name));
   $('#side-nav').classList.remove('open');
   main.innerHTML = '<p class="muted">Loading…</p>';
   try { if (name === 'customer') await customer(arg, extra); else if (name === 'client') await clientView(arg); else await (views[name] || today)(arg); }
@@ -179,16 +179,17 @@ async function inbox() {
 
 /* ---------- Customers ---------- */
 async function customers() {
-  const { rows } = await api('customers');
+  const { rows, unlinked = [] } = await api('customers');
   main.innerHTML = `
-  <div class="page-head"><h1>Customers</h1><button class="btn btn-primary btn-sm" id="add">Add a customer by hand</button></div>
+  <div class="page-head"><h1>Customers</h1><button class="btn btn-primary btn-sm" id="add">Add customer</button></div>
   <div class="filters-bar"><label class="sr" for="q">Search customers</label><input id="q" type="search" placeholder="Search by name, business or email"></div>
-  <div class="table-wrap"><table><thead><tr><th>Business</th><th>Status</th><th>Plan</th><th>Last report</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>`;
+  <div class="table-wrap"><table><thead><tr><th>Business</th><th>Status</th><th>Plan</th><th>Lead page</th><th>Last report</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+  ${unlinked.length ? `<section class="panel" style="margin-top:18px"><h2>Older lead pages without a customer</h2><p class="hint">Made before Customers and Clients were merged.</p><ul class="plain">${unlinked.map((u) => `<li><a href="#client:${esc(u.slug)}">${esc(u.name)}</a> <span class="small muted">${esc(u.niche)} · ${esc(u.city)}${u.hidden ? ' · hidden test' : ''}${u.active ? '' : ' · paused'}</span></li>`).join('')}</ul></section>` : ''}`;
   const draw = () => {
     const q = $('#q').value.toLowerCase();
     const list = rows.filter((c) => !q || `${c.email} ${c.profile.business_name || ''} ${c.profile.contact_name || ''}`.toLowerCase().includes(q));
-    $('#rows').innerHTML = list.length ? list.map((c) => `<tr><td><strong>${esc(c.profile.business_name || '—')}</strong><br><span class="muted small">${esc(c.profile.contact_name || '')} ${esc(c.email)}</span></td><td>${statusChip(c.status)}${c.due.due ? ' <span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? ' <span class="chip chip-neutral">Cancels at period end</span>' : ''}</td><td>${esc(PLAN[c.plan] || '—')}</td><td>${esc(ago(c.lastReportAt))}</td><td><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Open</a></td></tr>`).join('')
-      : `<tr><td colspan="5">${rows.length ? 'No customers match that search.' : 'No customers yet. They appear when someone requests a free search, fills in a profile or pays.'}</td></tr>`;
+    $('#rows').innerHTML = list.length ? list.map((c) => `<tr><td><strong>${esc(c.profile.business_name || '—')}</strong><br><span class="muted small">${esc(c.profile.contact_name || '')} ${esc(c.email)}</span></td><td>${statusChip(c.status)}${c.due.due ? ' <span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? ' <span class="chip chip-neutral">Cancels at period end</span>' : ''}</td><td>${esc(PLAN[c.plan] || '—')}</td><td>${c.leadPage ? `${c.leadPage.active ? (c.leadPage.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : '<span class="chip chip-good">Live</span>') : '<span class="chip chip-neutral">Paused</span>'} <span class="small muted">${c.leadPage.leads} lead${c.leadPage.leads === 1 ? '' : 's'}</span>` : '<span class="muted">—</span>'}</td><td>${esc(ago(c.lastReportAt))}</td><td><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Open</a></td></tr>`).join('')
+      : `<tr><td colspan="6">${rows.length ? 'No customers match that search.' : 'No customers yet. They appear when someone requests a free search, fills in a profile or pays.'}</td></tr>`;
   };
   $('#q').addEventListener('input', draw); draw();
   $('#add').addEventListener('click', () => profileForm(null));
@@ -196,12 +197,16 @@ async function customers() {
 
 /* ---------- One customer ---------- */
 async function customer(email, mode) {
-  const { customer: c, reports } = await api('customer?email=' + encodeURIComponent(email));
+  const { customer: c, reports, leadPage: lp } = await api('customer?email=' + encodeURIComponent(email));
   const p = c.profile || {};
   main.innerHTML = `
   <p><a href="#customers">← All customers</a></p>
   <div class="page-head"><div><h1>${esc(p.business_name || c.email)}</h1><p class="row">${statusChip(c.status)} <span class="chip">${esc(PLAN[c.plan] || 'No plan')}</span>${c.due.due ? '<span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? `<span class="chip chip-neutral">Cancels ${esc(fmt(c.periodEnd))}</span>` : ''}</p></div>
   <div class="row"><a class="btn btn-secondary btn-sm" href="mailto:${esc(c.email)}">Email ${esc(p.contact_name ? p.contact_name.split(' ')[0] : 'them')}</a><a class="btn btn-secondary btn-sm" href="#leads:${encodeURIComponent(c.email)}">Private job matches</a><button class="btn btn-secondary btn-sm" id="edit">Edit profile and plan</button></div></div>
+  ${lp ? `<section class="panel" id="lead-page"><div class="row between"><h2 style="margin:0">Lead page ${lp.client.active ? (lp.client.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : '<span class="chip chip-good">Live</span>') : '<span class="chip chip-neutral">Paused</span>'}</h2><div class="row"><a class="btn btn-secondary btn-sm" href="${esc(lp.page)}" target="_blank" rel="noopener">Open their page</a><button class="btn btn-secondary btn-sm" id="lp-edit">Change lead page</button></div></div>
+    <p class="small muted" style="margin:4px 0 12px">${esc(lp.client.niche)} in ${esc(lp.client.city)}, ${esc(lp.client.state)} · leads emailed to ${esc(lp.client.email || 'nobody yet')}${lp.client.webhook ? ' and sent to their CRM' : ''}</p>
+    ${leadPageBody(lp)}</section>`
+    : `<p class="hint">No lead page yet. To make one, press <strong>Edit profile and plan</strong> and tick <strong>Lead page</strong>.</p>`}
   <div class="two-col">
     <section>
       <div class="row between"><h2>Matches</h2><button class="btn btn-primary" id="find">Find matches now</button></div>
@@ -227,7 +232,8 @@ async function customer(email, mode) {
       <section class="panel"><h2>History</h2><ul class="plain small">${(c.history || []).slice().reverse().map((h) => `<li><span class="muted">${esc(fmt(h.at, true))}</span> ${esc(h.text)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ul></section>
     </aside>
   </div>`;
-  $('#edit').addEventListener('click', () => profileForm(c));
+  $('#edit').addEventListener('click', () => profileForm(c, lp));
+  if (lp) { $('#lp-edit').addEventListener('click', () => profileForm(c, lp, true)); wireLeadPage(lp, () => customer(email)); }
   $('#find').addEventListener('click', () => findMatches(c));
   // From Today's "Review and send": matches are scored and the report is built straight away.
   if (mode === 'review') { await findMatches(c, true); $('#rep-h')?.scrollIntoView({ block: 'start' }); }
@@ -327,8 +333,10 @@ async function buildReport(c, ids, intro, titles, notes, shareToken) {
   });
 }
 
-function profileForm(c) {
+function profileForm(c, lp, jump) {
   const p = c?.profile || {};
+  const L = lp?.client || {};
+  const lpOn = lp ? L.active !== false : !c;
   const certs = new Set([].concat(p.certifications || []));
   const opt = (obj, cur, blank) => `${blank ? `<option value="">${esc(blank)}</option>` : ''}${Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(v)}</option>`).join('')}`;
   const f = (k, label, extra = '') => `<div class="field"><label for="pf-${k}">${esc(label)}</label><input id="pf-${k}" name="${k}" value="${esc(p[k] || '')}" ${extra}></div>`;
@@ -352,6 +360,18 @@ function profileForm(c) {
     <fieldset><legend>Qualifications</legend><div class="check-grid">${Object.entries(CERTS).map(([k, v]) => `<label class="check"><input type="checkbox" name="certifications" value="${k}" ${certs.has(k) ? 'checked' : ''}><span>${esc(v)}</span></label>`).join('')}</div>
       <div class="grid-2">${f('pref_min', 'Smallest contract ($)', 'inputmode="numeric"')}${f('pref_max', 'Largest contract ($)', 'inputmode="numeric"')}${f('insurance_amount', 'Liability coverage ($)', 'inputmode="numeric"')}${f('bonding_capacity', 'Bonding capacity ($)', 'inputmode="numeric"')}
       <div class="field"><label for="pf-experience">Government experience</label><select id="pf-experience" name="experience">${opt({ none: 'None yet', sub: 'As a subcontractor', some: 'A few contracts', extensive: 'Many contracts' }, p.experience, 'Not given')}</select></div></div></fieldset>
+    <fieldset id="lp-set"><legend>Lead page</legend>
+      <label class="check"><input type="checkbox" name="leadOn" id="pf-leadOn" value="1" ${lpOn ? 'checked' : ''}><span><strong>Make a lead page for this customer</strong> — a page that collects job requests from homeowners, plus a private numbers page for the customer</span></label>
+      <div id="lp-fields"><div class="grid-2">
+        <div class="field"><label for="pf-lpniche">Niche</label><input id="pf-lpniche" name="lpNiche" value="${esc(L.niche || '')}" placeholder="roofing"><span class="hint">Leave empty to use their main industry.</span></div>
+        <div class="field"><label for="pf-lpcity">Target city</label><input id="pf-lpcity" name="lpCity" value="${esc(L.city || '')}" placeholder="Same as their city"></div>
+        <div class="field"><label for="pf-lpemail">Send leads to (client email)</label><input id="pf-lpemail" name="lpEmail" type="email" value="${esc(L.email || '')}" placeholder="Same as their account email"></div>
+        <div class="field"><label for="pf-lpwebhook">CRM webhook URL <span class="opt">optional</span></label><input id="pf-lpwebhook" name="lpWebhook" type="url" value="${esc(L.webhook || '')}" placeholder="https://"></div>
+      </div>
+      <div class="field"><label for="pf-lpbadges">Trust badges <span class="opt">one per line, only things they confirmed</span></label><textarea id="pf-lpbadges" name="lpBadges" rows="2" placeholder="Licensed and insured">${esc([].concat(L.badges || []).join('\n'))}</textarea></div>
+      <label class="check"><input type="checkbox" name="lpHidden" value="1" ${L.hidden ? 'checked' : ''}><span><strong>Hidden test</strong> — search engines won't list the page. Use this for tests.</span></label>
+      ${lp ? `<p class="hint">Their page: <a href="${esc(lp.page)}" target="_blank" rel="noopener">${esc(lp.page)}</a>. Unticking the box above pauses the page.</p>` : ''}</div>
+    </fieldset>
     <fieldset><legend>Team</legend><div class="field"><label for="pf-team">Team members who also get reports <span class="opt">Enterprise plan, up to 10 emails separated by commas</span></label><textarea id="pf-team" name="team" rows="2" placeholder="jen@example.com, tom@example.com">${esc(p.team || '')}</textarea></div></fieldset>
     <fieldset><legend>Notes</legend><div class="field"><label for="pf-notes">Their notes</label><textarea id="pf-notes" name="notes" rows="2">${esc(p.notes || '')}</textarea></div>
       <div class="field"><label for="pf-admin">Your private notes</label><textarea id="pf-admin" name="adminNotes" rows="3">${esc(c?.adminNotes || '')}</textarea></div></fieldset>
@@ -366,10 +386,14 @@ function profileForm(c) {
     profile.nationwide = fd.get('nationwide') ? '1' : '';
     profile.certifications = fd.getAll('certifications');
     try {
-      const r = await api('customer', { method: 'POST', body: { email: fd.get('email'), isNew: !c, plan: fd.get('plan'), status: fd.get('status'), adminNotes: fd.get('adminNotes'), profile } });
+      const leadPage = { on: !!fd.get('leadOn'), niche: fd.get('lpNiche') || '', city: fd.get('lpCity') || '', email: fd.get('lpEmail') || '', webhook: fd.get('lpWebhook') || '', badges: fd.get('lpBadges') || '', hidden: !!fd.get('lpHidden') };
+      const r = await api('customer', { method: 'POST', body: { email: fd.get('email'), isNew: !c, plan: fd.get('plan'), status: fd.get('status'), adminNotes: fd.get('adminNotes'), profile, leadPage } });
       toast('Saved.'); location.hash = 'customer:' + encodeURIComponent(r.customer.email); if (c) customer(c.email);
     } catch (err) { toast(err.message, true); }
   });
+  const syncLp = () => { $('#lp-fields').hidden = !$('#pf-leadOn').checked; };
+  $('#pf-leadOn').addEventListener('change', syncLp); syncLp();
+  if (jump) $('#lp-set').scrollIntoView();
   $('#del')?.addEventListener('click', async () => {
     if ($('#del').dataset.sure !== '1') { $('#del').dataset.sure = '1'; $('#del').textContent = 'Press again to delete for good'; return; }
     try { await api('customer?email=' + encodeURIComponent(c.email), { method: 'DELETE' }); toast('Customer deleted.'); location.hash = 'customers'; } catch (err) { toast(err.message, true); }
@@ -818,15 +842,13 @@ function clientForm(c) {
   });
 }
 
-async function clientView(slug) {
-  const d = await api('client?slug=' + encodeURIComponent(slug));
+/* The lead page block: numbers, links, test and resend, recent leads.
+   Shown on a customer's page (and for older lead pages without a customer). */
+function leadPageBody(d) {
   const c = d.client, s = d.stats;
-  const copy = async (t, msg) => { try { await navigator.clipboard.writeText(t); toast(msg); } catch { toast('Copy was blocked by the browser.', true); } };
   const curl = `curl -sS -X POST ${d.site}/api/client-lead -H "content-type: application/json" -d '{"client_id":"${c.slug}","name":"Test Lead","phone":"555-0100","email":"test@example.com","message":"Test from curl","source":"curl-test"}'`;
-  main.innerHTML = `<p><a href="#clients">← All clients</a></p>
-  <div class="page-head"><div><h1>${esc(c.name)}</h1><p class="row"><span class="chip">${esc(c.niche)}</span><span class="chip">${esc(c.city)}, ${esc(c.state)}</span>${c.active ? '<span class="chip chip-good">Live</span>' : '<span class="chip chip-neutral">Paused</span>'}${c.email ? `<span class="chip">Leads emailed to ${esc(c.email)}</span>` : '<span class="chip chip-warn">No client email: leads are not emailed to them</span>'}${c.webhook ? '<span class="chip">CRM connected</span>' : ''}${c.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : ''}</p></div>
-    <div class="row"><a class="btn btn-secondary btn-sm" href="${esc(d.page)}" target="_blank" rel="noopener">Open their page</a><button class="btn btn-secondary btn-sm" id="cl-edit">Edit</button><button class="btn btn-secondary btn-sm" id="cl-del">Delete client</button></div></div>
-  <div id="cl-form"></div>
+  d.curl = curl;
+  return `
   <div class="grid-3" style="gap:12px;margin:0 0 18px">${[['Page visits', s.views], ['Quote requests', s.leads], ['Call taps', s.calls], ['Visitors who reached out', s.rate == null ? '–' : s.rate + '%'], ['Reached their CRM', `${s.crmOk}${s.crmFail ? ` (${s.crmFail} failed)` : ''}`], ['Time to reach CRM', s.avgMs == null ? '–' : (s.avgMs / 1000).toFixed(1) + ' sec']].map(([k, v]) => `<div class="panel"><p class="small muted" style="margin:0">${esc(k)}</p><p style="font-size:1.6rem;font-weight:800;margin:2px 0 0">${esc(v)}</p></div>`).join('')}</div>
   <section class="panel"><h2>Links</h2><dl class="kv">
     <dt>Their page</dt><dd><a href="${esc(d.page)}" target="_blank" rel="noopener">${esc(d.page)}</a> <button class="btn btn-secondary btn-sm" data-copy="page">Copy</button></dd>
@@ -834,22 +856,39 @@ async function clientView(slug) {
     <dt>Test command</dt><dd><code class="small" style="word-break:break-all">${esc(curl)}</code> <button class="btn btn-secondary btn-sm" data-copy="curl">Copy</button><br><span class="small muted">Sends a real test lead to their CRM and counts it here.</span></dd></dl>
     <div class="row" style="margin-top:10px">${c.webhook ? '<button class="btn btn-secondary" id="cl-test">Send a test lead to their CRM</button>' : ''}${c.webhook && s.crmFail ? '<button class="btn btn-secondary" id="cl-resend">Resend leads the CRM missed</button>' : ''}</div></section>
   <section><h2>Recent leads</h2>${d.leads.length ? `<div style="overflow-x:auto"><table class="table"><thead><tr><th>When</th><th>What</th><th>Name</th><th>Phone</th><th>Email</th><th>Source</th><th>Emailed</th><th>CRM</th></tr></thead><tbody>${d.leads.map((l) => `<tr><td class="small">${esc(fmt(l.at, true))}</td><td>${l.event === 'call' ? 'Tapped call' : esc(l.fields.service || 'Quote request')}${l.test ? ' <span class="chip chip-neutral">test</span>' : ''}</td><td>${esc(l.fields.name || '')}</td><td>${esc(l.fields.phone || '')}</td><td>${esc(l.fields.email || '')}</td><td class="small">${esc(l.source)}</td><td>${l.event === 'call' ? '' : l.clientEmail?.ok ? '<span class="chip chip-good">Yes</span>' : l.clientEmail ? `<span class="chip ${l.clientEmail.skipped ? 'chip-neutral' : 'chip-bad'}" title="${esc(l.clientEmail.error || '')}">No</span><br><span class="small muted">${esc(l.clientEmail.error || '')}</span>` : ''}</td><td>${!c.webhook && !l.crm?.ok ? '<span class="small muted">No CRM</span>' : l.crm?.ok ? `<span class="chip chip-good">Sent</span> <span class="small muted">${(l.crm.ms / 1000).toFixed(1)}s</span>` : `<span class="chip chip-bad" title="${esc(l.crm?.error || '')}">Not sent</span><br><span class="small muted">${esc(l.crm?.error || '')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p>No leads yet.</p></div>'}</section>`;
-  $('#cl-edit').addEventListener('click', () => clientForm(c));
-  $('#cl-del').addEventListener('click', async () => {
-    if (!confirm(`Delete ${c.name}?\n\nTheir page at /c/${c.slug}/ stops working, and their leads and numbers are deleted for good.`)) return;
-    try { await api('client?slug=' + encodeURIComponent(c.slug), { method: 'DELETE' }); toast(`${c.name} deleted.`); location.hash = 'clients'; }
-    catch (err) { toast(err.message, true); }
-  });
+}
+function wireLeadPage(d, reload) {
+  const c = d.client, s = d.stats, curl = d.curl;
+  const copy = async (t, msg) => { try { await navigator.clipboard.writeText(t); toast(msg); } catch { toast('Copy was blocked by the browser.', true); } };
   document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copy({ page: d.page, dash: d.dashboard, curl }[b.dataset.copy], 'Copied.')));
   $('#cl-test')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Sending…';
-    try { const r = await api('client-test', { method: 'POST', body: { slug: c.slug } }); toast(r.crm.ok ? `Their CRM got it (${(r.crm.ms / 1000).toFixed(1)} sec).` : `Their CRM did not take it: ${r.crm.error}`, !r.crm.ok); clientView(c.slug); }
+    try { const r = await api('client-test', { method: 'POST', body: { slug: c.slug } }); toast(r.crm.ok ? `Their CRM got it (${(r.crm.ms / 1000).toFixed(1)} sec).` : `Their CRM did not take it: ${r.crm.error}`, !r.crm.ok); reload(); }
     catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Send a test lead to their CRM'; }
   });
   $('#cl-resend')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
-    try { const r = await api('client-resend', { method: 'POST', body: { slug: c.slug } }); toast(`${r.ok} sent${r.failed ? `, ${r.failed} still failing` : ''}.`, !!r.failed); clientView(c.slug); }
+    try { const r = await api('client-resend', { method: 'POST', body: { slug: c.slug } }); toast(`${r.ok} sent${r.failed ? `, ${r.failed} still failing` : ''}.`, !!r.failed); reload(); }
     catch (err) { toast(err.message, true); e.target.disabled = false; }
   });
+}
+
+async function clientView(slug) {
+  const d = await api('client?slug=' + encodeURIComponent(slug));
+  const c = d.client;
+  // Lead pages belong to a customer now: open the customer instead.
+  if (c.customerEmail) { location.hash = 'customer:' + encodeURIComponent(c.customerEmail); return; }
+  main.innerHTML = `<p><a href="#customers">← Customers</a></p><div class="flash flash-warn">This lead page was made before Customers and Clients were merged, so it has no customer. To manage it with a customer, add the customer, tick <strong>Lead page</strong>, then delete this one.</div>
+  <div class="page-head"><div><h1>${esc(c.name)}</h1><p class="row"><span class="chip">${esc(c.niche)}</span><span class="chip">${esc(c.city)}, ${esc(c.state)}</span>${c.active ? '<span class="chip chip-good">Live</span>' : '<span class="chip chip-neutral">Paused</span>'}${c.email ? `<span class="chip">Leads emailed to ${esc(c.email)}</span>` : '<span class="chip chip-warn">No client email: leads are not emailed to them</span>'}${c.webhook ? '<span class="chip">CRM connected</span>' : ''}${c.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : ''}</p></div>
+    <div class="row"><a class="btn btn-secondary btn-sm" href="${esc(d.page)}" target="_blank" rel="noopener">Open their page</a><button class="btn btn-secondary btn-sm" id="cl-edit">Edit</button><button class="btn btn-secondary btn-sm" id="cl-del">Delete client</button></div></div>
+  <div id="cl-form"></div>
+  ${leadPageBody(d)}`;
+  $('#cl-edit').addEventListener('click', () => clientForm(c));
+  $('#cl-del').addEventListener('click', async () => {
+    if (!confirm(`Delete ${c.name}?\n\nTheir page at /c/${c.slug}/ stops working, and their leads and numbers are deleted for good.`)) return;
+    try { await api('client?slug=' + encodeURIComponent(c.slug), { method: 'DELETE' }); toast(`${c.name} deleted.`); location.hash = 'customers'; }
+    catch (err) { toast(err.message, true); }
+  });
+  wireLeadPage(d, () => clientView(c.slug));
 }
 }

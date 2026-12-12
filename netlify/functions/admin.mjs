@@ -2,7 +2,7 @@
 // signed session cookie; every change also needs the x-rkc header, which a
 // form on another website cannot send.
 import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normEmail, validEmail, upsertCustomer, dueInfo, id, PROFILE_FIELDS, PLANS, refCode } from '../lib/core.mjs';
-import { rank, rankLeads } from '../lib/match.mjs';
+import { rank, rankLeads, INDUSTRY_LABELS } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
 import { refreshLocal } from '../lib/local.mjs';
 import { refreshLeads } from '../lib/leads.mjs';
@@ -15,7 +15,7 @@ import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
-import { getClient, saveClient, deleteClient, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
+import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
 import { recordSent, backfill, toCheck, saveAward, recentAwards, subLeadsFor, introToWinner, lookupSamAward } from '../lib/awards.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
@@ -86,14 +86,26 @@ export default async (req) => {
 
     /* ---- customers ---- */
     if (route === 'customers' && m === 'GET') {
-      const rows = (await getAll('cust:')).map((c) => ({ ...c, due: dueInfo(c) })).sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
-      return json({ rows, plans: PLANS });
+      const clients = await getAll('client:');
+      const bySlug = new Map(clients.map((cl) => [cl.slug, cl]));
+      const custs = await getAll('cust:');
+      const linked = new Set(custs.map((c) => c.clientSlug).filter(Boolean));
+      const rows = [];
+      for (const c of custs.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''))) {
+        const cl = c.clientSlug && bySlug.get(c.clientSlug);
+        rows.push({ ...c, due: dueInfo(c), leadPage: cl ? { slug: cl.slug, active: cl.active, hidden: cl.hidden, leads: (await statsFor(cl.slug)).leads } : null });
+      }
+      // Lead pages made before Customers and Clients were merged.
+      const unlinked = clients.filter((cl) => !linked.has(cl.slug)).map((cl) => ({ slug: cl.slug, name: cl.name, niche: cl.niche, city: cl.city, active: cl.active, hidden: cl.hidden }));
+      return json({ rows, plans: PLANS, unlinked });
     }
     if (route === 'customer' && m === 'GET') {
       const c = await store.get(`cust:${normEmail(url.searchParams.get('email'))}`);
       if (!c) return json({ error: 'Not found' }, 404);
       const reports = (await getAll(`report:${c.email}:`)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 20).map(({ html, ...r }) => r);
-      return json({ customer: { ...c, due: dueInfo(c), refCode: refCode(c.email) }, reports });
+      const site = (process.env.SITE_URL || url.origin).replace(/\/$/, '');
+      const leadPage = c.clientSlug ? await leadPageInfo(await getClient(c.clientSlug), site) : null;
+      return json({ customer: { ...c, due: dueInfo(c), refCode: refCode(c.email) }, reports, leadPage });
     }
     if (route === 'customer' && m === 'POST') {
       const b = await body(req);
@@ -105,10 +117,36 @@ export default async (req) => {
       if ('plan' in b) patch.plan = b.plan in PLANS ? b.plan : null;
       if ('status' in b) patch.status = ['lead', 'active', 'past_due', 'canceled', 'paused', 'profile-only'].includes(b.status) ? b.status : 'lead';
       if ('adminNotes' in b) patch.adminNotes = String(b.adminNotes || '').slice(0, 4000);
+      // Their lead page is saved with the customer: made, updated or paused.
+      const cur = await store.get(`cust:${email}`);
+      if (b.isNew && cur) return json({ error: 'There is already a customer with that email. Open them from the list to edit.' }, 400);
+      const lp = b.leadPage;
+      if (lp && typeof lp === 'object') {
+        const prof = { ...(cur?.profile || {}), ...profile };
+        try {
+          const had = cur?.clientSlug ? await getClient(cur.clientSlug) : null;
+          if (lp.on) {
+            const cl = await saveClient({
+              slug: had ? had.slug : undefined, isNew: !had, autoSlug: true, customerEmail: email,
+              name: prof.business_name || '', city: lp.city || prof.city || '', state: prof.state || '', phone: prof.phone || '',
+              niche: lp.niche || INDUSTRY_LABELS[prof.industry] || '', email: lp.email || email, webhook: lp.webhook || '',
+              services: String(prof.services || '').split(/[,;\n]+/).map((x) => x.trim()).filter((x) => x.length > 1).map((x) => x[0].toUpperCase() + x.slice(1)),
+              badges: lp.badges ?? undefined, hidden: !!lp.hidden, active: true,
+            });
+            patch.clientSlug = cl.slug;
+            if (!had) patch.event = `${patch.event}; lead page made at /c/${cl.slug}/`;
+          } else if (had) {
+            const cl = had;
+            if (cl.active) { await saveClient({ ...cl, active: false }); patch.event = `${patch.event}; lead page paused`; }
+          }
+        } catch (e) { return json({ error: e.message.replace('Enter the business name', 'Enter the business name to make their lead page') }, 400); }
+      }
       return json({ customer: await upsertCustomer(email, patch) });
     }
     if (route === 'customer' && m === 'DELETE') {
       const email = normEmail(url.searchParams.get('email'));
+      const cur = await store.get(`cust:${email}`);
+      if (cur?.clientSlug && await getClient(cur.clientSlug)) await deleteClient(cur.clientSlug);
       await store.del(`cust:${email}`);
       for (const k of await store.keys(`report:${email}:`)) await store.del(k);
       return json({ ok: true });
@@ -314,7 +352,12 @@ export default async (req) => {
       try { return json({ client: await saveClient(await body(req)) }); } catch (e) { return json({ error: e.message }, 400); }
     }
     if (route === 'client' && m === 'DELETE') {
-      try { return json(await deleteClient(url.searchParams.get('slug'))); } catch (e) { return json({ error: e.message }, 404); }
+      try {
+        const cl = await getClient(url.searchParams.get('slug'));
+        const r = await deleteClient(url.searchParams.get('slug'));
+        if (cl?.customerEmail && await store.get(`cust:${cl.customerEmail}`)) await upsertCustomer(cl.customerEmail, { clientSlug: null, event: 'Lead page deleted' });
+        return json(r);
+      } catch (e) { return json({ error: e.message }, 404); }
     }
     if (route === 'client-test' && m === 'POST') {
       const c = await getClient((await body(req)).slug);

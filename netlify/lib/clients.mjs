@@ -27,33 +27,50 @@ export function checkWebhook(u) {
 
 export async function getClient(slug) { return slug ? db().get(`client:${slugify(slug)}`) : null; }
 
+const yes = (v) => v === true || v === '1' || v === 'on';
+// Creates or updates a lead page. Fields left out keep their saved value.
+// autoSlug: pick the next free address (name-2, name-3...) instead of
+// refusing when the name is taken (used when saving from Customers).
 export async function saveClient(f) {
   const name = clean(f.name, 120);
   if (!name) throw new Error('Enter the business name');
-  const slug = slugify(f.slug || name);
+  let slug = slugify(f.slug || name);
   if (!slug) throw new Error('Enter a business name with letters or numbers');
-  const cur = await db().get(`client:${slug}`);
-  if (f.isNew && cur) throw new Error(`There is already a client at /c/${slug}/. Open it to edit, or use a different name.`);
-  const webhook = clean(f.webhook, 500);
+  let cur = await db().get(`client:${slug}`);
+  if (f.isNew && cur) {
+    if (!f.autoSlug) throw new Error(`There is already a client at /c/${slug}/. Open it to edit, or use a different name.`);
+    const base = slug.slice(0, 46);
+    for (let i = 2; cur; i++) { slug = `${base}-${i}`; cur = await db().get(`client:${slug}`); }
+  }
+  const g = (k) => (f[k] !== undefined ? f[k] : cur?.[k]);
+  const webhook = clean(g('webhook'), 500);
   const bad = webhook ? checkWebhook(webhook) : '';
   if (bad) throw new Error(bad);
+  const st = String(g('state') || '');
   const c = {
     slug, name,
-    city: clean(f.city, 60), state: /^(MO|KS)$/i.test(f.state || '') ? f.state.toUpperCase() : (cur?.state || 'MO'),
-    niche: clean(f.niche, 60), phone: clean(f.phone, 30), email: normEmail(f.email).slice(0, 254),
-    headline: clean(f.headline, 120), intro: clean(f.intro, 400),
-    services: lines(f.services, 12, 80), badges: lines(f.badges, 6, 60), areas: lines(f.areas, 12, 40),
-    webhook, smsConsent: f.smsConsent === true || f.smsConsent === '1' || f.smsConsent === 'on',
-    active: f.active !== false && f.active !== '0',
-    hidden: f.hidden === true || f.hidden === '1' || f.hidden === 'on',
+    city: clean(g('city'), 60), state: /^(MO|KS)$/i.test(st) ? st.toUpperCase() : (cur?.state || 'MO'),
+    niche: clean(g('niche'), 60), phone: clean(g('phone'), 30), email: normEmail(g('email')).slice(0, 254),
+    headline: clean(g('headline'), 120), intro: clean(g('intro'), 400),
+    services: lines(g('services'), 12, 80), badges: lines(g('badges'), 6, 60), areas: lines(g('areas'), 12, 40),
+    webhook, smsConsent: f.smsConsent !== undefined ? yes(f.smsConsent) : !!cur?.smsConsent,
+    active: f.active !== undefined ? f.active !== false && f.active !== '0' : cur?.active !== false,
+    hidden: f.hidden !== undefined ? yes(f.hidden) : !!cur?.hidden,
+    customerEmail: f.customerEmail !== undefined ? normEmail(f.customerEmail) : (cur?.customerEmail || ''),
     key: cur?.key || crypto.randomBytes(18).toString('base64url'),
     created: cur?.created || new Date().toISOString(), updated: new Date().toISOString(),
   };
-  if (!c.city) throw new Error('Enter the target city');
-  if (!c.niche) throw new Error('Enter the niche (for example roofing)');
-  if (c.email && !validEmail(c.email)) throw new Error('That client email address does not look right');
+  if (!c.city) throw new Error('Enter the target city for their lead page');
+  if (!c.niche) throw new Error('Enter the niche for their lead page (for example roofing)');
+  if (c.email && !validEmail(c.email)) throw new Error('That email for leads does not look right');
   await db().set(`client:${slug}`, c);
   return c;
+}
+
+// Everything the admin needs to show one lead page.
+export async function leadPageInfo(c, site) {
+  if (!c) return null;
+  return { client: c, stats: await statsFor(c.slug), leads: await leadsFor(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site };
 }
 
 /* ---- numbers ---- */

@@ -892,3 +892,37 @@ test('how to reach each lead, fixed company names, and quote requests sent to a 
   assert.match(q.html, /href="tel:9135550142"/);
   assert.match(q.text, /Email: pat@example.com/);
 });
+
+test('one Add customer form: lead page made with the customer, linked, paused and deleted with them', async () => {
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const profile = { business_name: 'Merge Test Roofing LLC', city: 'Olathe', state: 'KS', industry: 'construction', services: 'roof repair, gutters' };
+  const r = await call('customer', { method: 'POST', cookie, body: { email: 'merge@example.com', isNew: true, profile, leadPage: { on: true, niche: 'roofing', city: '', email: '', webhook: '', badges: 'Licensed and insured', hidden: true } } });
+  assert.equal(r.status, 200);
+  const { customer: c } = await r.json();
+  assert.equal(c.clientSlug, 'merge-test-roofing');
+  const d = await (await call('customer?email=merge%40example.com', { cookie })).json();
+  assert.equal(d.leadPage.client.city, 'Olathe');
+  assert.equal(d.leadPage.client.email, 'merge@example.com');
+  assert.equal(d.leadPage.client.hidden, true);
+  assert.equal(d.leadPage.client.customerEmail, 'merge@example.com');
+  assert.deepEqual(d.leadPage.client.services, ['Roof repair', 'Gutters']);
+  assert.match(d.leadPage.dashboard, /\/c\/merge-test-roofing\/dashboard\?key=/);
+  // Adding the same email again is refused.
+  assert.equal((await call('customer', { method: 'POST', cookie, body: { email: 'merge@example.com', isNew: true, profile } })).status, 400);
+  const list = await (await call('customers', { cookie })).json();
+  assert.equal(list.rows.find((x) => x.email === 'merge@example.com').leadPage.hidden, true);
+  assert.ok(!list.unlinked.some((u) => u.slug === 'merge-test-roofing'));
+  // Unticking pauses the page; ticking again brings back the same page.
+  await call('customer', { method: 'POST', cookie, body: { email: 'merge@example.com', profile, leadPage: { on: false } } });
+  assert.equal((await (await call('customer?email=merge%40example.com', { cookie })).json()).leadPage.client.active, false);
+  await call('customer', { method: 'POST', cookie, body: { email: 'merge@example.com', profile, leadPage: { on: true, niche: 'roofing', hidden: true } } });
+  const again = (await (await call('customer?email=merge%40example.com', { cookie })).json()).leadPage.client;
+  assert.equal(again.slug, 'merge-test-roofing'); assert.equal(again.active, true);
+  // A lead page with no niche or industry is refused with a clear message.
+  const bad = await call('customer', { method: 'POST', cookie, body: { email: 'noniche@example.com', isNew: true, profile: { business_name: 'No Niche Co' }, leadPage: { on: true } } });
+  assert.equal(bad.status, 400); assert.match((await bad.json()).error, /niche|city/i);
+  // Deleting the customer deletes the page.
+  await call('customer?email=merge%40example.com', { method: 'DELETE', cookie });
+  assert.equal(await db().get('client:merge-test-roofing'), null);
+});
