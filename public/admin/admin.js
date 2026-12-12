@@ -258,27 +258,50 @@ async function findMatches(c, auto) {
 
 let leadsFirst = true;
 async function buildReport(c, ids, intro, titles, notes, shareToken) {
-  const box = $('#report');
-  box.innerHTML = '<p class="muted">Building…</p>';
-  const rep = await api('report', { method: 'POST', body: { email: c.email, ids, intro, notes, shareToken, leadsFirst } });
+  // The report opens in a big pop-up window over the page.
+  let dlg = $('#rep-dlg');
+  if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'rep-dlg'; dlg.className = 'rep-dlg'; document.body.append(dlg); dlg.addEventListener('close', () => { document.body.style.overflow = ''; }); }
+  const box = dlg;
+  if (!dlg.open) { dlg.innerHTML = '<p class="muted" style="padding:30px">Building the report…</p>'; dlg.showModal(); document.body.style.overflow = 'hidden'; }
+  let rep;
+  try { rep = await api('report', { method: 'POST', body: { email: c.email, ids, intro, notes, shareToken, leadsFirst } }); }
+  catch (e) { dlg.close(); toast(e.message, true); return; }
   const ent = c.plan === 'enterprise';
-  box.innerHTML = `<h2 id="rep-h" tabindex="-1">Report preview</h2>
-    <label class="row small" style="margin:0 0 10px"><input type="checkbox" id="leadsfirst" ${leadsFirst ? 'checked' : ''}> Show private job leads first</label>
-    <div class="field"><label for="intro">Opening line <span class="opt">optional, replaces the standard one</span></label><textarea id="intro" rows="2">${esc(intro || '')}</textarea></div>
-    ${ids.length ? `<details class="panel" ${Object.values(rep.summaries).some((v) => !v) ? 'open' : ''}><summary><strong>Contract summaries</strong> <span class="muted small">${Object.values(rep.summaries).filter(Boolean).length} of ${ids.length} written</span></summary>
-      <p class="hint">In plain English: what the job is, when it happens and anything unusual. Each summary is saved with the contract and reused for every customer who gets it.</p>
-      ${ids.map((id, i) => `<div class="field"><label for="sum-${i}">${esc(titles?.[id] || id)}</label><textarea id="sum-${i}" data-sum="${esc(id)}" rows="2">${esc(rep.summaries[id] || '')}</textarea></div>`).join('')}
-    </details>` : ''}
-    <div class="field"><label for="subj">Email subject</label><input id="subj" value="${esc(rep.subject)}" readonly></div>
-    <div class="field"><label for="to">Send to</label><div class="row"><input id="to" value="${esc(rep.recipients.join(', '))}" readonly style="flex:1"><button class="btn btn-secondary btn-sm" id="copyto">Copy addresses</button></div>${ent && rep.recipients.length === 1 ? '<p class="hint">Enterprise plan: add their team emails under Edit profile and plan.</p>' : ''}</div>
-    ${ent ? `<p class="hint">Share and PDF link in this report: <code>${esc(location.origin)}/r/${esc(rep.shareToken)}</code>. It starts working when you press Mark as sent.</p>` : ''}
+  box.innerHTML = `<div class="rep-top">
+      <div><h2 id="rep-h" tabindex="-1" style="margin:0">Report for ${esc(c.profile?.business_name || c.email)}</h2>
+        <p class="small muted" style="margin:2px 0 0">To: <strong>${esc(rep.recipients.join(', '))}</strong> · Subject: <strong>${esc(rep.subject)}</strong></p></div>
+      <button class="btn btn-secondary btn-sm" id="rep-close" aria-label="Close">✕ Close</button></div>
+    <div class="rep-actions">
+      <button class="btn btn-primary btn-lg" id="copyrep">📋 Copy report</button>
+      ${rep.canSend ? '<button class="btn btn-primary btn-lg" id="draft">✉️ Put in my Gmail drafts</button>' : ''}
+      <button class="btn btn-secondary" id="gmail">Copy and open new Gmail</button>
+      ${rep.canSend ? '<button class="btn btn-secondary" id="send">Send now</button>' : ''}
+      <button class="btn btn-secondary" id="sent">Mark as sent</button></div>
+    <p class="hint" id="rep-step" style="margin:0 0 10px">${rep.canSend ? '<strong>Easiest:</strong> press <strong>Put in my Gmail drafts</strong>, open Gmail, click <strong>Drafts</strong>, open it and press Send. Then press <strong>Mark as sent</strong> here.' : 'Press <strong>Copy report</strong>, open a new email, click in the message box and paste (Ctrl+V, or Cmd+V on a Mac). Then press <strong>Mark as sent</strong> here. To save straight to your Gmail drafts, add GMAIL_APP_PASSWORD in Netlify (see SETUP.md).'}</p>
     <iframe class="report-frame" title="Report preview" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
-    <div class="sticky-bar row between"><div class="row">
-      <button class="btn btn-secondary" id="redo">Update preview</button>
-      <button class="btn btn-secondary" id="gmail">Copy and open Gmail</button>
-      ${rep.canSend ? '<button class="btn btn-secondary" id="sent">I sent it myself</button>' : '<button class="btn btn-secondary" id="copytxt">Copy as plain text</button>'}</div>
-      ${rep.canSend ? `<button class="btn btn-primary" id="send">Send email</button>` : '<button class="btn btn-primary" id="sent">Mark as sent</button>'}</div>
-    <p class="hint">${rep.canSend ? `Send email delivers this report from your Gmail to ${esc(rep.recipients.join(', '))} and schedules the next one. Press Update preview first if you changed anything.` : `Press Copy and open Gmail, paste into the new email, send it, then press Mark as sent. To send with one click, add GMAIL_APP_PASSWORD in Netlify (see SETUP.md).`}</p>`;
+    <details class="panel" style="margin-top:12px"><summary><strong>Change the report</strong> <span class="muted small">opening line, contract summaries, order</span></summary>
+      <label class="row small" style="margin:10px 0"><input type="checkbox" id="leadsfirst" ${leadsFirst ? 'checked' : ''}> Show private job leads first</label>
+      <div class="field"><label for="intro">Opening line <span class="opt">optional, replaces the standard one</span></label><textarea id="intro" rows="2">${esc(intro || '')}</textarea></div>
+      ${ids.length ? `<p class="hint">Contract summaries in plain English: what the job is, when it happens and anything unusual. Saved with the contract and reused for every customer. ${Object.values(rep.summaries).filter(Boolean).length} of ${ids.length} written.</p>
+      ${ids.map((id, i) => `<div class="field"><label for="sum-${i}">${esc(titles?.[id] || id)}</label><textarea id="sum-${i}" data-sum="${esc(id)}" rows="2">${esc(rep.summaries[id] || '')}</textarea></div>`).join('')}` : ''}
+      <div class="row"><button class="btn btn-secondary" id="redo">Update preview</button><button class="btn btn-secondary btn-sm" id="copyto">Copy email address</button></div>
+      ${ent ? `<p class="hint">Share and PDF link in this report: <code>${esc(location.origin)}/r/${esc(rep.shareToken)}</code>. It starts working when you press Mark as sent.</p>${rep.recipients.length === 1 ? '<p class="hint">Enterprise plan: add their team emails under Edit profile and plan.</p>' : ''}` : ''}
+    </details>`;
+  $('#rep-close').addEventListener('click', () => dlg.close());
+  const copyRep = async (msg) => {
+    try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rep.html], { type: 'text/html' }), 'text/plain': new Blob([rep.text], { type: 'text/plain' }) })]); toast(msg); return true; }
+    catch { try { await navigator.clipboard.writeText(rep.text); toast('Copied as plain text (this browser blocked the formatted copy).'); return true; } catch { toast('Copy was blocked by the browser.', true); return false; } }
+  };
+  $('#copyrep').addEventListener('click', async (e) => { if (await copyRep('Report copied. Open a new email and paste it into the message box.')) { e.target.textContent = '✓ Copied'; setTimeout(() => { e.target.textContent = '📋 Copy report'; }, 2500); } });
+  $('#draft')?.addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Saving to Gmail…';
+    try {
+      await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, draft: true, leadsFirst } });
+      e.target.textContent = '✓ In your Gmail drafts';
+      $('#rep-step').innerHTML = `Saved. <a href="https://mail.google.com/mail/u/0/#drafts" target="_blank" rel="noopener"><strong>Open Gmail Drafts</strong></a>, open the email, check it and press Send. Then press <strong>Mark as sent</strong> here.`;
+      toast('Saved to your Gmail drafts.');
+    } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = '✉️ Put in my Gmail drafts'; }
+  });
   box.querySelector('iframe').srcdoc = `<!doctype html><meta charset="utf-8"><body style="margin:16px">${rep.html}</body>`;
   $('#rep-h').focus();
   const sums = () => Object.fromEntries([...box.querySelectorAll('[data-sum]')].map((el) => [el.dataset.sum, el.value]));
@@ -286,21 +309,20 @@ async function buildReport(c, ids, intro, titles, notes, shareToken) {
   $('#leadsfirst').addEventListener('change', (e) => { leadsFirst = e.target.checked; buildReport(c, ids, $('#intro').value, titles, sums(), rep.shareToken); });
   $('#copyto').addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.recipients.join(', ')); toast('Addresses copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
   $('#gmail').addEventListener('click', async () => {
-    // Open the draft first, while the click still counts as the user's action, then copy.
-    const w = window.open(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(rep.recipients[0])}${rep.recipients.length > 1 ? `&cc=${encodeURIComponent(rep.recipients.slice(1).join(','))}` : ''}&su=${encodeURIComponent(rep.subject)}`, '_blank', 'noopener');
-    try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rep.html], { type: 'text/html' }), 'text/plain': new Blob([rep.text], { type: 'text/plain' }) })]); toast('Report copied. Paste it into the Gmail draft.'); }
-    catch { try { await navigator.clipboard.writeText(rep.text); toast('Copied as plain text (this browser blocked the formatted copy).'); } catch { toast('Copy was blocked by the browser.', true); } }
+    // Open the new email first, while the click still counts as the user's action, then copy.
+    window.open(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(rep.recipients[0])}${rep.recipients.length > 1 ? `&cc=${encodeURIComponent(rep.recipients.slice(1).join(','))}` : ''}&su=${encodeURIComponent(rep.subject)}`, '_blank', 'noopener');
+    await copyRep('Report copied. Click in the message box of the new Gmail email and paste.');
   });
   $('#copytxt')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(rep.text); toast('Plain text copied.'); } catch { toast('Copy was blocked by the browser.', true); } });
   $('#send')?.addEventListener('click', async (e) => {
     if (!confirm(`Send this report to ${rep.recipients.join(', ')}?\n\nSubject: ${rep.subject}`)) return;
     e.target.disabled = true; e.target.textContent = 'Sending…';
-    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, send: true, leadsFirst } }); toast(`Report sent to ${rep.recipients.join(', ')}.`); customer(c.email); }
+    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, send: true, leadsFirst } }); toast(`Report sent to ${rep.recipients.join(', ')}.`); dlg.close(); customer(c.email); }
     catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Send email'; }
   });
   $('#sent').addEventListener('click', async (e) => {
     e.target.disabled = true;
-    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, save: true, leadsFirst } }); toast('Saved. Next report date updated.'); customer(c.email); }
+    try { await api('report', { method: 'POST', body: { email: c.email, ids, intro: $('#intro').value, notes: sums(), shareToken: rep.shareToken, save: true, leadsFirst } }); toast('Marked as sent. Next report date updated.'); dlg.close(); customer(c.email); }
     catch (err) { toast(err.message, true); e.target.disabled = false; }
   });
 }

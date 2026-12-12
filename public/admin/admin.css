@@ -26,3 +26,9 @@ td .btn{white-space:nowrap}
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .table td { padding: 7px 0; border-bottom: 1px solid #e2e8f0; }
 .table td.num { text-align: right; font-weight: 700; width: 60px; }
+.rep-dlg{width:min(1000px,96vw);max-height:94vh;border:0;border-radius:16px;padding:20px 22px;box-shadow:0 24px 60px rgb(15 23 42/.35);overflow:auto}
+.rep-dlg::backdrop{background:rgb(15 23 42/.55)}
+.rep-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:0 0 12px}
+.rep-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.rep-dlg .report-frame{height:62vh}
+.btn-lg{font-size:1.05rem;padding:12px 20px}

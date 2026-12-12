@@ -26,3 +26,21 @@ export async function sendGmail({ to, cc = [], subject, html, text, unsubscribe 
     throw new Error(`Gmail could not send the email: ${e.message}`);
   }
 }
+
+// Puts a ready-to-send email in the Gmail Drafts folder (IMAP, same app password).
+export async function saveGmailDraft({ to, cc = [], subject, html, text }) {
+  if (!canSendGmail()) throw new Error('Add GMAIL_APP_PASSWORD in Netlify to save drafts to Gmail.');
+  const { default: MailComposer } = await import('nodemailer/lib/mail-composer/index.js');
+  const { ImapFlow } = await import('imapflow');
+  const name = `${process.env.SENDER_NAME || 'Adam'} at Revantage KC`.replace(/["\r\n]/g, '');
+  const raw = await new MailComposer({ from: { name, address: gmailUser() }, to, cc, subject: String(subject).replace(/[\r\n]+/g, ' '), html, text }).compile().build();
+  const client = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, logger: false,
+    auth: { user: gmailUser(), pass: process.env.GMAIL_APP_PASSWORD.replace(/\s+/g, '') }, socketTimeout: 20000 });
+  try { await client.connect(); }
+  catch (e) { throw new Error(/auth|invalid/i.test(e.message) ? 'Gmail rejected the app password. Create a new one and update GMAIL_APP_PASSWORD in Netlify.' : `Could not reach Gmail: ${e.message}`); }
+  try {
+    // Gmail's Drafts folder has a different name in some languages; find it by its flag.
+    const drafts = (await client.list()).find((b) => b.specialUse === '\\Drafts')?.path || '[Gmail]/Drafts';
+    await client.append(drafts, raw, ['\\Draft', '\\Seen']);
+  } finally { await client.logout().catch(() => {}); }
+}

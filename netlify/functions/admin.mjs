@@ -8,7 +8,7 @@ import { refreshLocal } from '../lib/local.mjs';
 import { refreshLeads } from '../lib/leads.mjs';
 import { parseBidText } from '../lib/parsebid.mjs';
 import { buildReport } from '../lib/report.mjs';
-import { canSendGmail, sendGmail, gmailUser } from '../lib/mailer.mjs';
+import { canSendGmail, sendGmail, gmailUser, saveGmailDraft } from '../lib/mailer.mjs';
 import { openJobs, buildWeekly, unsubUrl } from '../lib/emails.mjs';
 import { runLeadAlerts, pendingFor, sendLeadAlert } from '../lib/alerts.mjs';
 import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
@@ -359,6 +359,7 @@ export default async (req) => {
         // Paying customers: leads in the report count as sent, so lead alerts don't repeat them.
         if (PLANS[c.plan] && reportLeads.length) await store.set(`leadsent:${c.email}`, { at: new Date().toISOString(), ids: [...leadSent.ids, ...reportLeads.slice(0, 6).map((l) => l.id)].slice(-1500) });
       }
+      if (b.draft) await saveGmailDraft({ to: recipients[0], cc: recipients.slice(1), subject: rep.subject, html: rep.html, text: rep.text });
       if (b.save) {
         const at = new Date().toISOString();
         await store.set(`report:${c.email}:${at}`, { at, oppIds: [...ids], count: picked.length, subject: rep.subject, html: rep.html, share: shareToken });
