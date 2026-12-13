@@ -108,11 +108,14 @@ export function buildReport(customer, allMatches, opts = {}) {
     const el = full ? eligibility(m, p, o, now) : [];
     const fl = flags(m, o, now);
     const facts = [['Buyer', o.agency], ['Where', place(o)], ['Due', dueLong(o.deadline)], ['Value', value(o)], ...(full && o.solNumber ? [['Bid no.', o.solNumber]] : [])];
+    const k = o.contact && (o.contact.phone || o.contact.email) ? o.contact : null;
+    const kTel = k?.phone ? `tel:${String(k.phone).replace(/[^\d+]/g, '').replace(/^(\d{10})$/, '+1$1')}` : '';
+    const contactHtml = k ? `<div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:14px"><span style="display:block;font-size:11px;font-weight:800;letter-spacing:.04em;color:${C.accent};text-transform:uppercase;margin:0 0 3px">Who to contact</span>${k.name ? `<strong>${esc(k.name)}</strong>${k.title ? `, ${esc(k.title)}` : ''}<br>` : ''}${k.phone ? `<a href="${esc(kTel)}" style="color:${C.accent};font-weight:700">${esc(k.phone)}</a>` : ''}${k.phone && k.email ? ' · ' : ''}${k.email ? `<a href="mailto:${esc(k.email)}" style="color:${C.accent}">${esc(k.email)}</a>` : ''}</div>` : '';
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.line};border-radius:12px;margin:0 0 16px;border-collapse:separate"><tr><td style="padding:18px 20px">
 <p style="margin:0 0 6px">${fitChip(m.score)}${dueChip(o.deadline, now)}</p>
 <h2 style="margin:0 0 10px;font-size:18px;line-height:1.3;color:${C.navy}">${esc(o.title)}</h2>
 <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;font-size:14px;margin:0 0 12px;border-collapse:collapse">${facts.map(([k, v]) => `<tr><td style="padding:3px 12px 3px 0;color:${C.mute};width:64px;vertical-align:top">${k}</td><td style="padding:3px 0;color:${C.ink}">${esc(v)}</td></tr>`).join('')}</table>
-${summary ? box(`<strong>What they want:</strong> ${esc(full ? summary : clip(summary, 180))}`) : ''}
+${contactHtml}${summary ? box(`<strong>What they want:</strong> ${esc(full ? summary : clip(summary, 180))}`) : ''}
 ${why.length ? label('Why it fits you', C.good) + `<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;color:${C.ink}">${why.map((w) => `<li style="margin:0 0 3px">${esc(w)}</li>`).join('')}</ul>` : ''}
 ${el.length ? label('Can you bid?') + `<ul style="list-style:none;margin:0 0 12px;padding:0;font-size:14px">${el.map(([ok, t]) => `<li style="margin:0 0 4px;color:${C.ink}"><span style="color:${ok ? C.good : C.warn};font-weight:700">${ok ? '&#10003;' : '!'}</span>&nbsp; ${esc(t)}</li>`).join('')}</ul>` : ''}
 ${full ? label(`Score breakdown: ${m.score}/100`) + `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;font-size:13px;margin:0 0 12px;border-collapse:collapse">${m.parts.map((x) => { const r = x.max ? x.points / x.max : 0; return `<tr><td style="padding:2px 8px 2px 0;color:${C.mute};width:140px">${esc(x.factor)}</td><td style="padding:2px 0"><div style="background:${C.soft};border-radius:4px;height:8px"><div style="background:${r >= 0.7 ? C.good : r >= 0.4 ? '#d97706' : C.bad};height:8px;border-radius:4px;width:${Math.max(2, Math.round(r * 100))}%"></div></div></td><td style="padding:2px 0 2px 8px;color:${C.ink};width:44px;text-align:right">${esc(x.points)}/${x.max}</td></tr>`; }).join('')}</table>` : ''}
@@ -181,6 +184,7 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
         ...reasons(m, p, full).slice(0, full ? 4 : 2).map((r) => line(`+ ${r}`)),
         ...(full ? eligibility(m, p, o, now).map(([ok, t]) => line(`${ok ? 'OK' : '!'} ${t}`)) : []),
         ...flags(m, o, now).map((f) => line(`Heads up: ${f}`)),
+        ...(o.contact && (o.contact.phone || o.contact.email) ? [line(`Contact: ${[o.contact.name, o.contact.phone, o.contact.email].filter(Boolean).join(', ')}`)] : []),
         ...(detail(o) ? [line(`Details: ${detail(o)}`)] : []), ''];
     })
   ];

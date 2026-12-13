@@ -975,3 +975,47 @@ test('client lead webhook: phone number first, in both forms', async () => {
   assert.equal(Object.keys(sent).filter((k) => !['event', 'lead_id', 'client_id', 'client_name', 'source', 'timestamp', 'page', 'test'].includes(k))[0], 'phone');
   await cl.deleteClient(c.slug);
 });
+
+test('dashboard: locked until they pay; quote requests with status; contracts carry the buyer contact', async () => {
+  const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://x.test/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+  const signIn = async (email) => { const t = crypto.randomBytes(24).toString('base64url'); await db().set(`mylogin:${t}`, { email, exp: Date.now() + 60e3 }); return (await req(`/verify?t=${t}`)).headers.get('set-cookie').split(';')[0]; };
+  process.env.STRIPE_LINK_STARTER = 'https://buy.stripe.com/test_abc';
+  await db().set('cust:free@example.com', { email: 'free@example.com', plan: null, status: 'lead', profile: { business_name: 'Free Co', industry: 'roofing' }, history: [] });
+  const locked = await (await req('', { cookie: await signIn('free@example.com') })).json();
+  assert.equal(locked.locked, true);
+  assert.equal(locked.leads, undefined, 'no data before they pay');
+  assert.equal(locked.links.starter, 'https://buy.stripe.com/test_abc?prefilled_email=free%40example.com');
+  delete process.env.STRIPE_LINK_STARTER;
+
+  const cl = await import('../netlify/lib/clients.mjs');
+  const c = await cl.saveClient({ name: 'Dash Roofing', city: 'Olathe', state: 'KS', niche: 'Roofing', isNew: true });
+  await db().set('cust:dash@example.com', { email: 'dash@example.com', plan: 'professional', status: 'active', clientSlug: c.slug, profile: { business_name: 'Dash Roofing', industry: 'roofing' }, history: [] });
+  const lead = await cl.captureLead(c, { name: 'Jordan', phone: '913-555-0142', service: 'Roof' });
+  const cookie = await signIn('dash@example.com');
+  const d = await (await req('', { cookie })).json();
+  assert.equal(d.locked, undefined);
+  assert.equal(d.page.requests[0].phone, '(913) 555-0142');
+  assert.equal(d.page.requests[0].status, 'new');
+  assert.equal(d.page.series.length, 14);
+  assert.equal((await req('/quote-status', { method: 'POST', cookie, body: { id: 'nope-123456', status: 'called' } })).status, 404);
+  await req('/quote-status', { method: 'POST', cookie, body: { id: lead.id, status: 'won', amount: '$4,800' } });
+  const d2 = await (await req('', { cookie })).json();
+  assert.equal(d2.page.requests[0].status, 'won');
+  assert.equal(d2.wins[0].amount, '$4,800');
+  // Another customer can't change this customer's requests.
+  await db().set('cust:other@example.com', { email: 'other@example.com', plan: 'starter', status: 'active', profile: {}, history: [] });
+  assert.equal((await req('/quote-status', { method: 'POST', cookie: await signIn('other@example.com'), body: { id: lead.id, status: 'lost' } })).status, 404);
+  await cl.deleteClient(c.slug);
+
+  const { samContact, manualOpp } = await import('../netlify/lib/opps.mjs');
+  assert.deepEqual(samContact([{ type: 'secondary', fullName: 'B', email: 'b@x.gov' }, { type: 'primary', fullName: 'Pat Buyer', title: 'Contracting Officer', email: 'Pat.Buyer@Army.mil', phone: '913-555-0150' }]),
+    { name: 'Pat Buyer', title: 'Contracting Officer', email: 'pat.buyer@army.mil', phone: '913-555-0150' });
+  assert.equal(samContact([]), null);
+  assert.equal(manualOpp({ title: 't', contactPhone: '(816) 555-0101' }, 'x').contact.phone, '(816) 555-0101');
+  const { parseBidText } = await import('../netlify/lib/parsebid.mjs');
+  const pb = parseBidText('Subject: Bid notice\nFrom: alerts@questcdn.com\nCity of Olathe sidewalk repairs\nQuestions should be directed to Jane Smith, jsmith@olatheks.org, phone 913-555-0188.\nBids due December 30, 2026 2:00 PM');
+  assert.equal(pb.contactEmail, 'jsmith@olatheks.org'); assert.equal(pb.contactPhone, '913-555-0188'); assert.equal(pb.contactName, 'Jane Smith');
+  const { buildReport } = await import('../netlify/lib/report.mjs');
+  const rep = buildReport({ email: 'a@b.c', plan: 'starter', profile: {} }, [{ score: 80, parts: [], barriers: [], opp: { id: 'sam-1', title: 'Roof', agency: 'Army', deadline: '2026-12-30T00:00:00Z', contact: { name: 'Pat Buyer', phone: '913-555-0150', email: 'pat@army.mil' } } }], { siteUrl: 'https://x' });
+  assert.match(rep.html, /href="tel:\+19135550150"/); assert.match(rep.text, /Contact: Pat Buyer, 913-555-0150, pat@army.mil/);
+});

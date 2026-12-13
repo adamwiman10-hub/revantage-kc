@@ -36,7 +36,17 @@ export function fromSam(r) {
     state: pop.state?.code || '',
     url: r.uiLink || `https://sam.gov/opp/${r.noticeId}/view`,
     valueMin: null, valueMax: null, meetingDate: null, insuranceMin: null, bonding: null,
+    contact: samContact(r.pointOfContact),
   };
+}
+// The contracting officer SAM.gov lists on the notice (a public government contact).
+export function samContact(list) {
+  const all = [].concat(list || []).filter((c) => c && (c.email || c.phone));
+  const c = all.find((x) => x.type === 'primary') || all[0];
+  if (!c) return null;
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(c.email || '').trim()) ? String(c.email).trim().toLowerCase() : '';
+  const phone = String(c.phone || '').replace(/[^\d+()\-. x]/gi, '').trim().slice(0, 30);
+  return { name: String(c.fullName || '').trim().slice(0, 80), title: String(c.title || '').trim().slice(0, 80), email, phone };
 }
 
 async function samPage(params) {
@@ -107,5 +117,12 @@ export function manualOpp(f, id) {
     city: clean(f.city, 80), state: clean(f.state, 2).toUpperCase(), url: /^https?:\/\//.test(f.url || '') ? clean(f.url, 1000) : '',
     valueMin: num(f.valueMin), valueMax: num(f.valueMax), insuranceMin: num(f.insuranceMin),
     bonding: f.bonding === 'yes' ? true : f.bonding === 'no' ? false : null,
+    contact: manualContact(f),
   };
+}
+function manualContact(f) {
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean(f.contactEmail, 254)) ? clean(f.contactEmail, 254).toLowerCase() : '';
+  const phone = clean(f.contactPhone, 30).replace(/[^\d+()\-. x]/gi, '').trim();
+  const name = clean(f.contactName, 80);
+  return email || phone ? { name, title: '', email, phone } : null;
 }

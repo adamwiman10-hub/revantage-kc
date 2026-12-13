@@ -9,7 +9,7 @@ import { db, getAll, esc } from './core.mjs';
 import { score, INDUSTRY_LABELS } from './match.mjs';
 
 const DAY = 86400e3;
-const KEEP = ['id', 'title', 'agency', 'level', 'source', 'solNumber', 'deadline', 'naics', 'naicsGuessed', 'setAside', 'setAsideCode', 'city', 'state', 'url', 'summary', 'valueMin', 'valueMax'];
+const KEEP = ['id', 'title', 'agency', 'level', 'source', 'solNumber', 'deadline', 'naics', 'naicsGuessed', 'setAside', 'setAsideCode', 'city', 'state', 'url', 'summary', 'valueMin', 'valueMax', 'contact'];
 export const snapshot = (o) => Object.fromEntries(KEEP.filter((k) => o[k] != null).map((k) => [k, k === 'summary' ? String(o[k]).slice(0, 600) : o[k]]));
 
 // Called when a report is saved or sent.

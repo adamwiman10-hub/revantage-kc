@@ -8,7 +8,8 @@ import { leadsFor, leadStrength } from '../lib/emails.mjs';
 import { reachFor } from '../lib/reach.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
-import { INDUSTRY_LABELS } from '../lib/match.mjs';
+import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
+import { getClient, statsFor, leadsFor as pageLeads } from '../lib/clients.mjs';
 import { recentAwards, subLeadsFor } from '../lib/awards.mjs';
 
 const DAYS = 30;
@@ -73,6 +74,17 @@ export default async (req) => {
   if (!c) return json({ error: 'Signed out' }, 401);
 
   /* ---- dashboard ---- */
+  const contact = { name: process.env.SENDER_NAME || 'Adam', phone: process.env.CONTACT_PHONE || '', email: process.env.CONTACT_EMAIL || 'revantagekc@gmail.com' };
+  if (route === '' && m === 'GET' && !paid(c)) {
+    // Not paying (yet, or any more): no data, just what they'd get and how to start.
+    const pre = (u) => u ? `${u}${u.includes('?') ? '&' : '?'}prefilled_email=${encodeURIComponent(email)}` : '';
+    return json({
+      locked: true, email, business: c.profile?.business_name || '', name: c.profile?.contact_name || '',
+      plan: PLANS[c.plan]?.label || null, status: c.status, contact,
+      links: { leads: pre(process.env.STRIPE_LINK_LEADS), starter: pre(process.env.STRIPE_LINK_STARTER), professional: pre(process.env.STRIPE_LINK_PROFESSIONAL), enterprise: pre(process.env.STRIPE_LINK_ENTERPRISE) },
+      portal: process.env.STRIPE_PORTAL_LINK || '',
+    });
+  }
   if (route === '' && m === 'GET') {
     const reports = (await getAll(`report:${email}:`)).sort((a, b) => b.at.localeCompare(a.at));
     const byId = new Map((await allOpps()).map((o) => [o.id, o]));
@@ -80,25 +92,71 @@ export default async (req) => {
     const seen = new Set();
     const contracts = reports.flatMap((r) => (r.oppIds || []).map((oid) => ({ oid, sentAt: r.at })))
       .filter(({ oid }) => !seen.has(oid) && seen.add(oid))
-      .map(({ oid, sentAt }) => { const o = byId.get(oid); return o && { id: oid, title: o.title, agency: o.agency, deadline: o.deadline, sentAt }; })
+      .map(({ oid, sentAt }) => { const o = byId.get(oid); if (!o) return null; let fit = null; try { fit = score(c.profile || {}, o, now).score; } catch {} return { id: oid, title: o.title, agency: o.agency, deadline: o.deadline, city: o.city || '', state: o.state || '', valueMax: o.valueMax ?? o.valueMin ?? null, fit, contact: o.contact || null, url: o.url || '', sentAt }; })
       .filter((o) => o && (!o.deadline || new Date(o.deadline).getTime() > now - 86400e3))
       .sort((a, b) => String(a.deadline || '9').localeCompare(String(b.deadline || '9')));
     const items = (await store.get('leads:public'))?.items || [];
     const mine = leadsFor(c.profile, items).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const s = site(req);
+    // Their lead page: quote requests, visits and calls.
+    let page = null;
+    const cl = c.clientSlug ? await getClient(c.clientSlug) : null;
+    if (cl) {
+      const st = await statsFor(cl.slug, 30, now);
+      const byDay = new Map(st.rows.map((r) => [r.day, r]));
+      const series = Array.from({ length: 14 }, (_, i) => { const d = new Date(now - (13 - i) * 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); const r = byDay.get(d) || {}; return { day: d, views: r.views || 0, leads: (r.leads || 0) + (r.calls || 0) }; });
+      const all = (await pageLeads(cl.slug, 200)).filter((l) => l.event === 'lead' && !l.test);
+      const wk = (a, b) => all.filter((l) => { const t = now - new Date(l.at).getTime(); return t >= a * 86400e3 && t < b * 86400e3; }).length;
+      page = {
+        url: `${s}/c/${cl.slug}/`, live: cl.active !== false, hidden: !!cl.hidden, crm: !!cl.webhook, sendTo: cl.email || '',
+        views: st.views, calls: st.calls, leads30: st.leads, thisWeek: wk(0, 7), lastWeek: wk(7, 14), series,
+        requests: all.slice(0, 50).map((l) => ({ id: l.id, at: l.at, name: l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address, message: l.fields.message, source: l.source, status: l.status || 'new', amount: l.amount || '' })),
+      };
+    }
+    const monthAgo = now - 30 * 86400e3;
+    const recentLeads = mine.filter((l) => l.date && new Date(l.date).getTime() >= monthAgo);
+    const month = {
+      records: items.length, leads: recentLeads.length, likely: recentLeads.filter((l) => leadStrength(l) === 'likely').length,
+      contracts: reports.filter((r) => new Date(r.at).getTime() >= monthAgo).reduce((n, r) => n + (r.oppIds || []).length, 0),
+      reports: reports.filter((r) => new Date(r.at).getTime() >= monthAgo).length,
+      builderPhones: mine.filter((l) => l.company?.phone).length,
+    };
     return json({
+      contact, month, page, planKey: c.plan,
       email, business: c.profile?.business_name || '', name: c.profile?.contact_name || '',
       plan: PLANS[c.plan]?.label || null, status: c.status, paid: paid(c),
       industry: INDUSTRY_LABELS[c.profile?.industry] || '',
       reports: reports.slice(0, 30).map((r) => ({ at: r.at, subject: r.subject, count: r.count, url: r.share ? `${s}/r/${r.share}` : null })),
       contracts,
-      leads: paid(c) ? mine.slice(0, 100).map((l) => ({ ...l, strength: leadStrength(l), reach: reachFor(l) })) : [],
+      // Leads with a phone or email to reach first, then the best fits for their trade.
+      leads: rankLeads(c.profile || {}, mine, now)
+        .map((r) => ({ ...r, contact: (r.lead.company?.phone ? 2 : 0) + (r.lead.planner?.email || r.lead.planner?.phone ? 1 : 0) }))
+        .sort((a, b) => b.contact - a.contact || b.score - a.score).slice(0, 100)
+        .map((r) => ({ ...r.lead, strength: leadStrength(r.lead), reach: reachFor(r.lead) })),
       leadCount: mine.length,
       wins: (await getAll(`win:${email}:`)).sort((a, b) => b.at.localeCompare(a.at)),
       portal: process.env.STRIPE_PORTAL_LINK || '',
       refLink: `${s}/?ref=${refCode(email)}`,
       subs: paid(c) ? subLeadsFor(c.profile, await recentAwards()).slice(0, 10).map((a) => ({ winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state })) : [],
     });
+  }
+
+  /* ---- mark a quote request: called, quoted, won, lost ---- */
+  if (route === 'quote-status' && m === 'POST') {
+    const b = await body(req);
+    if (!paid(c) || !c.clientSlug) return json({ error: 'Not found' }, 404);
+    const id = String(b.id || '');
+    const k = `clientlead:${c.clientSlug}:${id}`;
+    const lead = /^[A-Za-z0-9_-]{6,64}$/.test(id) ? await store.get(k) : null;
+    if (!lead) return json({ error: 'That request was not found.' }, 404);
+    const status = ['new', 'called', 'quoted', 'won', 'lost'].includes(b.status) ? b.status : 'new';
+    const amount = String(b.amount ?? lead.amount ?? '').replace(/[^\d.,$]/g, '').slice(0, 20);
+    await store.set(k, { ...lead, status, amount, statusAt: new Date().toISOString() });
+    if (status === 'won' && lead.status !== 'won') {
+      const at = new Date().toISOString();
+      await store.set(`win:${email}:${at}`, { at, email, business: c.profile?.business_name || '', title: `${lead.fields.service || 'Job'} for ${lead.fields.name} (from your lead page)`, kind: 'private', amount, quote: '', share: false });
+    }
+    return json({ ok: true, status, amount });
   }
 
   /* ---- report a win ---- */

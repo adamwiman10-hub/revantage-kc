@@ -141,6 +141,14 @@ export function parseBidText(input) {
   out.summary = clean(summary).slice(0, 1500);
   out.naics = (text.match(/\bNAICS(?: code)?s?\s*[:#]?\s*(\d{6})\b/i) || [])[1] || guessNaics(out.title) || guessNaics(out.summary) || '';
 
+  // The buyer's contact: the first email and phone in the notice that aren't the alert service's own.
+  const flatC = text.replace(/\n/g, ' ');
+  const em = (flatC.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).find((e) => !/no-?reply|donotreply|unsubscribe|notification|alerts?@|questcdn|publicpurchase|bidnet|demandstar|missouribuys|bonfire|periscope|mail\.(?:google|yahoo)/i.test(e));
+  if (em) out.contactEmail = em.toLowerCase();
+  const ph = flatC.match(/(?:phone|tel|call|contact)[^0-9(]{0,20}(\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/i) || flatC.match(/\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/);
+  if (ph) out.contactPhone = (ph[1] || ph[0]).trim();
+  const nm = flatC.match(/(?:[Cc]ontact|[Bb]uyer|[Pp]urchasing [Aa]gent|[Pp]rocurement [Oo]fficer|[Qq]uestions? (?:to|should be directed to))\s*[:\-]?\s*([A-Z][a-z]+(?: [A-Z]\.)? [A-Z][a-zA-Z'-]+)/);
+  if (nm && (out.contactEmail || out.contactPhone)) out.contactName = nm[1];
   out.found = ['title', 'agency', 'solNumber', 'deadline', 'city', 'url', 'naics'].filter((k) => out[k]);
   return out;
 }

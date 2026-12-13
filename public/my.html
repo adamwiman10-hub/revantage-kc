@@ -5,116 +5,243 @@
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Your dashboard | Revantage KC</title>
-<meta name="description" content="Tell us what you need done in the Kansas City area and we will connect you with a local contractor who does that work. Free, no obligation.">
+<meta name="description" content="Your Revantage KC dashboard: quote requests, early job leads, government contracts and deadlines in one place.">
 <meta name="theme-color" content="#0f172a">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="app.css">
-<script src="app.js" defer></script>
-<style>.reach{margin:8px 0 0;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:8px 10px;font-size:.88rem;line-height:1.45}.reach strong{color:#0c4a6e}.reach-lbl{display:block;font-size:.7rem;font-weight:800;letter-spacing:.04em;color:#0369a1;text-transform:uppercase;margin-bottom:2px}</style>
+<link rel="stylesheet" href="my.css">
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-
-<header class="site-head">
-  <div class="wrap head-row">
-    <a class="brand" href="index.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0369a1"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a>
-    <button class="menu-btn" type="button" data-menu="site-nav" aria-expanded="false" aria-controls="site-nav">Menu</button>
-    <nav id="site-nav" class="site-nav" aria-label="Main">
-      <a class="nav-link" href="how-it-works.html">How it works</a><a class="nav-link" href="industries.html">Industries</a><a class="nav-link" href="jobs.html">Open jobs</a><a class="nav-link" href="pricing.html">Pricing</a><a class="nav-link" href="about.html">About</a><a class="nav-link" href="contact.html">Contact</a>
-      <a class="btn btn-primary btn-sm" href="free-search.html">Free contract search</a>
-    </nav>
-  </div>
-</header>
-<main id="main">
-<section class="band"><div class="wrap"><h1 id="my-h">Your dashboard</h1><p id="my-sub">Your contracts, deadlines and early private job leads in one place.</p></div></section>
-<section class="section"><div class="wrap" id="my">
-<form class="panel narrow" id="my-login" hidden>
-  <h2>Sign in</h2><p>Enter the email you use with Revantage KC. We'll email you a sign-in link. No password needed.</p>
-  <div class="field"><label for="my-email">Email</label><input id="my-email" type="email" required autocomplete="email" maxlength="254"></div>
-  <p class="err" id="my-err" role="alert"></p>
-  <button class="btn btn-primary" type="submit">Email me a sign-in link</button>
-  <p class="hint">New here? <a href="free-search.html">Start with a free contract search</a>.</p>
-</form>
-<div id="my-app" hidden></div>
-</div></section>
+<div id="root"><p style="padding:40px;text-align:center;color:#64748b">Loading your dashboard…</p></div>
 <script>
 {
-  const $ = (s) => document.getElementById(s);
-  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const day = (iso) => iso ? new Date(iso).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' }) : '';
-  const left = (iso) => { if (!iso) return ''; const d = Math.ceil((new Date(iso) - Date.now()) / 86400e3); return d < 0 ? 'closed' : d === 0 ? 'due today' : d === 1 ? 'due tomorrow' : `${d} days left`; };
-  const post = (p, b) => fetch('/api/my/' + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify(b || {}) }).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong.'); return d; });
-  $('my-login').addEventListener('submit', async (e) => {
-    e.preventDefault(); $('my-err').textContent = ''; const b = e.submitter; b.disabled = true;
-    try { await post('login', { email: $('my-email').value }); $('my-login').innerHTML = '<h2>Check your email</h2><p>If that address is on file, a sign-in link is on its way. It works once and lasts 30 minutes. Check Spam if you don\'t see it in a minute.</p>'; }
-    catch (err) { $('my-err').textContent = err.message; b.disabled = false; }
+const root = document.getElementById('root');
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TZ = { timeZone: 'America/Chicago' };
+const day = (iso) => iso ? new Date(iso).toLocaleDateString('en-US', { ...TZ, month: 'short', day: 'numeric' }) : '';
+const when = (iso) => { if (!iso) return ''; const d = new Date(iso); const t = d.toLocaleTimeString('en-US', { ...TZ, hour: 'numeric', minute: '2-digit' }); const k = (x) => x.toLocaleDateString('en-CA', TZ); const n = new Date(); return k(d) === k(n) ? `Today, ${t}` : k(d) === k(new Date(n - 864e5)) ? 'Yesterday' : day(iso); };
+const daysLeft = (iso) => iso ? Math.ceil((new Date(iso) - Date.now()) / 864e5) : null;
+const tel = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
+const money = (n) => n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : `$${n}`;
+const LOGO = '<div class="logo"><i>R</i>Revantage <span>KC</span></div>';
+const post = (p, b) => fetch('/api/my/' + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify(b || {}) }).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong.'); return d; });
+const STATUS = { new: '🔵 New', called: 'Called', quoted: 'Quoted', won: 'Won', lost: 'Lost' };
+
+/* ---------- sign in ---------- */
+function login() {
+  root.innerHTML = `<div class="login"><form id="lf">${LOGO}<h1>Sign in to your dashboard</h1><p>Enter the email you use with Revantage KC. We'll email you a sign-in link. No password needed.</p>
+  <label for="le">Email</label><input id="le" type="email" required autocomplete="email" maxlength="254"><p class="err" id="lerr" role="alert"></p>
+  <button class="btn b1" type="submit">Email me a sign-in link</button><small>New here? <a href="pricing.html">See plans</a> · <a href="free-search.html">Free contract search</a></small></form></div>`;
+  document.getElementById('lf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const b = e.submitter; b.disabled = true; document.getElementById('lerr').textContent = '';
+    try { await post('login', { email: document.getElementById('le').value }); e.target.innerHTML = `${LOGO}<h1>Check your email</h1><p>If that address is on file, a sign-in link is on its way. It works once and lasts 30 minutes. Check Spam if you don't see it in a minute.</p>`; }
+    catch (err) { document.getElementById('lerr').textContent = err.message; b.disabled = false; }
   });
-  async function load() {
-    const r = await fetch('/api/my', { credentials: 'same-origin' });
-    if (r.status === 401) { $('my-login').hidden = false; return; }
-    const d = await r.json();
-    $('my-h').textContent = d.business || 'Your dashboard';
-    $('my-sub').textContent = `${d.plan ? d.plan + ' plan' : 'Free account'}${d.industry ? ' · ' + d.industry : ''} · ${d.email}`;
-    const soon = d.contracts.filter((c) => c.deadline && new Date(c.deadline) - Date.now() < 7 * 86400e3 && new Date(c.deadline) > Date.now());
-    $('my-app').innerHTML = `
-    <div class="stats">
-      <div class="stat"><span>Open contracts sent to you</span><strong>${d.contracts.length}</strong><small>${soon.length} due in the next 7 days</small></div>
-      <div class="stat"><span>Private leads in your trade</span><strong>${d.leadCount}</strong><small>from KC public records, last 3 weeks</small></div>
-      <div class="stat"><span>Wins reported</span><strong>${d.wins.length}</strong><small><a href="#win">Report a win</a></small></div>
+}
+
+/* ---------- pieces ---------- */
+function leadCard(l, i) {
+  const r = l.reach;
+  return `<div class="lead"${i >= 9 ? ' data-more hidden' : ''}><span class="k">${esc(l.type)} <span class="pill ${l.strength === 'likely' ? 'p-likely' : 'p-possible'}">${l.strength === 'likely' ? 'Likely need' : 'Possible need'}</span></span>
+  <h3>${esc(l.company?.name || l.title)}</h3><span class="a">📍 ${esc(l.address || '')}${l.date ? ` · ${esc(day(l.date))}` : ''}</span>
+  ${l.tip ? `<span class="a">${esc(l.tip)}</span>` : ''}
+  ${r ? `<div class="reach">${r.parts.map(([t, b]) => b ? `<strong>${esc(t)}</strong>` : esc(t)).join('')}${r.buttons.length ? `<div class="btns">${r.buttons.map((x) => `<a class="btn ${x.primary ? 'b1' : 'b2'}" href="${esc(x.url)}" ${/^https?:/.test(x.url) ? 'target="_blank" rel="noopener"' : ''}>${esc(x.label)}</a>`).join('')}</div>` : ''}</div>` : ''}</div>`;
+}
+function quoteRow(q, demo) {
+  const st = q.status || 'new';
+  return `<tr data-id="${esc(q.id)}"><td class="who"><strong>${esc(q.name)}</strong><small>${esc(when(q.at))}${q.address ? ` · ${esc(q.address)}` : ''}</small>${q.message ? `<span class="msg">“${esc(q.message.slice(0, 140))}”</span>` : ''}</td>
+  <td><a class="tel" href="${esc(tel(q.phone))}">${esc(q.phone)}</a>${q.email ? `<br><a class="small" href="mailto:${esc(q.email)}" style="font-size:12px">${esc(q.email)}</a>` : ''}</td>
+  <td class="hide-sm">${esc(q.service || 'Quote request')}</td>
+  <td style="white-space:nowrap"><select class="st" data-v="${st}" aria-label="Status for ${esc(q.name)}"${demo ? ' disabled' : ''}>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === st ? ' selected' : ''}>${v}</option>`).join('')}</select>${['quoted', 'won'].includes(st) ? `<input class="amt" placeholder="$ amount" value="${esc(q.amount)}" aria-label="Amount"${demo ? ' disabled' : ''}>` : ''}</td>
+  <td><a class="btn ${st === 'new' ? 'b1' : 'b2'}" href="${esc(tel(q.phone))}">Call</a></td></tr>`;
+}
+
+function render(d, demo = false) {
+  const first = (d.name || '').trim().split(/\s+/)[0];
+  const hour = Number(new Date().toLocaleString('en-US', { ...TZ, hour: 'numeric', hour12: false }));
+  const hi = `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}${first ? `, ${first}` : ''}`;
+  const p = d.page;
+  const reqs = p?.requests || [];
+  const fresh = reqs.filter((q) => q.status === 'new');
+  const now = Date.now();
+  const open = d.contracts.filter((c) => !c.deadline || new Date(c.deadline) > now);
+  const soon = open.filter((c) => c.deadline && daysLeft(c.deadline) <= 7);
+  const likely = d.leads.filter((l) => l.strength === 'likely').length;
+  const upcoming = open.filter((c) => c.deadline && daysLeft(c.deadline) <= 45).slice(0, 5);
+  const max = Math.max(1, ...(p?.series || []).map((x) => x.views));
+  const pk = d.planKey;
+  const gov = pk && pk !== 'leads';
+  const ask = (s) => `contact.html?subject=${encodeURIComponent(s)}`;
+  const svc = [
+    [!!p, '🌐', 'Your lead page', 'A page that brings homeowners to you, with a quote form and a call button.', 'Ask about it', ask('Lead page for my business')],
+    [true, '📍', 'Early job leads', 'New homes, repair orders and storm areas from public records, sent as they come in.'],
+    [gov, '🏛️', 'Contract matching', pk === 'starter' ? 'Government jobs that fit you, checked by hand, every week.' : 'Government jobs that fit you, checked by hand, every weekday.', 'Upgrade', 'pricing.html'],
+    [!!p?.crm, '🔗', 'CRM hookup', 'Every quote request goes straight into your CRM in seconds.', 'Ask about it', ask('Connect my CRM')],
+    [false, '📝', 'Bid help', 'We read the bid documents with you and help you put your bid together.', 'Ask about it', ask('Bid help')],
+    [false, '⭐', 'Google Business Profile', 'Show up on Google Maps when people nearby search for your trade.', 'Ask about it', ask('Google Business Profile setup')],
+    [pk === 'enterprise', '👥', 'Team access', 'Reports sent to up to 10 people on your team.', 'Upgrade', 'pricing.html'],
+  ];
+  const nav = [['top', '🏠 Overview'], ['quotes', '📞 Quote requests', fresh.length], ['leads', '📍 Job leads', d.leads.length], ['contracts', '🏛️ Contracts'], ['page', '🌐 Your lead page'], ['services', '⭐ Your services'], ['wins', '🏆 Wins'], ['reports', '📨 Past reports']];
+  return `<div class="app">
+<aside class="side">${LOGO}
+  <nav class="nav">${nav.map(([id, t, n], i) => `<a ${i ? '' : 'class="on" '}href="#${id}">${t}${n ? ` <b>${n}</b>` : ''}</a>`).join('')}<a href="welcome.html">⚙️ Profile</a></nav>
+  <div class="help"><strong>Questions? Ask ${esc(d.contact.name)}</strong>Your Revantage KC contact.<br>${d.contact.phone ? `<a href="${esc(tel(d.contact.phone))}">${esc(d.contact.phone)}</a> · ` : ''}<a href="mailto:${esc(d.contact.email)}">Email</a>
+  <button class="out" type="button" data-out>Sign out</button></div>
+</aside>
+<main>
+  <div class="top" id="top">
+    <div><h1>${esc(hi)}</h1><p>${esc(d.business || d.email)}${d.industry ? ` · ${esc(d.industry)}` : ''} · <span class="pill p-plan">${esc(d.plan || '')} plan</span>${d.status === 'past_due' ? ' <span class="pill p-due">Payment due</span>' : ''}</p></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${p ? `<a class="btn b2" href="${esc(p.url)}" target="_blank" rel="noopener">Open your lead page</a>` : ''}${d.portal ? `<a class="btn b3" href="${esc(d.portal)}">Manage plan</a>` : ''}<button class="btn b3" type="button" data-out>Sign out</button></div>
+  </div>
+  ${d.status === 'past_due' ? `<div class="banner" style="background:linear-gradient(120deg,#7c2d12,#b45309)"><div style="font-size:30px">⚠️</div><div><h2>Your last payment didn't go through</h2><p>Update your card to keep your leads coming.</p></div>${d.portal ? `<a class="btn" href="${esc(d.portal)}">Update card</a>` : ''}</div>` : ''}
+  ${fresh.length ? `<div class="banner"><div style="font-size:30px">📞</div><div><h2>${fresh.length} ${fresh.length === 1 ? 'person is' : 'people are'} waiting for your call</h2><p>Call them back fast. Most homeowners hire whoever calls first.</p></div><a class="btn" href="#quotes">See quote requests</a></div>`
+    : `<div class="banner"><div style="font-size:30px">📍</div><div><h2>${d.leads.length} early job leads in your trade</h2><p>From Kansas City area public records. Reach out before anyone else does.</p></div><a class="btn" href="#leads">See job leads</a></div>`}
+
+  <div class="kpis">
+    <div class="kpi"><span>Quote requests</span><strong>${p ? p.leads30 : '—'}</strong><small>${p ? `last 30 days${p.thisWeek || p.lastWeek ? ` · <span class="${p.thisWeek >= p.lastWeek ? 'up' : ''}">${p.thisWeek >= p.lastWeek ? '▲' : '▼'} ${p.thisWeek} this week</span>` : ''}` : 'Comes with a lead page'}</small></div>
+    <div class="kpi"><span>Early job leads for you</span><strong>${d.leads.length}</strong><small>${likely} likely need your work</small></div>
+    <div class="kpi"><span>Open contracts</span><strong>${open.length}</strong><small>${soon.length} due in the next 7 days</small></div>
+    <div class="kpi"><span>Lead page visits</span><strong>${p ? p.views : '—'}</strong><small>${p ? `last 30 days · ${p.calls} call taps` : 'Ask us to set one up'}</small></div>
+  </div>
+
+  <div class="grid">
+    <section class="card" id="quotes">
+      <div class="card-h"><h2>Quote requests</h2>${p ? `<span class="pill ${p.live ? 'p-won' : 'p-possible'}">● ${p.live ? 'Page live' : 'Page paused'}</span>` : ''}</div>
+      <p class="sub">From your lead page. These people asked <em>you</em> for a quote. Mark each one as you go.</p>
+      ${reqs.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Customer</th><th>Phone</th><th class="hide-sm">Needs</th><th>Status</th><th></th></tr></thead><tbody>${reqs.slice(0, 25).map((q) => quoteRow(q, demo)).join('')}</tbody></table></div>`
+        : `<div class="empty">${p ? 'No quote requests yet. They show up here, and in your email, the moment someone fills out your page.' : 'Get a page that sends homeowners straight to your phone. We build it and send you every request.'}${p ? '' : `<br><a class="btn b2" href="${ask('Lead page for my business')}">Ask about a lead page</a>`}</div>`}
+    </section>
+    <section class="card">
+      <div class="card-h"><h2>Coming up</h2></div>
+      ${upcoming.length ? `<ul class="dl">${upcoming.map((c) => { const n = daysLeft(c.deadline); const dt = new Date(c.deadline); return `<li><div class="date"><small>${esc(dt.toLocaleDateString('en-US', { ...TZ, month: 'short' }))}</small><b>${esc(dt.toLocaleDateString('en-US', { ...TZ, day: 'numeric' }))}</b></div><div class="t"><strong title="${esc(c.title)}">${esc(c.title)}</strong><small>${esc(c.agency || '')} · bid due</small></div>${n <= 7 ? `<span class="pill ${n <= 3 ? 'p-due' : 'p-called'}">${n <= 0 ? 'today' : `${n} day${n === 1 ? '' : 's'}`}</span>` : ''}</li>`; }).join('')}</ul>`
+        : `<div class="empty">${gov ? 'No bid deadlines in the next 45 days. New contracts show up here as we send them.' : 'Government contract deadlines show up here on the Starter plan and up.'}</div>`}
+    </section>
+  </div>
+
+  <section class="card" id="leads" style="margin:0 0 18px">
+    <div class="card-h"><h2>Early job leads near you</h2><span class="sub" style="margin:0">${d.leads.length} leads · ${likely} likely</span></div>
+    <p class="sub">From Kansas City area public records. These aren't posted jobs yet, so you can reach out first.</p>
+    ${d.leads.length ? `<div class="leads">${d.leads.map(leadCard).join('')}</div>${d.leads.length > 9 ? `<p class="more"><button class="btn b2" type="button" data-more-btn>Show all ${d.leads.length} leads</button></p>` : ''}`
+      : `<div class="empty">No leads in your trade right now. We check public records every day.${d.industry ? '' : ` <a href="welcome.html">Add your trade to your profile</a> so we know what to look for.`}</div>`}
+  </section>
+
+  <div class="grid">
+    <section class="card" id="contracts">
+      <div class="card-h"><h2>Government contracts matched to you</h2><span class="sub" style="margin:0">${open.length} open</span></div>
+      <p class="sub">Hand-checked by ${esc(d.contact.name)}. The circle shows how well each one fits your business.</p>
+      ${open.length ? `<ul class="con">${open.slice(0, 12).map((c) => `<li>${c.fit != null ? `<div class="fit" style="--v:${Math.max(0, Math.min(100, c.fit))}"><span>${esc(c.fit)}</span></div>` : ''}<div class="t"><strong>${esc(c.title)}</strong>${c.contact && (c.contact.phone || c.contact.email) ? `<small class="who-c">📞 ${esc([c.contact.name, c.contact.phone, c.contact.email].filter(Boolean).join(' · '))}</small>` : ''}<small>${esc([c.agency, [c.city, c.state].filter(Boolean).join(', '), c.deadline && `due ${day(c.deadline)}`, c.valueMax && `est. ${money(c.valueMax)}`].filter(Boolean).join(' · '))}</small></div><div class="cbtn">${c.contact?.phone ? `<a class="btn b1" href="${esc(tel(c.contact.phone))}" title="Call ${esc(c.contact.name || 'the buyer')}">Call buyer</a>` : ''}${c.contact?.email ? `<a class="btn b2" href="mailto:${esc(c.contact.email)}?subject=${encodeURIComponent('Question about ' + c.title)}">Email</a>` : ''}<a class="btn b3" href="contract.html?id=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Details</a></div></li>`).join('')}</ul>`
+        : `<div class="empty">${gov ? 'Your matched contracts show up here after each report.' : 'Government contracts that fit you come with the Starter plan and up.'}${gov ? '' : `<br><a class="btn b2" href="pricing.html">See plans</a>`}</div>`}
+    </section>
+    <section class="card" id="page">
+      <div class="card-h"><h2>Your lead page</h2>${p ? `<span class="pill ${p.live ? 'p-won' : 'p-possible'}">● ${p.live ? 'Live' : 'Paused'}</span>` : ''}</div>
+      ${p ? `<p class="sub">Visits and quote requests, last 14 days</p>
+      <div class="chart">${p.series.map((x) => `<div title="${esc(day(x.day + 'T12:00:00'))}: ${x.views} visits, ${x.leads} requests" style="height:${Math.max(3, Math.round(x.views / max * 100))}%"><i style="height:${x.views ? Math.round(Math.min(x.leads, x.views) / x.views * 100) : 0}%"></i></div>`).join('')}</div>
+      ${p.series.some((x) => x.views) ? '' : '<p class="sub" style="margin:-60px 0 46px;text-align:center">No visits yet. Share your link to get started.</p>'}<div class="legend"><span style="--c:#bae6fd">Visits</span><span style="--c:#0369a1">Requests and calls</span></div>
+      <div class="lp"><code>${esc(p.url.replace(/^https?:\/\//, ''))}</code><button class="btn b3" type="button" data-copy="${esc(p.url)}">Copy</button></div>
+      <p class="sub" style="margin:10px 0 0">Every request is emailed to you${p.sendTo ? ` at ${esc(p.sendTo)}` : ''} right away${p.crm ? ' and sent to your CRM' : ''}. Share this link on Facebook, Nextdoor and your truck.</p>`
+      : `<div class="empty">We can build you a page that collects quote requests from homeowners and sends each one to your phone and email.<br><a class="btn b2" href="${ask('Lead page for my business')}">Ask about a lead page</a></div>`}
+    </section>
+  </div>
+
+  ${d.subs.length ? `<section class="card" style="margin:0 0 18px"><div class="card-h"><h2>Winners who may need a subcontractor</h2></div><p class="sub">These companies just won public jobs that include your kind of work. <a href="mailto:${esc(d.contact.email)}?subject=Introduce%20me%20to%20a%20winner">Email us</a> and we'll introduce you.</p>
+    <ul class="subs">${d.subs.map((a) => `<li><strong>${esc(a.winner)}</strong> won ${esc(a.title)}${a.amount ? ` (${esc(a.amount)})` : ''}<small>${esc(a.agency)}${a.city ? ` · ${esc(a.city)}` : ''} · ${esc(day(a.at))}</small></li>`).join('')}</ul></section>` : ''}
+
+  <section class="card" id="services" style="margin:0 0 18px">
+    <div class="card-h"><h2>Your services from Revantage KC</h2><a href="pricing.html">Compare plans →</a></div>
+    <div class="svc">${svc.map(([on, ic, t, desc, cta, href]) => `<div class="s ${on ? 'on' : 'off'}"><div class="ic">${ic}</div><h3>${esc(t)}</h3><p>${esc(desc)}</p>${on ? '' : `<a class="btn b2" href="${esc(href)}">${esc(cta)}</a>`}</div>`).join('')}
+      <div class="s off"><div class="ic">🎁</div><h3>Refer a business</h3><p>When a business you send joins, you both get a month free.</p><div class="ref"><input value="${esc(d.refLink)}" readonly aria-label="Your referral link"><button class="btn b2" type="button" data-copy="${esc(d.refLink)}">Copy</button></div></div></div>
+  </section>
+
+  <div class="grid">
+    <section class="card" id="wins">
+      <div class="card-h"><h2>Your wins</h2></div>
+      <p class="sub">Won a job we sent you? Add it here. Quote requests you mark as Won are added for you.</p>
+      <form class="win-form" id="wf"><div><label for="wt">What did you win?</label><input id="wt" name="title" required maxlength="300" placeholder="e.g. Roof for a new home in Raymore"></div>
+        <div><label for="wk">Type</label><select id="wk" name="kind"><option value="private">Private job</option><option value="government">Government contract</option></select></div>
+        <div><label for="wa">Amount</label><input id="wa" name="amount" maxlength="20" inputmode="decimal" placeholder="$"></div>
+        <button class="btn b1" type="submit"${demo ? ' disabled' : ''}>Add</button></form>
+      ${d.wins.length ? `<ul class="wins" style="margin-top:12px">${d.wins.map((w) => `<li>🏆 <strong>${esc(w.title)}</strong>${w.amount ? ` · ${esc(w.amount)}` : ''} <span class="sub" style="margin:0">· ${esc(day(w.at))}</span></li>`).join('')}</ul>` : ''}
+    </section>
+    <section class="card">
+      <div class="card-h"><h2>What we did for you this month</h2></div>
+      <ul class="done">
+        <li><span class="d">✓</span><span>Checked <b>${d.month.records.toLocaleString()} public records</b> around Kansas City and found <b>${d.month.leads} leads</b> in your trade${d.month.likely ? `, <b>${d.month.likely}</b> likely need` : ''}</span></li>
+        ${gov ? `<li><span class="d">✓</span><span>Hand-picked <b>${d.month.contracts} government contract${d.month.contracts === 1 ? '' : 's'}</b> for you in <b>${d.month.reports} report${d.month.reports === 1 ? '' : 's'}</b></span></li>` : ''}
+        ${p ? `<li><span class="d">✓</span><span>Brought <b>${p.views} visitor${p.views === 1 ? '' : 's'}</b> to your lead page and sent you <b>${p.leads30} quote request${p.leads30 === 1 ? '' : 's'}</b> and <b>${p.calls} call${p.calls === 1 ? '' : 's'}</b></span></li>` : ''}
+        ${d.month.builderPhones ? `<li><span class="d">✓</span><span>Found the builder's phone number on <b>${d.month.builderPhones} lead${d.month.builderPhones === 1 ? '' : 's'}</b></span></li>` : ''}
+      </ul>
+    </section>
+  </div>
+
+  <section class="card" id="reports">
+    <div class="card-h"><h2>Past reports</h2></div>
+    ${d.reports.length ? `<ul class="reports">${d.reports.map((r) => `<li><span>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.subject)}</a>` : esc(r.subject)}</span><span class="sub" style="margin:0;white-space:nowrap">${esc(day(r.at))}</span></li>`).join('')}</ul>` : '<div class="empty">Your reports will be listed here.</div>'}
+  </section>
+</main></div>`;
+}
+
+/* ---------- locked: what they'd get, and the plans ---------- */
+const SAMPLE = (() => {
+  const t = (h) => new Date(Date.now() - h * 36e5).toISOString(); const f = (d) => new Date(Date.now() + d * 864e5).toISOString();
+  return { name: 'Mike', business: 'Your business', email: '', plan: 'Professional', planKey: 'professional', status: 'active', industry: 'Roofing', contact: { name: 'Adam', phone: '', email: 'revantagekc@gmail.com' }, portal: '', refLink: '', subs: [], wins: [], reports: [{ at: t(30), subject: 'Your daily contracts: 3 new matches' }],
+    month: { records: 1218, leads: 14, likely: 6, contracts: 6, reports: 20, builderPhones: 3 },
+    page: { url: 'https://revantagekc.netlify.app/c/your-business/', live: true, crm: true, sendTo: '', views: 128, calls: 5, leads30: 4, thisWeek: 3, lastWeek: 1, series: Array.from({ length: 14 }, (_, i) => ({ day: '2026-01-01', views: [4, 6, 5, 8, 7, 5, 9, 7, 8, 11, 8, 10, 12, 13][i], leads: [0, 1, 0, 1, 0, 0, 1, 0, 0, 2, 0, 1, 2, 2][i] })),
+      requests: [{ id: 'a', at: t(2), name: 'Jordan P.', phone: '(913) 555-0142', service: 'Roof replacement', address: 'Olathe', status: 'new' }, { id: 'b', at: t(26), name: 'Casey R.', phone: '(816) 555-0177', service: 'Hail damage repair', address: 'Lenexa', status: 'called' }, { id: 'c', at: t(70), name: 'Taylor M.', phone: '(913) 555-0119', service: 'Gutters', status: 'quoted', amount: '$4,800' }] },
+    contracts: [{ id: 'x', title: 'Facility roof repairs', agency: 'City agency', deadline: f(2), fit: 92, contact: { name: 'Pat Buyer', phone: '(913) 555-0150', email: 'purchasing@example.gov' } }, { id: 'y', title: 'Shelter re-roof', agency: 'County agency', deadline: f(6), fit: 86, valueMax: 180000, contact: { name: 'Lee Officer', phone: '(816) 555-0161', email: 'bids@example.gov' } }, { id: 'z', title: 'Gutter replacement', agency: 'Federal agency', deadline: f(27), fit: 74 }],
+    leads: [{ type: 'New home being built', strength: 'possible', company: { name: 'Example Homes LLC' }, address: '1000 Sample Trl, Raymore, MO', date: t(30), reach: { parts: [['Call the builder: '], ['Example Homes LLC', true], [' at '], ['(816) 555-0100', true]], buttons: [{ label: 'Call (816) 555-0100', url: 'tel:8165550100', primary: true }] } },
+      { type: 'Storm damage reported', strength: 'likely', title: 'Hail, 1.25 inch', address: 'Olathe, KS', date: t(50), reach: { parts: [['Drive the area', true], [' and post an offer in local groups.']], buttons: [] } },
+      { type: 'Roof repair ordered', strength: 'likely', title: 'City ordered a roof repair', address: '4200 block of Sample St, Kansas City, MO', date: t(80), reach: { parts: [['Mail a postcard', true], [' or leave a door hanger.']], buttons: [] } }] };
+})();
+function locked(d) {
+  const L = d.links || {};
+  const plan = (k, name, price, pts, pop) => `<div class="plan${pop ? ' pop' : ''}">${pop ? '<span class="pill p-plan" style="align-self:flex-start">Most popular</span>' : ''}<h3>${name}</h3><div class="pr">$${price}<small> / month</small></div><ul>${pts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><a class="btn ${pop ? 'b1' : 'b2'}" href="${esc(L[k] || 'pricing.html')}">Choose ${name}</a></div>`;
+  const back = d.status === 'canceled' || d.status === 'paused';
+  root.innerHTML = `<div class="locked"><div class="blur" aria-hidden="true">${render({ ...SAMPLE, business: d.business || 'Your business', name: d.name }, true)}</div>
+  <div class="lock" role="dialog" aria-labelledby="lock-h"><div class="lock-card">${LOGO}
+    <h2 id="lock-h">🔒 ${back ? 'Welcome back. Restart your plan to unlock your dashboard' : 'Choose a plan to unlock your dashboard'}</h2>
+    <p>This is what you get${d.business ? ` for ${esc(d.business)}` : ''}: quote requests with phone numbers, early job leads before anyone else, government contracts matched to you, and every deadline in one place. Cancel any time.</p>
+    <div class="plans">
+      ${plan('leads', 'Leads only', 19, ['Early job leads in your trade', 'How to reach each one', 'Your dashboard'])}
+      ${plan('starter', 'Starter', 49, ['Everything in Leads only', 'Government contracts, weekly', 'Deadline list'])}
+      ${plan('professional', 'Professional', 99, ['Everything in Starter', 'Daily alerts and fit scores', 'Questions answered by email'], true)}
+      ${plan('enterprise', 'Enterprise', 249, ['Everything in Professional', 'Up to 10 team members', 'Priority support'])}
     </div>
-    <section class="panel"><h2>Your contracts and deadlines</h2>
-    ${d.contracts.length ? `<div class="table-wrap"><table><thead><tr><th>Contract</th><th>Due</th><th>Sent</th></tr></thead><tbody>${d.contracts.map((c) => `<tr><td><a href="contract.html?id=${encodeURIComponent(c.id)}">${esc(c.title)}</a><br><span class="muted small">${esc(c.agency || '')}</span></td><td>${esc(day(c.deadline)) || '—'}<br><span class="small ${/today|tomorrow/.test(left(c.deadline)) ? 'err' : 'muted'}">${esc(left(c.deadline))}</span></td><td class="small">${esc(day(c.sentAt))}</td></tr>`).join('')}</tbody></table></div>` : `<p class="muted">No open contracts yet. ${d.paid ? 'Your next report will add some.' : '<a href="free-search.html">Get a free contract search</a> and they will show up here.'}</p>`}
-    </section>
-    <section class="panel"><h2>Early private job leads</h2>
-    ${d.paid ? (d.leads.length ? `<p class="hint">Early leads from Kansas City area public records that fit your trade: properties that will likely need your kind of work soon. These are not posted jobs, so nobody is taking bids yet. Reach out first, before the owner starts looking. <strong>Likely need</strong>: the owner was ordered to fix something or a problem was reported. <strong>Possible need</strong>: something new is happening there that usually leads to hiring.</p><div class="table-wrap"><table><thead><tr><th>Lead</th><th>Date</th><th>Address</th></tr></thead><tbody>${d.leads.map((l, i) => `<tr${i >= 25 ? ' class="more-lead" hidden' : ''}><td><strong>${esc(l.title)}</strong><br><span class="chip ${l.strength === 'likely' ? 'chip-good' : 'chip-neutral'}">${l.strength === 'likely' ? 'Likely need' : 'Possible need'}</span> <span class="small muted">${esc(l.type)} · ${esc(l.source)}</span>${l.tip ? `<br><span class="small">${esc(l.tip)}</span>` : ''}${l.reach ? `<div class="reach"><span class="reach-lbl">How to reach them</span>${l.reach.parts.map(([t, b]) => b ? `<strong>${esc(t)}</strong>` : esc(t)).join('')}${l.reach.buttons.length ? `<div class="row" style="margin-top:6px">${l.reach.buttons.map((x) => `<a class="btn btn-sm ${x.primary ? 'btn-primary' : 'btn-secondary'}" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a>`).join('')}</div>` : ''}</div>` : ''}</td><td class="small">${esc(day(l.date))}</td><td>${l.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address)}" target="_blank" rel="noopener">${esc(l.address)}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>${d.leads.length > 25 ? `<p><button class="btn btn-secondary" type="button" id="more-leads">Show all ${d.leads.length} leads</button></p>` : ''}` : `<p class="muted">No leads in your trade right now. ${d.industry ? '' : 'Your profile has no trade set. <a href="contact.html?subject=Set%20my%20trade">Tell us your trade</a>.'}</p>`)
-      : `<p>We found <strong>${d.leadCount}</strong> early leads for private work in your trade in the last 3 weeks: repair orders, new businesses, new homes and remodels from Kansas City area public records.</p><p><a class="btn btn-primary" href="pricing.html">Get them from $19 a month</a></p>`}
-    </section>
-    ${d.subs.length ? `<section class="panel" id="subs"><h2>Winners who may need a subcontractor</h2>
-      <p class="hint">These companies just won government jobs that include your kind of work. Winners often hire smaller local companies for part of the job, and many public jobs have goals for hiring small, minority-owned and woman-owned businesses. <a href="mailto:revantagekc@gmail.com?subject=Introduce%20me%20to%20a%20winner">Email us</a> and we'll introduce you.</p>
-      <div class="table-wrap"><table><thead><tr><th>Company</th><th>Won</th><th>Recorded</th></tr></thead><tbody>${d.subs.map((a) => `<tr><td><strong>${esc(a.winner)}</strong></td><td>${esc(a.title)}${a.amount ? ` <span class="small muted">(${esc(a.amount)})</span>` : ''}<br><span class="small muted">${esc(a.agency)}${a.city ? ` · ${esc(a.city)}` : ''}</span></td><td class="small">${esc(day(a.at))}</td></tr>`).join('')}</tbody></table></div>
-    </section>` : ''}
-    <section class="panel" id="refer"><h2>Refer a business, get a month free</h2>
-      <p>Know another contractor or service business in Kansas City? Send them your link. When they subscribe to any plan, <strong>you both get a month free</strong>.</p>
-      <div class="row"><input id="ref-link" value="${esc(d.refLink)}" readonly style="flex:1;min-width:0" aria-label="Your referral link"><button class="btn btn-primary" type="button" id="ref-copy">Copy link</button></div>
-    </section>
-    <section class="panel" id="win"><h2>Report a win</h2>
-      <p>Won a job we sent you? Tell us. It helps us send you more of what works.</p>
-      <form id="win-form" class="form">
-        <div class="field"><label for="w-title">What did you win?</label><input id="w-title" name="title" required maxlength="300" placeholder="e.g. City of Olathe sidewalk repairs"></div>
-        <div class="grid-2"><div class="field"><label for="w-kind">Type</label><select id="w-kind" name="kind"><option value="government">Government contract</option><option value="private">Private job lead</option></select></div>
-        <div class="field"><label for="w-amount">Amount (optional)</label><input id="w-amount" name="amount" maxlength="20" inputmode="decimal" placeholder="$25,000"></div></div>
-        <div class="field"><label for="w-quote">A sentence about working with us (optional)</label><textarea id="w-quote" name="quote" rows="3" maxlength="1000"></textarea></div>
-        <label class="check"><input type="checkbox" name="share" value="1"><span>You can quote me and my business name on your website.</span></label>
-        <button class="btn btn-primary" type="submit">Send</button>
-      </form>
-      ${d.wins.length ? `<h3>Your wins</h3><ul>${d.wins.map((w) => `<li>${esc(w.title)}${w.amount ? ` (${esc(w.amount)})` : ''} · ${esc(day(w.at))}</li>`).join('')}</ul>` : ''}
-    </section>
-    <section class="panel"><h2>Past reports</h2>
-    ${d.reports.length ? `<ul>${d.reports.map((r) => `<li>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.subject)}</a>` : esc(r.subject)} · ${esc(day(r.at))}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>'}
-    </section>
-    <p class="row">${d.portal ? `<a class="btn btn-secondary" href="${esc(d.portal)}">Manage your subscription</a>` : ''}<a class="btn btn-secondary" href="welcome.html">Update your business profile</a><button class="btn btn-secondary" id="my-out" type="button">Sign out</button></p>`;
-    $('my-app').hidden = false;
-    $('more-leads')?.addEventListener('click', (e) => { document.querySelectorAll('.more-lead').forEach((r) => (r.hidden = false)); e.target.remove(); });
-    $('ref-copy').addEventListener('click', async (e) => { try { await navigator.clipboard.writeText(d.refLink); e.target.textContent = 'Copied'; } catch { $('ref-link').select(); } });
-    $('my-out').addEventListener('click', async () => { await post('logout').catch(() => {}); location.reload(); });
-    $('win-form').addEventListener('submit', async (e) => {
-      e.preventDefault(); const f = new FormData(e.target); const b = e.submitter; b.disabled = true;
-      try { await post('win', { title: f.get('title'), kind: f.get('kind'), amount: f.get('amount'), quote: f.get('quote'), share: f.get('share') === '1' }); load(); }
-      catch (err) { alert(err.message); b.disabled = false; }
-    });
-  }
-  load().catch(() => { $('my-login').hidden = false; });
+    <div class="lock-foot"><span>Secure checkout by Stripe. Use <strong>${esc(d.email)}</strong> so your dashboard unlocks right away.</span><span>${d.portal ? `<a href="${esc(d.portal)}">Manage billing</a> · ` : ''}<a href="pricing.html">Compare plans</a> · <a href="#" data-out>Sign out</a></span></div>
+  </div></div></div>`;
+}
+
+/* ---------- wiring ---------- */
+function wire(d) {
+  root.querySelectorAll('[data-out]').forEach((b) => b.addEventListener('click', async (e) => { e.preventDefault(); await post('logout').catch(() => {}); location.reload(); }));
+  root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1500); } catch {} }));
+  root.querySelector('[data-more-btn]')?.addEventListener('click', (e) => { root.querySelectorAll('[data-more]').forEach((x) => (x.hidden = false)); e.target.remove(); });
+  const nav = [...root.querySelectorAll('.nav a[href^="#"]')];
+  nav.forEach((a) => a.addEventListener('click', () => { nav.forEach((x) => x.classList.toggle('on', x === a)); }));
+  root.querySelectorAll('tr[data-id]').forEach((tr) => {
+    const save = async () => {
+      const sel = tr.querySelector('.st'); const amt = tr.querySelector('.amt');
+      try { await post('quote-status', { id: tr.dataset.id, status: sel.value, amount: amt?.value }); const q = d.page.requests.find((x) => x.id === tr.dataset.id); Object.assign(q, { status: sel.value, amount: amt?.value || q.amount || '' }); if (sel.value === 'won') return load(); show(d); }
+      catch (err) { alert(err.message); }
+    };
+    tr.querySelector('.st')?.addEventListener('change', save);
+    tr.querySelector('.amt')?.addEventListener('change', save);
+  });
+  root.querySelector('#wf')?.addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = new FormData(e.target); const b = e.submitter; b.disabled = true;
+    try { await post('win', { title: f.get('title'), kind: f.get('kind'), amount: f.get('amount') }); load(); } catch (err) { alert(err.message); b.disabled = false; }
+  });
+}
+function show(d) { root.innerHTML = render(d); wire(d); }
+async function load() {
+  const r = await fetch('/api/my', { credentials: 'same-origin' });
+  if (r.status === 401) return login();
+  const d = await r.json();
+  document.title = `${d.business || 'Your dashboard'} | Revantage KC`;
+  if (d.locked) { locked(d); wire(d); return; }
+  show(d);
+  if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+}
+load().catch(() => login());
 }
 </script>
-</main>
-<footer class="site-foot">
-  <div class="wrap foot-grid">
-    <div><a class="brand" href="index.html"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0369a1"/><path d="M9 24V8h8.2c3.4 0 5.6 2 5.6 5 0 2.2-1.2 3.8-3.2 4.5L24 24h-4.4l-3.8-6H13v6Zm4-9.4h3.8c1.4 0 2.2-.6 2.2-1.7s-.8-1.7-2.2-1.7H13Z" fill="#fff"/></svg><span>Revantage <b>KC</b></span></a><p>Government contract discovery and bid assistance for businesses in Kansas City and beyond.</p></div>
-    <div><h2>Product</h2><a href="how-it-works.html">How it works</a><a href="industries.html">Industries</a><a href="pricing.html">Pricing</a><a href="free-search.html">Free contract search</a><a href="bid-ready.html">Get bid-ready</a><a href="jobs.html">KC jobs open now</a><a href="get-quotes.html">Need work done? Get quotes</a></div>
-    <div><h2>Company</h2><a href="about.html">About</a><a href="contact.html">Contact</a><a href="pricing.html#manage">Manage your subscription</a><a href="my.html">Customer sign in</a></div>
-    <div><h2>Reach us</h2><a href="mailto:revantagekc@gmail.com">revantagekc@gmail.com</a><a data-phone hidden></a><span>Kansas City</span><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of service</a></div>
-  </div>
-  <div class="wrap fine"><p>Revantage KC is a private company. It is not a government agency and is not affiliated with SAM.gov or any listed agency. Always confirm requirements in the original solicitation.</p><p>© 2026 Revantage KC</p></div>
-</footer>
 </body>
 </html>

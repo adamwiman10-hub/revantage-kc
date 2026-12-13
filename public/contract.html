@@ -77,6 +77,11 @@
       ['Posted', when(o.posted, false)], ['Source', o.source],
     ].filter(([, v]) => v);
     $('c-spec').innerHTML = rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+    const k = o.contact;
+    const telOf = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '').replace(/^(\d{10})$/, '+1$1');
+    $('c-spec').insertAdjacentHTML('afterend', `<div class="callout" style="margin:18px 0;display:block"><h2 style="margin:0 0 6px;font-size:1.1rem">Who to contact</h2>${k && (k.phone || k.email)
+      ? `<p style="margin:0 0 10px">${k.name ? `<strong>${esc(k.name)}</strong>${k.title ? `, ${esc(k.title)}` : ''}<br>` : ''}${esc(o.agency)}${k.phone ? `<br>Phone: <a href="${esc(telOf(k.phone))}"><strong>${esc(k.phone)}</strong></a>` : ''}${k.email ? `<br>Email: <a href="mailto:${esc(k.email)}?subject=${encodeURIComponent(`Question about ${o.solNumber || o.title}`)}">${esc(k.email)}</a>` : ''}</p><p class="row" style="margin:0">${k.phone ? `<a class="btn btn-primary btn-sm" href="${esc(telOf(k.phone))}">Call ${esc(k.phone)}</a>` : ''}${k.email ? `<a class="btn btn-secondary btn-sm" href="mailto:${esc(k.email)}?subject=${encodeURIComponent(`Question about ${o.solNumber || o.title}`)}">Email the buyer</a>` : ''}</p><p class="hint" style="margin:8px 0 0">Ask questions in writing before the question deadline. Mention the ${o.solNumber ? `solicitation number ${esc(o.solNumber)}` : 'contract title'}.</p>`
+      : `<p style="margin:0">The purchasing office of <strong>${esc(o.agency)}</strong> handles this bid. Their name, phone and email are on the official notice${o.url ? ` (<a href="${esc(o.url)}" target="_blank" rel="noopener">open it</a>)` : ''}.</p>`}</div>`);
     if (o.summary) $('c-summary').innerHTML = `<h2>Scope</h2><p class="pre">${esc(o.summary)}</p>`;
     $('c-official').innerHTML = o.url
       ? `<p><a class="btn btn-primary" href="${esc(o.url)}" target="_blank" rel="noopener">View the official notice${o.source === 'SAM.gov' ? ' on SAM.gov' : ''}</a></p>`

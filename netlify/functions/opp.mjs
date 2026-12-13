@@ -3,7 +3,7 @@
 import { json } from '../lib/core.mjs';
 import { allOpps } from '../lib/opps.mjs';
 
-const FIELDS = ['id', 'source', 'level', 'agency', 'title', 'solNumber', 'type', 'posted', 'deadline', 'meetingDate', 'naics', 'setAside', 'city', 'state', 'url', 'valueMin', 'valueMax', 'insuranceMin', 'bonding', 'summary'];
+const FIELDS = ['id', 'source', 'level', 'agency', 'title', 'solNumber', 'type', 'posted', 'deadline', 'meetingDate', 'naics', 'setAside', 'city', 'state', 'url', 'valueMin', 'valueMax', 'insuranceMin', 'bonding', 'summary', 'contact'];
 
 export default async (req) => {
   const oppId = new URL(req.url).searchParams.get('id') || '';
