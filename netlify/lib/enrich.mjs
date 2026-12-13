@@ -348,7 +348,7 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
   if (rec.adminAt) return rec;
 
   let site = rec.website || co.website || '';
-  let g = null;
+  let g = null; let googleAnswered = false;
   const scrape = async () => {
     if (!site || tried.has('website') || !on('website')) return;
     tried.add('website');
@@ -374,6 +374,7 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
       if (g?.phone) phones.push({ v: g.phone, src: 'google' });
       if (g?.website && !site) site = g.website;
       if (g) rec.googleAt = nowIso();
+      googleAnswered = true;
     } catch (e) { bump(stats, 'google', 'fail', e.message); }
   }
   // 4. official website found through the listing
@@ -409,13 +410,14 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
     rec.phone = best[0];
     rec.phoneSrc = srcs.includes('docs') ? 'docs' : srcs.includes('website') ? 'website' : srcs[0];
     rec.verified = srcs.length > 1 ? 'Verified by 2 sources' : { docs: 'From the project documents', website: "From the company's website", google: 'From their Google business listing', hunter: 'From Hunter.io' }[srcs[0]] || `From ${providers().find((p) => p.id === srcs[0])?.name || srcs[0]}`;
-  } else if (rec.phoneSrc === 'google' && tried.has('google')) { rec.phone = ''; rec.phoneSrc = ''; }
+  } else if (rec.phoneSrc === 'google' && googleAnswered) { rec.phone = ''; rec.phoneSrc = ''; } // Google says the listing has no phone now; an error (bad key, outage) keeps the saved number
   if (em && (!rec.email || rec.emailSrc !== 'admin')) { rec.email = em.email; rec.emailSrc = em.src; rec.person = em.person || rec.person || ''; rec.title = em.title || rec.title || ''; }
   if (site && /^https?:\/\//i.test(site)) rec.website = site;
   rec.tries = (rec.tries || 0) + 1;
   rec.lastTry = nowIso();
   rec.sourcesTried = [...tried];
   rec.status = rec.phone || rec.email ? 'found' : 'missing';
+  if (tried.has('google') && !googleAnswered) rec.googleFailedAt = nowIso();
   if (rec.status === 'found' && (best || em)) rec.verifiedAt = nowIso();
   if (!rec.verified && rec.email) rec.verified = { website: "From the company's website", hunter: 'From Hunter.io', docs: 'From the project documents' }[rec.emailSrc] || 'Found by a contact provider';
   await store.set(`contact:${key}`, rec);

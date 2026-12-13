@@ -1515,3 +1515,23 @@ test('street-address leads: Google Places finds a business listed at the exact a
     assert.deepEqual((await job.addressesToCheck('daily', later)).map((l) => l.id), ['p1']);
   } finally { globalThis.fetch = realFetch; for (const k of await s.keys('cust:')) await s.del(k); }
 });
+
+test('a failed Google search (bad key) keeps a saved number; fake planner numbers are hidden', async () => {
+  const en = await import('../netlify/lib/enrich.mjs');
+  const { reachFor, plannerPhone } = await import('../netlify/lib/reach.mjs');
+  const s = db();
+  await s.set(`contact:${en.companyKey('Keepme Homes LLC')}`, { key: en.companyKey('Keepme Homes LLC'), name: 'Keepme Homes LLC', phone: '(816) 204-7777', phoneSrc: 'google', placeId: 'pl-k', googleAt: new Date().toISOString(), status: 'found', tries: 1 });
+  process.env.GOOGLE_PLACES_API_KEY = 'bad-key';
+  const bad = async () => new Response(JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.' } }), { status: 400 });
+  const r = await en.enrichCompany({ name: 'Keepme Homes LLC', area: 'Olathe, KS' }, { stats: {}, fetchFn: bad, force: true });
+  assert.equal(r.phone, '(816) 204-7777', 'the saved number survives a Google error'); assert.equal(r.status, 'found'); assert.ok(r.googleFailedAt);
+  // Google answers and the listing has no phone any more: then it is removed.
+  const none = async () => Response.json({ places: [{ id: 'pl-k', displayName: { text: 'Keepme Homes' } }] });
+  const r2 = await en.enrichCompany({ name: 'Keepme Homes LLC', area: 'Olathe, KS' }, { stats: {}, fetchFn: none, force: true });
+  assert.equal(r2.phone, '');
+  assert.equal(plannerPhone('999-9999'), ''); assert.equal(plannerPhone('000-0000'), '');
+  assert.equal(plannerPhone('971-9060'), '(913) 971-9060'); assert.equal(plannerPhone('913-971-9060'), '(913) 971-9060');
+  const lead = (phone) => ({ id: 'pp', title: 'New subdivision: Test Plat', source: 'Olathe development plans', ref: 'FP26-1', address: '1 A St, Olathe, KS', planner: { name: 'Pat Planner', email: 'pat@olatheks.org', phone, office: 'Olathe Planning' } });
+  assert.ok(!reachFor(lead('999-9999')).buttons.some((b) => /^Call/.test(b.label)), 'no Call button for 999-9999');
+  assert.equal(reachFor(lead('971-9060')).buttons.find((b) => /^Call/.test(b.label)).url, 'tel:+19139719060');
+});

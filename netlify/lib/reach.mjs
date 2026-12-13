@@ -10,6 +10,16 @@ const cityOf = (addr) => (String(addr || '').match(/,\s*([^,]+),\s*(MO|KS)\b/) |
 const stateOf = (addr) => (String(addr || '').match(/\b(MO|KS)\b/) || [])[1] || '';
 const projectName = (l) => String(l.title || '').replace(/^New (subdivision|project)(: )?/i, '').trim();
 
+// A city planner's phone from the city's records. Olathe lists some without an area code (913).
+// Placeholders such as 999-9999 or 000-0000 are dropped.
+export function plannerPhone(v) {
+  let d = String(v || '').replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '1') d = d.slice(1);
+  if (d.length === 7) d = `913${d}`;
+  if (d.length !== 10 || /^[01]/.test(d) || /^[01]/.test(d.slice(3)) || /^(\d)\1{6}$/.test(d.slice(3)) || d.slice(3, 6) === '555') return '';
+  return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+}
+
 // Returns { parts: [[text, bold?]...], buttons: [{ label, url, primary }] }.
 // Older saved leads have the builder only in the title ("New home being built: Clayton Properties Group Inc").
 const BIZ = /\b(inc|llc|l\.l\.c|corp|co|company|homes|builders?|building|services|solutions|construction|contracting|contractors?|remodel(ing)?|roofing|plumbing|electric(al)?|hvac|mechanical|group|enterprises?|development|properties|exteriors?|restoration)\b/i;
@@ -20,7 +30,7 @@ export function companyOf(l) {
 }
 
 // How directly a lead can be reached: 3 a business phone; 2 a named business; 1 a city planner; 0 address only.
-export const contactRank = (l) => (l.contact?.phone && l.contact?.email ? 4 : l.contact?.phone || l.company?.phone ? 3 : l.contact?.email ? 2.5 : companyOf(l) ? 2 : l.planner?.email || l.planner?.phone ? 1 : 0);
+export const contactRank = (l) => (l.contact?.phone && l.contact?.email ? 4 : l.contact?.phone || l.company?.phone ? 3 : l.contact?.email ? 2.5 : companyOf(l) ? 2 : l.planner?.email || plannerPhone(l.planner?.phone) ? 1 : 0);
 
 export function reachFor(l) {
   const where = [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(' ');
@@ -54,14 +64,14 @@ export function reachFor(l) {
     };
   }
   if (l.planner) {
-    const p = l.planner;
+    const p = { ...l.planner, phone: plannerPhone(l.planner.phone) };
     const how = [p.email, p.phone].filter(Boolean).join(', ');
     const subject = `Developer for case ${l.ref || projectName(l)}`;
     return {
       parts: [['The city planner on this case is '], [p.name, true], [` (${[p.office, how].filter(Boolean).join(', ')}). Ask who the developer is for case ${l.ref || 'this project'}, then contact them before building starts.`]],
       buttons: [
         ...(p.email ? [{ label: 'Email the planner', url: `mailto:${p.email}?subject=${encodeURIComponent(subject)}`, primary: true }] : []),
-        ...(/\d{3}.*\d{4}/.test(p.phone || '') ? [{ label: `Call ${p.phone}`, url: `tel:${p.phone.replace(/[^\d+]/g, '')}`, primary: !p.email }] : []),
+        ...(p.phone ? [{ label: `Call ${p.phone}`, url: `tel:+1${p.phone.replace(/\D/g, '')}`, primary: !p.email }] : []),
         ...(projectName(l) ? [{ label: 'Find the developer', url: google(`"${projectName(l)}" ${where} developer`) }] : []),
       ],
     };
