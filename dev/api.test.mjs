@@ -1284,3 +1284,23 @@ test('client lead forms: required TCPA box naming the business; consent wording,
   assert.match(saved.consent.at, /\.\d{3}Z$/, 'exact time, to the millisecond');
   assert.equal(saved.consent.text, cl.tcpaText(c));
 });
+
+test('client lead form: 3 steps with a progress bar, two project questions, then name and phone', async () => {
+  const cl = await import('../netlify/lib/clients.mjs');
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  const c = await cl.saveClient({ name: 'Step Gutters', city: 'Olathe', niche: 'Gutters', isNew: true, services: 'New gutters\nGutter cleaning' });
+  const html = cl.renderClientPage(c);
+  assert.match(html, /role="progressbar"[^>]*aria-valuemax="3"/);
+  const steps = [...html.matchAll(/data-step="(\d)"/g)].map((m) => m[1]);
+  assert.deepEqual(steps, ['1', '2', '3']);
+  const at = (s) => html.indexOf(s);
+  assert.ok(at('name="service" value="New gutters"') < at('name="timeline"') && at('name="timeline"') < at('name="name"') && at('name="name"') < at('name="phone"'), 'questions come before name and phone');
+  assert.match(html, /value="Something else"/);
+  for (const t of cl.TIMELINES) assert.ok(html.includes(`value="${t}"`));
+  const plain = cl.renderClientPage(await cl.saveClient({ name: 'Plain Fence', city: 'Olathe', niche: 'Fencing', isNew: true }));
+  assert.match(plain, /value="Repair"/, 'default choices when no services are set');
+  const r = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, service: 'New gutters', timeline: 'Within 2 weeks', name: 'Lee', phone: '913-204-7700', tcpa_consent: true }) }));
+  assert.equal(r.status, 200);
+  const saved = await db().get(`clientlead:${c.slug}:${(await r.json()).lead_id}`);
+  assert.equal(saved.fields.service, 'New gutters'); assert.equal(saved.fields.timeline, 'Within 2 weeks');
+});

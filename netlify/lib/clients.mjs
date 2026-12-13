@@ -150,7 +150,7 @@ const telHref = (p) => `tel:${normPhone(p)?.e164 || String(p || '').replace(/[^\
 const payloadOf = (c, lead) => ({
   event: lead.event === 'call' ? 'call_click' : 'lead_captured', lead_id: lead.id, client_id: c.slug, client_name: c.name,
   source: lead.source, timestamp: lead.at, page: `/c/${c.slug}/`, test: !!lead.test,
-  ...(lead.event === 'call' ? {} : { phone: lead.fields.phone, phone_e164: normPhone(lead.fields.phone)?.e164 || '', name: lead.fields.name, email: lead.fields.email, address: lead.fields.address, service: lead.fields.service, message: lead.fields.message, sms_consent: !!lead.fields.sms_consent,
+  ...(lead.event === 'call' ? {} : { phone: lead.fields.phone, phone_e164: normPhone(lead.fields.phone)?.e164 || '', name: lead.fields.name, email: lead.fields.email, address: lead.fields.address, service: lead.fields.service, timeline: lead.fields.timeline || '', message: lead.fields.message, sms_consent: !!lead.fields.sms_consent,
     tcpa_consent: !!lead.consent?.given, tcpa_consent_text: lead.consent?.text || '', tcpa_consent_at: lead.consent?.at || '', tcpa_consent_ip: lead.consent?.ip || '' }),
 });
 
@@ -164,7 +164,7 @@ export async function captureLead(c, input, { now = Date.now(), fetchFn, test = 
   const event = input.event === 'call' ? 'call' : 'lead';
   const fields = event === 'call' ? {} : {
     name: clean(input.name, 100), phone: clean(input.phone, 30), email: clean(input.email, 254).toLowerCase(),
-    address: clean(input.address, 200), service: clean(input.service, 80), message: clean(input.message, 2000),
+    address: clean(input.address, 200), service: clean(input.service, 80), timeline: clean(input.timeline, 40), message: clean(input.message, 2000),
     sms_consent: agreed(input.tcpa_consent) || agreed(input.sms_consent),
   };
   if (event === 'lead') {
@@ -205,7 +205,7 @@ export async function resendFailed(c, { fetchFn } = {}) {
 // Replies go to the lead (when they gave an email), not to Revantage KC.
 export function leadEmail(c, lead, { dashboard = '' } = {}) {
   const f = lead.fields;
-  const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', f.service], ['Address', f.address], ['Message', f.message], ['Agreed to calls and texts', lead.consent?.given ? `Yes, ${new Date(lead.consent.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'medium' })}` : ''], ['Found you through', lead.source]].filter(([, v]) => v);
+  const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', f.service], ['When', f.timeline], ['Address', f.address], ['Message', f.message], ['Agreed to calls and texts', lead.consent?.given ? `Yes, ${new Date(lead.consent.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'medium' })}` : ''], ['Found you through', lead.source]].filter(([, v]) => v);
   const subject = `New quote request: ${f.name}${f.phone ? `, ${f.phone}` : ''}${f.service ? `, ${f.service}` : ''}`.slice(0, 150);
   const text = [`New quote request from your Revantage KC page.`, ...(f.phone ? [`CALL: ${f.phone}  (${telHref(f.phone)})`] : []), `Call them back fast. Most people hire whoever answers first.`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', dashboard ? `All your leads: ${dashboard}` : '', '', 'Sent by Revantage KC'].join('\n');
   const html = `<div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;color:#1e293b;line-height:1.5">
@@ -237,17 +237,33 @@ const shell = (title, desc, body, { noindex = false } = {}) => `<!doctype html><
 .cl-hero{background:#0f172a;color:#cbd5e1;padding:40px 0 56px}.cl-hero h1{color:#fff;font-size:clamp(2rem,4.6vw,3.2rem);line-height:1.08;letter-spacing:-.03em;margin:0 0 .4em}
 .cl-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(24px,5vw,60px);align-items:start}
 .cl-form{background:#fff;color:#1e293b;border-radius:16px;padding:22px;box-shadow:0 20px 50px rgb(0 0 0/.3)}.cl-form h2{margin:0 0 12px;font-size:1.3rem}
+.cl-progress{display:flex;justify-content:space-between;font-size:.85rem;color:#64748b;font-weight:600;margin:0 0 6px}
+.cl-bar{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:0 0 16px}.cl-bar span{display:block;height:100%;width:33.4%;background:#0ea5e9;border-radius:999px;transition:width .25s ease}
+.cl-step{border:0;padding:0;margin:0 0 14px;min-width:0}.cl-step legend{font-weight:800;font-size:1.15rem;margin:0 0 10px;padding:0;color:#0f172a}
+.cl-opts{display:grid;gap:8px}.cl-opt{display:block;cursor:pointer}.cl-opt input{position:absolute;opacity:0;width:1px;height:1px}
+.cl-opt span{display:block;border:2px solid #e2e8f0;border-radius:12px;padding:13px 14px;font-weight:600;background:#fff;transition:border-color .15s,background .15s}
+.cl-opt:hover span{border-color:#94a3b8}.cl-opt input:checked+span{border-color:#0ea5e9;background:#f0f9ff}.cl-opt input:focus-visible+span{outline:3px solid #0ea5e9;outline-offset:2px}
+.cl-nav{display:flex;gap:10px;align-items:center}.cl-nav .btn{flex:1}.cl-back{background:none;border:0;color:#475569;font-weight:600;cursor:pointer;padding:10px 4px;text-decoration:underline}
+.cl-more{margin-top:12px}.cl-more summary{cursor:pointer;color:#0369a1;font-weight:600;font-size:.95rem}.cl-more .field{margin-top:10px}
+.cl-err{color:#b91c1c;font-weight:600;font-size:.92rem;margin:0 0 10px}
+.js-steps .cl-step[hidden],.js-steps .cl-nav[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){.cl-bar span{transition:none}}
 .cl-list{list-style:none;padding:0;margin:18px 0}.cl-list li{padding:6px 0 6px 28px;position:relative}.cl-list li::before{content:"✓";position:absolute;left:0;color:#38bdf8;font-weight:800}
 .cl-badges{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}.cl-badges span{border:1px solid rgb(148 163 184/.4);border-radius:999px;padding:5px 12px;font-size:.9rem;color:#e2e8f0}
 .cl-foot{padding:24px 0;font-size:.85rem;color:#64748b;border-top:1px solid #e2e8f0}
 @media (max-width:800px){.cl-grid{grid-template-columns:1fr}.cl-hero{padding-top:24px}}
 </style></head><body>${body}</body></html>`;
 
+// Choices for the first two questions on the quote form.
+const DEFAULT_NEEDS = ['Repair', 'Replacement or new install', 'Free inspection or estimate'];
+export const TIMELINES = ['As soon as possible', 'Within 2 weeks', 'Within a month', 'Just getting prices'];
+
 export function renderClientPage(c, { now = Date.now() } = {}) {
   const where = [c.city, c.state].filter(Boolean).join(', ');
   const niche = c.niche.toLowerCase();
   const headline = c.headline || `${c.city}'s trusted ${niche} company`;
   const intro = c.intro || `Get a free, no-pressure quote from ${c.name}. Tell us what you need and we'll get back to you fast.`;
+  const services = [...(c.services.length ? c.services : DEFAULT_NEEDS), 'Something else'];
   const call = c.phone ? `<a class="btn btn-primary cl-call" href="tel:${esc(tel(c.phone))}" data-call>Call ${esc(c.phone)}</a>` : '';
   const body = `<header class="cl-head"><div class="wrap"><a class="cl-name" href="/c/${esc(c.slug)}/">${esc(c.name)}</a>${call}</div></header>
 <main id="main"><section class="cl-hero"><div class="wrap cl-grid">
@@ -255,22 +271,43 @@ export function renderClientPage(c, { now = Date.now() } = {}) {
 ${c.services.length ? `<ul class="cl-list">${c.services.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
 ${c.badges.length ? `<div class="cl-badges">${c.badges.map((b) => `<span>${esc(b)}</span>`).join('')}</div>` : ''}
 ${call ? `<p style="margin:22px 0 0">${call.replace('btn-primary', 'btn-secondary')}</p>` : ''}</div>
-<form class="cl-form form" method="POST" action="/api/client-lead"><h2>Get your free quote</h2>
+<form class="cl-form form" method="POST" action="/api/client-lead" data-steps><h2>Get your free quote</h2>
+<div class="cl-progress" aria-hidden="true"><span data-step-label>Step 1 of 3</span><span data-step-hint>About 30 seconds</span></div>
+<div class="cl-bar" role="progressbar" aria-label="Form progress" aria-valuemin="1" aria-valuemax="3" aria-valuenow="1" aria-valuetext="Step 1 of 3"><span data-bar></span></div>
 <input type="hidden" name="client_id" value="${esc(c.slug)}"><input type="hidden" name="source" value="landing-page" data-source><input type="hidden" name="timestamp" value="${now}">
 <div class="hp" aria-hidden="true"><label>Leave this empty<input type="text" name="company_fax" tabindex="-1" autocomplete="off"></label></div>
-${c.services.length ? `<div class="field"><label for="cl-service">What do you need?</label><select id="cl-service" name="service"><option value="">Choose one</option>${c.services.map((s) => `<option>${esc(s)}</option>`).join('')}<option>Something else</option></select></div>` : ''}
-<div class="field"><label for="cl-msg">Tell us about the job <span class="opt">optional</span></label><textarea id="cl-msg" name="message" rows="3" maxlength="2000"></textarea></div>
-<div class="field"><label for="cl-addr">Address or neighborhood</label><input id="cl-addr" name="address" maxlength="200" autocomplete="street-address"></div>
-<div class="grid-2"><div class="field"><label for="cl-name">Your name</label><input id="cl-name" name="name" required maxlength="100" autocomplete="name"></div>
-<div class="field"><label for="cl-phone">Phone number <span class="req">required</span></label><input id="cl-phone" name="phone" required maxlength="30" type="tel" inputmode="tel" autocomplete="tel" placeholder="(816) 555-0123" pattern="[^0-9]*([0-9][^0-9]*){10,11}" title="Enter a 10-digit phone number"></div></div>
+<p class="cl-err" role="alert" data-err hidden></p>
+<fieldset class="cl-step" data-step="1"><legend tabindex="-1">What do you need help with?</legend><div class="cl-opts">
+${services.map((o) => `<label class="cl-opt"><input type="radio" name="service" value="${esc(o)}"><span>${esc(o)}</span></label>`).join('')}</div></fieldset>
+<fieldset class="cl-step" data-step="2"><legend tabindex="-1">When do you want it done?</legend><div class="cl-opts">
+${TIMELINES.map((o) => `<label class="cl-opt"><input type="radio" name="timeline" value="${esc(o)}"><span>${esc(o)}</span></label>`).join('')}</div>
+<details class="cl-more"><summary>Add your address or job details (optional)</summary>
+<div class="field"><label for="cl-addr">Address or ZIP</label><input id="cl-addr" name="address" maxlength="200" autocomplete="street-address"></div>
+<div class="field"><label for="cl-msg">Anything else we should know?</label><textarea id="cl-msg" name="message" rows="3" maxlength="2000"></textarea></div></details></fieldset>
+<fieldset class="cl-step" data-step="3"><legend tabindex="-1">Where should we send your quote?</legend>
+<div class="field"><label for="cl-name">Your name</label><input id="cl-name" name="name" required maxlength="100" autocomplete="name"></div>
+<div class="field"><label for="cl-phone">Phone number <span class="req">required</span></label><input id="cl-phone" name="phone" required maxlength="30" type="tel" inputmode="tel" autocomplete="tel" placeholder="(816) 555-0123" pattern="[^0-9]*([0-9][^0-9]*){10,11}" title="Enter a 10-digit phone number"></div>
 <div class="field"><label for="cl-email">Email <span class="opt">optional</span></label><input id="cl-email" name="email" maxlength="254" type="email" autocomplete="email"></div>
-<label class="check"><input type="checkbox" name="tcpa_consent" value="1" required><span>${esc(tcpaText(c))}</span></label>
-<button class="btn btn-primary" type="submit" style="width:100%">Get my free quote</button>
+<label class="check"><input type="checkbox" name="tcpa_consent" value="1" required><span>${esc(tcpaText(c))}</span></label></fieldset>
+<div class="cl-nav" data-nav><button class="cl-back" type="button" data-back hidden>Back</button><button class="btn btn-primary" type="button" data-next hidden>Next</button><button class="btn btn-primary" type="submit" data-submit>Get my free quote</button></div>
 <p class="hint" style="margin:10px 0 0">We never sell your information. <a href="/privacy.html">Privacy policy</a></p></form>
 </div></section>
 ${c.areas.length ? `<section class="section"><div class="wrap"><h2>Areas we serve</h2><p>${c.areas.map(esc).join(' · ')}</p></div></section>` : ''}</main>
 <footer class="cl-foot"><div class="wrap">${esc(c.name)} · ${esc(where)}${c.phone ? ` · ${esc(c.phone)}` : ''}<br>Website by <a href="/">Revantage KC</a> · <a href="/privacy.html">Privacy policy</a></div></footer>
 <script>(function(){var q=new URLSearchParams(location.search),s=q.get('utm_source')||q.get('source')||(document.referrer&&!document.referrer.startsWith(location.origin)?(new URL(document.referrer)).hostname.replace(/^www\\./,''):'');document.querySelectorAll('[data-source]').forEach(function(i){if(s)i.value=s.slice(0,60)});
+var F=document.querySelector('[data-steps]');if(F){var steps=[].slice.call(F.querySelectorAll('[data-step]')),cur=0,err=F.querySelector('[data-err]'),bar=F.querySelector('[data-bar]'),pb=F.querySelector('[role=progressbar]'),lab=F.querySelector('[data-step-label]'),hint=F.querySelector('[data-step-hint]'),back=F.querySelector('[data-back]'),next=F.querySelector('[data-next]'),sub=F.querySelector('[data-submit]'),hints=['About 30 seconds','Almost there','Last step'];
+F.classList.add('js-steps');F.noValidate=true;addEventListener('pageshow',function(){sub.disabled=false;sub.textContent='Get my free quote'});
+function say(m){err.textContent=m||'';err.hidden=!m}
+function show(i,focus){cur=i;steps.forEach(function(s,j){s.hidden=j!==i});var n=i+1;bar.style.width=(n/3*100)+'%';pb.setAttribute('aria-valuenow',n);pb.setAttribute('aria-valuetext','Step '+n+' of 3');lab.textContent='Step '+n+' of 3';hint.textContent=hints[i];back.hidden=i===0;next.hidden=i===2;sub.hidden=i!==2;say('');if(focus)steps[i].querySelector('legend').focus()}
+function picked(i){return !!steps[i].querySelector('input[type=radio]:checked')}
+function go(){if(cur<2&&!picked(cur)){say('Please pick one to continue.');return}show(cur+1,true)}
+next.addEventListener('click',go);back.addEventListener('click',function(){show(cur-1,true)});
+steps.slice(0,2).forEach(function(s){s.addEventListener('change',function(e){if(e.target.type==='radio')setTimeout(go,180)})});
+F.addEventListener('keydown',function(e){if(e.key==='Enter'&&cur<2&&e.target.tagName!=='TEXTAREA'){e.preventDefault();go()}});
+F.addEventListener('submit',function(e){if(cur<2){e.preventDefault();go();return}var nm=F.elements.name,ph=F.elements.phone,ok=F.elements.tcpa_consent,d=ph.value.replace(/\\D/g,'');if(d.length===11&&d[0]==='1')d=d.slice(1);
+var m=!nm.value.trim()?['Please enter your name.',nm]:(d.length!==10||/^[01]/.test(d))?['Please enter a 10-digit phone number.',ph]:!ok.checked?['Please check the box agreeing to calls and texts about your request.',ok]:null;
+if(m){e.preventDefault();say(m[0]);m[1].focus();return}sub.disabled=true;sub.textContent='Sending...'});
+show(0,false)}
 document.querySelectorAll('[data-call]').forEach(function(a){a.addEventListener('click',function(){var f=new FormData();f.append('client_id',${JSON.stringify(c.slug)});f.append('event','call');f.append('source',s||'landing-page');f.append('timestamp',Date.now());navigator.sendBeacon&&navigator.sendBeacon('/api/client-lead',f)})})})();</script>`;
   return shell(`${c.name} | ${c.niche} in ${where}`, `${c.name}: ${niche} in ${where}. ${intro}`.slice(0, 160), body, { noindex: !!c.hidden });
 }
