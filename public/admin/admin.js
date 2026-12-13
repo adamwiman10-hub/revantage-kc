@@ -686,7 +686,7 @@ async function enrichment() {
   const job = d.job;
   const money = (n) => `$${Number(n || 0).toFixed(2)}`;
   const stat = (n, label, cls = '') => `<div class="stat ${cls}"><b>${esc(n)}</b><span>${esc(label)}</span></div>`;
-  const BTN = [['missing-phones', 'FIND MISSING PHONE NUMBERS'], ['missing-emails', 'FIND MISSING EMAILS'], ['all', 'ENRICH ALL EXISTING LEADS'], ['verify', 'VERIFY CONTACT INFORMATION'], ['retry', 'RETRY FAILED SEARCHES'], ['search', 'SEARCH FOR NEW PRIVATE LEADS']];
+  const BTN = [['missing-phones', 'FIND MISSING PHONE NUMBERS'], ['missing-emails', 'FIND MISSING EMAILS'], ['all', 'ENRICH ALL EXISTING LEADS'], ['verify', 'VERIFY CONTACT INFORMATION'], ['addresses', 'CHECK ADDRESSES FOR BUSINESSES'], ['retry', 'RETRY FAILED SEARCHES'], ['search', 'SEARCH FOR NEW PRIVATE LEADS']];
   main.innerHTML = `
   <div class="page-head"><h1>Contact enrichment</h1></div>
   <p class="hint">Finds a business phone and email for every private lead that names a builder, developer or contractor. Order: project documents, the company's own website and contact pages, the Google business listing, then any licensed contact API you switch on. If nothing is found, the lead waits below for you to research. <strong>No contact = not shown to customers.</strong> Runs by itself every morning at about 6 a.m.</p>

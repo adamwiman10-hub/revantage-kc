@@ -11,6 +11,11 @@
 //      added through CONTACT_API_n_* environment variables)
 //   6. the admin research queue (a person checks it by hand)
 //
+// Leads with no company name: Google Places Text Search for the exact street
+// address. If Google lists an operating business with a phone at that same
+// address, its name and phone are shown on the lead. Plain homes have no
+// business listing, so they get nothing (addrbiz:{addressKey}).
+//
 // Rules: businesses only. Private homeowners are never looked up. Nothing is
 // ever made up: every phone and email saved here was read from a document, a
 // company website, a business listing, a licensed API or typed in by the admin.
@@ -77,7 +82,7 @@ export async function setEnabled(id, on) { const c = await getCfg(); c.off ||= {
 /* ---------- usage stats and spending ---------- */
 export function newStats() { return {}; }
 export async function loadStats(m = month()) { return (await db().get(`enrich:stats:${m}`)) || {}; }
-const bump = (stats, id, what, err) => {
+export const bump = (stats, id, what, err) => {
   const s = (stats[id] ||= { calls: 0, ok: 0, miss: 0, fail: 0, lastError: '', lastAt: '' });
   if (what !== 'skip') s.calls++;
   if (what === 'ok') s.ok++; else if (what === 'miss') s.miss++; else if (what === 'fail') { s.fail++; s.lastError = String(err || '').slice(0, 300); s.lastErrorAt = nowIso(); }
@@ -117,6 +122,87 @@ export async function googleDetails(placeId, { key = env('GOOGLE_PLACES_API_KEY'
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Google ${r.status}: ${body.error?.message || body.error?.status || 'no message'}`);
   return { phone: normPhone(body.nationalPhoneNumber)?.pretty || '', website: /^https?:\/\//i.test(body.websiteUri || '') ? body.websiteUri : '' };
+}
+
+/* ---------- 3b. a business at a street address (leads with no company name) ---------- */
+// Splits "1013 Camelback Trl, Raymore, MO 64083" into parts. Needs a house number.
+export function parseAddress(a) {
+  const parts = String(a || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (parts.length < 2 || !/^\d+[a-z]?\s+\S/i.test(parts[0])) return null;
+  const last = parts[parts.length - 1];
+  const m = last.match(/^([A-Za-z]{2})(?:\s+(\d{5}))?(?:-\d{4})?$/);
+  const state = m ? m[1].toUpperCase() : '';
+  const zip = m?.[2] || (String(a).match(/\b(\d{5})\b(?!.*\d{5})/) || [])[1] || '';
+  const city = m ? parts[parts.length - 2] : parts[1];
+  if (!state || !city || parts[0] === city) return null;
+  return { street: parts[0].replace(/\s+/g, ' '), city, state, zip };
+}
+export const addrKey = (a) => { const p = typeof a === 'string' ? parseAddress(a) : a; return p ? `${p.street} ${p.city} ${p.state}`.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 120) : ''; };
+const DIR = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'north', 'south', 'east', 'west']);
+const streetId = (street) => { const w = String(street || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean); const num = w.shift() || ''; return { num, word: w.find((x) => !DIR.has(x)) || '' }; };
+// Google answers an address search with the address itself (a "premise"). Only real businesses count.
+const NOT_BIZ = new Set(['premise', 'subpremise', 'street_address', 'route', 'geocode', 'intersection', 'locality', 'political', 'postal_code', 'neighborhood', 'sublocality', 'administrative_area_level_1', 'administrative_area_level_2', 'country', 'plus_code']);
+const PUBLIC_BODY = new Set(['local_government_office', 'city_hall', 'courthouse', 'police', 'fire_station', 'post_office', 'embassy', 'school', 'primary_school', 'secondary_school', 'university', 'cemetery', 'park']);
+export function businessAtAddress(places, a) {
+  const want = streetId(a.street);
+  return (places || []).find((p) => {
+    const types = p.types || [];
+    if (!types.some((t) => !NOT_BIZ.has(t)) || types.some((t) => PUBLIC_BODY.has(t))) return false;
+    if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') return false;
+    const name = p.displayName?.text || '';
+    if (!name || /^\d+\s/.test(name)) return false; // a name that is just the address
+    if (!normPhone(p.nationalPhoneNumber)) return false;
+    const fa = String(p.formattedAddress || '');
+    const got = streetId(fa.split(',')[0]);
+    if (got.num !== want.num || got.word !== want.word) return false; // must be this exact address, not a neighbour
+    const low = fa.toLowerCase();
+    return low.includes(a.city.toLowerCase()) || (a.zip && low.includes(a.zip));
+  }) || null;
+}
+// Text Search for the exact street address. Returns the business listed there, or null for a plain home.
+export async function googleAtAddress(address, { key = env('GOOGLE_PLACES_API_KEY'), fetchFn = fetch } = {}) {
+  const a = typeof address === 'string' ? parseAddress(address) : address;
+  if (!a) return null;
+  const r = await fetchFn(`${PLACES}/places:searchText`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'x-goog-fieldmask': 'places.id,places.displayName,places.nationalPhoneNumber,places.websiteUri,places.formattedAddress,places.types,places.businessStatus' },
+    body: JSON.stringify({ textQuery: [a.street, a.city, `${a.state}${a.zip ? ` ${a.zip}` : ''}`].join(', '), pageSize: 5, regionCode: 'US' }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Google ${r.status}: ${body.error?.message || body.error?.status || 'no message'}`);
+  const p = businessAtAddress(body.places, a);
+  if (!p) return null;
+  return { placeId: p.id, name: p.displayName.text, phone: normPhone(p.nationalPhoneNumber).pretty, website: /^https?:\/\//i.test(p.websiteUri || '') ? p.websiteUri : '', address: p.formattedAddress || '' };
+}
+// Checks one address and saves addrbiz:{key}. Google's phone is shown for GOOGLE_KEEP_HOURS, then refreshed by place ID.
+export async function checkAddress(address, { stats = {}, fetchFn = fetch } = {}) {
+  const key = addrKey(address);
+  if (!key) return null;
+  const store = db();
+  const rec = (await store.get(`addrbiz:${key}`)) || { key, address, created: nowIso(), tries: 0 };
+  try {
+    if (rec.placeId) {
+      const d = await googleDetails(rec.placeId, { fetchFn });
+      (stats.googleDetails ||= { calls: 0 }).calls++; stats.google ||= { calls: 0, ok: 0, miss: 0, fail: 0 };
+      if (normPhone(d.phone)) { rec.phone = d.phone; rec.website = d.website || rec.website || ''; rec.googleAt = nowIso(); rec.status = 'found'; }
+      else { rec.phone = ''; rec.status = 'none'; delete rec.placeId; }
+    } else {
+      const g = await googleAtAddress(address, { fetchFn });
+      bump(stats, 'google', g ? 'ok' : 'miss');
+      if (g) Object.assign(rec, { placeId: g.placeId, name: g.name, phone: g.phone, website: g.website, listedAddress: g.address, googleAt: nowIso(), status: 'found' });
+      else rec.status = 'none'; // a home or an empty lot: no business listing
+    }
+  } catch (e) { bump(stats, 'google', 'fail', e.message); rec.status = rec.status || 'error'; rec.lastError = String(e.message || e).slice(0, 300); }
+  rec.tries = (rec.tries || 0) + 1;
+  rec.lastTry = nowIso();
+  await store.set(`addrbiz:${key}`, rec);
+  return rec;
+}
+export function usableAddr(rec, now = Date.now()) {
+  if (!rec || rec.status !== 'found' || !rec.phone || !rec.name) return null;
+  if (!rec.googleAt || now - new Date(rec.googleAt).getTime() > googleKeepMs()) return null;
+  return rec;
 }
 
 /* ---------- 4. official company website ---------- */
@@ -338,16 +424,20 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
 
 /* ---------- applying contacts to leads ---------- */
 export async function loadContacts() {
-  const [recs, manual] = await Promise.all([getAll('contact:'), getAll('leadcontact:')]);
-  return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])) };
+  const [recs, manual, addrs] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:')]);
+  return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byAddr: new Map(addrs.map((r) => [r.key, r])) };
 }
 // Adds what we know to each lead: lead.contact = { name, company, title, phone, email, website, verified, verifiedAt, source }.
-export function attachContacts(items, { byKey, byLead }, now = Date.now()) {
+export function attachContacts(items, { byKey, byLead, byAddr = new Map() }, now = Date.now()) {
   return items.map((l) => {
     const m = byLead.get(l.id);
     if (m) return { ...l, contact: { company: m.company || companyOf(l)?.name || '', name: m.name || '', title: m.title || '', phone: m.phone || '', email: m.email || '', website: m.website || '', verified: 'Checked by Revantage KC', verifiedAt: m.at, source: 'admin' } };
     const co = companyOf(l);
-    if (!co) return l;
+    if (!co) {
+      // No company named: show the business Google lists at this exact address, if there is one.
+      const b = usableAddr(byAddr.get(addrKey(l.address)), now);
+      return b ? { ...l, contact: { company: b.name, name: '', title: 'Business at this address', phone: b.phone, email: '', website: b.website || '', verified: 'Business listed at this address on Google Maps', verifiedAt: b.googleAt, source: 'google', listing: true, atAddress: true } } : l;
+    }
     const u = usable(byKey.get(companyKey(co.name)), now);
     if (!u) return { ...l, company: co };
     return { ...l, company: { ...co, phone: u.phone, email: u.email, website: u.website }, contact: { company: co.name.replace(/\.$/, ''), name: u.person, title: u.title, phone: u.phone, email: u.email, website: u.website, verified: u.verified, verifiedAt: u.verifiedAt, source: u.phoneSrc || u.emailSrc, listing: u.listing } };

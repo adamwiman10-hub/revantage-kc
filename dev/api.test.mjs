@@ -1457,3 +1457,61 @@ test('self-serve sign-up: checkout goes to /portal, webhook makes the customer a
     globalThis.fetch = realFetch; delete process.env.STRIPE_SECRET_KEY; delete process.env.STRIPE_PRICE_STARTER;
   }
 });
+
+test('street-address leads: Google Places finds a business listed at the exact address; plain homes get nothing', async () => {
+  const en = await import('../netlify/lib/enrich.mjs');
+  const job = await import('../netlify/lib/enrichjob.mjs');
+  const { reachFor } = await import('../netlify/lib/reach.mjs');
+  assert.deepEqual(en.parseAddress('16704 Garnett St, Overland Park, KS 66221'), { street: '16704 Garnett St', city: 'Overland Park', state: 'KS', zip: '66221' });
+  assert.equal(en.parseAddress('Corner Plaza, Olathe, KS'), null, 'needs a house number');
+  const s = db();
+  for (const k of [...await s.keys('cust:'), ...await s.keys('addrbiz:'), ...await s.keys('enrich:stats:')]) await s.del(k);
+  const today = new Date().toISOString().slice(0, 10);
+  await s.set('cust:roof@x.com', { email: 'roof@x.com', plan: 'professional', status: 'active', profile: { industry: 'construction', city: 'Raymore', state: 'MO' } });
+  const items = [
+    { id: 'p1', type: 'Commercial remodel', title: 'Commercial remodel', address: '200 S Madison St, Raymore, MO 64083', trades: ['construction'], date: today },
+    { id: 'p2', type: 'New home being built', title: 'New home being built', address: '1013 Camelback Trl, Raymore, MO', trades: ['construction'], date: today },
+    { id: 'p3', type: 'Home addition or remodel', title: 'Home addition or remodel', address: '50 Oak St, Raymore, MO', trades: ['construction'], date: today },
+    { id: 'p4', type: 'New home being built', title: 'New home being built: Clayton Properties Group Inc', address: '1 A St, Raymore, MO', trades: ['construction'], date: today },
+  ];
+  await s.set('leads:public', { items });
+  const due = await job.addressesToCheck();
+  assert.deepEqual(due.map((l) => l.id).sort(), ['p1', 'p2', 'p3'], 'only leads with no company name');
+
+  const queries = [];
+  const fetchFn = async (u, o = {}) => {
+    u = String(u);
+    if (u.includes('places:searchText')) {
+      const q = JSON.parse(o.body).textQuery; queries.push(q);
+      assert.match(o.headers['x-goog-fieldmask'], /places\.types/);
+      if (q.startsWith('200 S Madison')) return Response.json({ places: [
+        { id: 'pl-home', displayName: { text: '200 S Madison St' }, types: ['premise'], formattedAddress: '200 S Madison St, Raymore, MO 64083, USA' },
+        { id: 'pl-biz', displayName: { text: 'Madison Street Bakery' }, types: ['bakery', 'store', 'establishment'], businessStatus: 'OPERATIONAL', nationalPhoneNumber: '(816) 322-4410', websiteUri: 'https://bakery.test/', formattedAddress: '200 S Madison St, Raymore, MO 64083, USA' }] });
+      if (q.startsWith('1013 Camelback')) return Response.json({ places: [{ id: 'pl-h2', displayName: { text: '1013 Camelback Trail' }, types: ['premise', 'street_address'], formattedAddress: '1013 Camelback Trail, Raymore, MO 64083, USA' }] });
+      // a business a few doors down is not this lead
+      return Response.json({ places: [{ id: 'pl-nb', displayName: { text: 'Oak Street Dental' }, types: ['dentist', 'establishment'], nationalPhoneNumber: '(816) 322-9900', formattedAddress: '58 Oak St, Raymore, MO 64083, USA' }] });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const realFetch = globalThis.fetch; globalThis.fetch = fetchFn;
+  process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+  try {
+    const r = await job.runEnrichment('addresses', { fetchFn });
+    assert.equal(r.done, 3); assert.equal(r.found, 1);
+    assert.ok(queries.includes('200 S Madison St, Raymore, MO 64083'), 'searches the exact street address');
+    const biz = await s.get(`addrbiz:${en.addrKey('200 S Madison St, Raymore, MO')}`);
+    assert.equal(biz.name, 'Madison Street Bakery'); assert.equal(biz.phone, '(816) 322-4410');
+    assert.equal((await s.get(`addrbiz:${en.addrKey('1013 Camelback Trl, Raymore, MO')}`)).status, 'none', 'a home has no business listing');
+    assert.equal((await s.get(`addrbiz:${en.addrKey('50 Oak St, Raymore, MO')}`)).status, 'none', 'a neighbour is not used');
+    const out = en.attachContacts(items, await en.loadContacts());
+    assert.equal(out[0].contact.company, 'Madison Street Bakery'); assert.equal(out[0].contact.phone, '(816) 322-4410'); assert.equal(out[0].contact.listing, true);
+    assert.equal(out[1].contact, undefined); assert.equal(out[2].contact, undefined);
+    assert.equal(reachFor(out[0]).buttons[0].label, 'Call (816) 322-4410');
+    // nothing is searched twice: homes wait 30 days, the business is shown until its listing data expires
+    assert.equal((await job.addressesToCheck()).length, 0);
+    // after GOOGLE_KEEP_HOURS the phone is hidden and refreshed by place ID
+    const later = Date.now() + 25 * 3600e3;
+    assert.equal(en.attachContacts(items, await en.loadContacts(), later)[0].contact, undefined);
+    assert.deepEqual((await job.addressesToCheck('daily', later)).map((l) => l.id), ['p1']);
+  } finally { globalThis.fetch = realFetch; for (const k of await s.keys('cust:')) await s.del(k); }
+});
