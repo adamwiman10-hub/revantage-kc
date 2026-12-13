@@ -75,7 +75,7 @@ export function opLeads(features) {
     const value = a.Valuation >= 1000 ? `$${Math.round(a.Valuation).toLocaleString('en-US')}` : '';
     const project = a.Project && a.Project !== 'NO NAME' ? a.Project : '';
     out.push({
-      id: `opp-${a.CaseNumber}`, source: 'Overland Park permits', type, trades, tip,
+      id: `opp-${a.CaseNumber}`, source: 'Overland Park permits', type, trades, tip, ...(a.Valuation >= 1000 ? { value: Math.round(a.Valuation) } : {}),
       title: project ? `${type}: ${project}` : type,
       address: [titleCase(a.MainAddressLine1), a.MainAddressLine2].filter(Boolean).join(', '),
       date: a.IssueDate ? new Date(a.IssueDate).toISOString() : null, ref: a.CaseNumber,
@@ -117,7 +117,7 @@ export function permitLeads(rows) {
     if (!rule || !r.main_address_line1) continue;
     const [, type, trades, tip] = rule;
     out.push({
-      id: `kcp-${r.permit_number}`, source: 'KCMO permits', type, trades, tip,
+      id: `kcp-${r.permit_number}`, source: 'KCMO permits', type, trades, tip, ...(Number(r.valuation) >= 1000 ? { value: Math.round(Number(r.valuation)) } : {}),
       title: r.project ? `${type}: ${r.project}` : type,
       address: [r.main_address_line1, r.main_address_line2].filter(Boolean).join(', '),
       date: r.issue_date || r.application_date, ref: r.permit_number,
@@ -251,7 +251,7 @@ export function olatheLeads(features) {
     const desc = String(a.DESCRIPTION || '').trim();
     const named = desc && !/^(SFR|SFD|DUPLEX)$/i.test(desc) ? titleCase(desc.replace(/^(NEW CONSTRUCTION|TENANT FINISH)\s*-\s*/i, '')).slice(0, 80) : '';
     out.push({
-      id: `olathe-${a.PERMITNUMBER}`, source: 'Olathe permits', type, trades, tip,
+      id: `olathe-${a.PERMITNUMBER}`, source: 'Olathe permits', type, trades, tip, ...(Number(a.VALUE) >= 1000 ? { value: Math.round(Number(a.VALUE)) } : {}),
       title: named && /^Commercial (remodel|construction)/.test(type) ? `${type}: ${named}` : type,
       address: `${titleCase(a.ADDRESS)}, Olathe, KS`,
       date: a.ISSUEDATE ? new Date(a.ISSUEDATE).toISOString() : null, ref: `Permit ${a.PERMITNUMBER}`,

@@ -81,7 +81,7 @@ export async function runFollowUps({ site, now = Date.now(), dry = false, limit 
   const due = (await getAll('cust:')).map((c) => ({ c, stage: followUpStage(c, now) })).filter((r) => r.stage).slice(0, limit);
   if (!due.length) return { at, sent: 0, rows: [] };
   const items = (await db().get('leads:public'))?.items || [];
-  const opps = due.some((r) => r.stage === 2) ? await allOpps() : [];
+  const opps = due.some((r) => r.stage === 2) ? (await allOpps()).filter((o) => !o.private) : [];
   const rows = [];
   for (const { c, stage } of due) {
     const mail = buildFollowUp(stage, c, { site, preview: stage === 2 ? previewFor(c.profile || {}, items, opps, now) : null, offer: process.env.FOLLOWUP_OFFER || '', sender: process.env.SENDER_NAME || 'Adam', unsub: unsubUrl(site, 'followups', c.email), address: process.env.MAILING_ADDRESS || '' });

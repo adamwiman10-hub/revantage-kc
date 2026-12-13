@@ -43,7 +43,7 @@ export function leadsFor(profile, items) {
 
 /* ---------- open public jobs for the weekly email ---------- */
 export function openJobs(opps, now = Date.now()) {
-  return opps.filter((o) => o.deadline && new Date(o.deadline) > now && (o.id.startsWith('loc-') || o.id.startsWith('man-') || KC_STATES.has(o.state)))
+  return opps.filter((o) => !o.private && o.deadline && new Date(o.deadline) > now && (o.id.startsWith('loc-') || o.id.startsWith('man-') || KC_STATES.has(o.state)))
     .sort((a, b) => a.deadline.localeCompare(b.deadline));
 }
 

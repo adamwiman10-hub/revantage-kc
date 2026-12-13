@@ -11,6 +11,18 @@ import { manualOpp, allOpps } from './opps.mjs';
 import { gmailUser } from './mailer.mjs';
 
 export const alertLabel = () => (process.env.ALERT_LABEL || 'Bid alerts').trim();
+// Private invitations to bid (from builders' bid lists, BuildingConnected invites and the like)
+// go under a second label. They are shown to paying customers only, never on public pages.
+export const privateLabel = () => (process.env.PRIVATE_BID_LABEL || 'Private bids').trim();
+// A private invitation: the builder who sent it is the agency, and the sender is the contact.
+export function asPrivate(fields, from = {}) {
+  const f = { ...fields, level: 'Private' };
+  const domain = String(from.address || '').split('@')[1] || '';
+  f.agency ||= String(from.name || '').replace(/\s*(via|from)\s+.*/i, '').trim() || domain.replace(/\.(com|net|org|us)$/i, '');
+  if (!f.contactEmail && /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(from.address || '') && !/no-?reply|notifications?@|alerts?@/i.test(from.address)) f.contactEmail = from.address;
+  if (!f.contactName && from.name && !/no-?reply|team|notifications?/i.test(from.name)) f.contactName = from.name;
+  return f;
+}
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const hash = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
 
@@ -34,9 +46,10 @@ export async function checkAlertMail({ days = 14, max = 40, budgetMs = 22000 } =
   const out = { at: new Date().toISOString(), label: alertLabel(), checked: 0, added: 0, review: 0, skipped: 0, titles: [] };
   await client.connect();
   try {
+   for (const [label, priv] of [[alertLabel(), false], [privateLabel(), true]]) {
     let lock;
-    try { lock = await client.getMailboxLock(alertLabel(), { readOnly: true }); }
-    catch { throw new Error(`Gmail has no label called "${alertLabel()}". Create it (see BID-ALERTS.md) or set ALERT_LABEL.`); }
+    try { lock = await client.getMailboxLock(label, { readOnly: true }); }
+    catch { if (priv) continue; throw new Error(`Gmail has no label called "${alertLabel()}". Create it (see BID-ALERTS.md) or set ALERT_LABEL.`); }
     try {
       const since = new Date(Date.now() - days * 86400e3);
       const uids = (await client.search({ since }, { uid: true })) || [];
@@ -51,12 +64,12 @@ export async function checkAlertMail({ days = 14, max = 40, budgetMs = 22000 } =
         const m = await client.fetchOne(String(t.uid), { source: true }, { uid: true });
         const mail = await simpleParser(m.source);
         const text = `Subject: ${mail.subject || ''}\n${mail.text || String(mail.html || '').replace(/<[^>]+>/g, ' ')}`;
-        const fields = parseBidText(text);
+        const fields = priv ? asPrivate(parseBidText(text), mail.from?.value?.[0] || {}) : parseBidText(text);
         const verdict = triage(fields, existing);
         out.checked++;
         if (verdict.action === 'add') {
           const key = `mail-${hash(t.mid)}`;
-          const o = { ...manualOpp({ ...fields, bonding: fields.bonding }, key), source: 'Bid alert email' };
+          const o = { ...manualOpp({ ...fields, bonding: fields.bonding }, key), source: priv ? 'Private invitation to bid' : 'Bid alert email', ...(priv ? { level: 'Private', private: true, type: 'Invitation to bid' } : {}) };
           await store.set(`opp:${key}`, o);
           existing.push(o);
           out.added++; out.titles.push(o.title);
@@ -67,6 +80,7 @@ export async function checkAlertMail({ days = 14, max = 40, budgetMs = 22000 } =
         seen.add(t.mid);
       }
     } finally { lock.release(); }
+   }
   } finally { await client.logout().catch(() => {}); }
   await store.set('alertmail:seen', { ids: [...seen].slice(-3000) });
   return out;

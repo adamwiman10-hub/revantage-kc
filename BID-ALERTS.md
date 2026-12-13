@@ -73,3 +73,12 @@ Now every alert goes into **Bid alerts**, and **your website reads that label ev
 - Emails it can't read fully (for example, one email listing several bids) wait in **Admin → Opportunities → Bid alert emails → Need a quick look**. Click **Open in form**, fix anything missing, save, then click **Dismiss**.
 - To check right away instead of waiting, click **Check Gmail now** on that same page.
 - It only reads the Bid alerts label. It never deletes, moves or marks your emails as read.
+
+## Private invitations to bid (builders and general contractors)
+
+Builders send invitations to bid to subcontractors on their bid lists (by email, or through BuildingConnected and similar tools). To pass these to paying customers:
+
+1. Ask local builders to add revantagekc@gmail.com to their bid lists, or forward invitations you receive.
+2. In Gmail, create a label called **Private bids** (or set `PRIVATE_BID_LABEL` in Netlify to another name) and put those emails under it. A Gmail filter can do this by sender.
+3. Every 2 hours the site reads that label (read-only). Invitations with a title, a future due date and an estimator email or phone are added as "Private invitation to bid". The builder is listed as the buyer, and the person who sent it is the contact.
+4. They show only to paying customers (dashboard, reports, alerts), never on public pages.

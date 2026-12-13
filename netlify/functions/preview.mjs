@@ -11,6 +11,6 @@ export default async (req) => {
   if (!INDUSTRY_LABELS[industry]) return json({ error: 'Unknown trade' }, 400);
   const profile = { industry, city: String(q.get('city') || '').slice(0, 60), state: /^(MO|KS)$/i.test(q.get('state') || '') ? q.get('state').toUpperCase() : '' };
   const items = (await db().get('leads:public'))?.items || [];
-  return json(previewFor(profile, items, await allOpps()), 200, { 'cache-control': 'public, max-age=600' });
+  return json(previewFor(profile, items, (await allOpps()).filter((o) => !o.private)), 200, { 'cache-control': 'public, max-age=600' });
 };
 export const config = { path: '/api/preview' };

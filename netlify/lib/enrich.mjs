@@ -366,7 +366,7 @@ export function leadPublishable(l) {
   return phone; // builders and developers need a phone
 }
 // Government contracts need the buyer's name, phone and email.
-export const contractPublishable = (o) => !!(o?.contact?.name && normPhone(o.contact.phone) && validBizEmail(o.contact.email));
+export const contractPublishable = (o) => o?.private ? !!(normPhone(o.contact?.phone) || validBizEmail(o.contact?.email)) : !!(o?.contact?.name && normPhone(o.contact.phone) && validBizEmail(o.contact.email));
 export const hiringStatus = (l) => (l.hiring === 'confirmed' || /bid|rfp|rfq|invitation|quote request/i.test(`${l.kind || ''} ${l.type || ''}`))
   ? { status: 'confirmed', label: 'Accepting bids' } : { status: 'potential', label: 'Possible work, based on a building or planning record' };
 

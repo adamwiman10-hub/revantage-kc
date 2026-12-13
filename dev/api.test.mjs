@@ -1199,3 +1199,27 @@ test('quote intake: phone required, duplicates stopped, consent recorded, photos
   const saved = (await (await import('../netlify/lib/core.mjs')).getAll('sub:')).find((s) => s.partnerLeadId === 'tl-1');
   assert.equal(saved.fields.trade, 'roofing'); assert.equal(saved.source, 'Partner: Test Lead Co'); assert.equal(saved.consent.ip, '198.51.100.4');
 });
+
+test('private invitations to bid: builder is the buyer, sender is the contact, paying customers only', async () => {
+  const { asPrivate } = await import('../netlify/lib/alertmail.mjs');
+  const { contractPublishable } = await import('../netlify/lib/enrich.mjs');
+  const { openJobs } = await import('../netlify/lib/emails.mjs');
+  const { parseBidText } = await import('../netlify/lib/parsebid.mjs');
+  const f = asPrivate(parseBidText('Subject: Invitation to Bid - Lenexa Medical Office\nBids due: 01/15/2027 2:00 PM\nScope: concrete flatwork and site concrete.'), { name: 'Jordan Reyes', address: 'jreyes@examplebuilders.com' });
+  assert.equal(f.level, 'Private'); assert.equal(f.contactEmail, 'jreyes@examplebuilders.com'); assert.equal(f.contactName, 'Jordan Reyes');
+  assert.ok(f.agency);
+  assert.equal(asPrivate({}, { name: 'BuildingConnected', address: 'noreply@buildingconnected.com' }).contactEmail, undefined, 'no-reply senders are not contacts');
+  assert.equal(contractPublishable({ private: true, contact: { email: 'bids@examplebuilders.com' } }), true);
+  assert.equal(contractPublishable({ private: true, contact: {} }), false);
+  const now = Date.now();
+  assert.deepEqual(openJobs([{ id: 'man-1', private: true, deadline: new Date(now + 864e5).toISOString() }, { id: 'man-2', deadline: new Date(now + 864e5).toISOString() }], now).map((o) => o.id), ['man-2'], 'never on public pages');
+  await db().set('opp:man-mail-test', { id: 'man-mail-test', private: true, level: 'Private', title: 'ITB', agency: 'Example Builders', deadline: new Date(now + 864e5).toISOString(), contact: { email: 'bids@examplebuilders.com' } });
+  assert.equal((await oppApi(new Request('https://x.test/api/opp?id=man-mail-test'))).status, 404, 'hidden from the public');
+  await db().del('opp:man-mail-test');
+});
+
+test('permit leads keep the project value on record', async () => {
+  const { permitLeads, opLeads } = await import('../netlify/lib/leads.mjs');
+  const op = opLeads([{ attributes: { CaseNumber: 'C1', PermitType: 'Commercial Building', WorkClass: 'New', MainAddressLine1: '1 Main', MainAddressLine2: 'Overland Park, KS', Valuation: 1250000, IssueDate: Date.now() } }]);
+  assert.equal(op[0].value, 1250000);
+});
