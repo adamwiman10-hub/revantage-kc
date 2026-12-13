@@ -15,6 +15,7 @@ import { checkAlertMail, alertQueue, alertLabel } from '../lib/alertmail.mjs';
 import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
+import { twilioOn, ringSeconds } from '../lib/twilio.mjs';
 import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
 import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite } from '../lib/enrich.mjs';
 import { createPartner, photoUrl } from '../lib/intake.mjs';
@@ -253,7 +254,7 @@ export default async (req) => {
             const cl = await saveClient({
               slug: had ? had.slug : undefined, isNew: !had, autoSlug: true, customerEmail: email,
               name: prof.business_name || '', city: lp.city || prof.city || '', state: prof.state || '', phone: prof.phone || '',
-              niche: lp.niche || INDUSTRY_LABELS[prof.industry] || '', email: lp.email || email, webhook: lp.webhook || '',
+              niche: lp.niche || INDUSTRY_LABELS[prof.industry] || '', email: lp.email || email, webhook: lp.webhook || '', trackingNumber: lp.trackingNumber ?? undefined, forwardTo: lp.forwardTo ?? undefined,
               services: String(prof.services || '').split(/[,;\n]+/).map((x) => x.trim()).filter((x) => x.length > 1).map((x) => x[0].toUpperCase() + x.slice(1)),
               badges: lp.badges ?? undefined, hidden: !!lp.hidden, active: true,
             });
@@ -471,7 +472,7 @@ export default async (req) => {
       const c = await getClient(url.searchParams.get('slug'));
       if (!c) return json({ error: 'Not found' }, 404);
       const site = (process.env.SITE_URL || url.origin).replace(/\/$/, '');
-      return json({ client: c, stats: await statsFor(c.slug), leads: await clientLeads(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site });
+      return json({ client: c, stats: await statsFor(c.slug), leads: await clientLeads(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site, twilio: twilioOn(), ringSeconds: ringSeconds() });
     }
     if (route === 'client' && m === 'POST') {
       try { return json({ client: await saveClient(await body(req)) }); } catch (e) { return json({ error: e.message }, 400); }

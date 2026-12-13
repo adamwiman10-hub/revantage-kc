@@ -16,6 +16,8 @@ const routes = {
   '/api/jobs': (await import('../netlify/functions/jobs.mjs')).default,
   '/api/unsubscribe': (await import('../netlify/functions/unsubscribe.mjs')).default,
   '/api/stripe-webhook': (await import('../netlify/functions/stripe-webhook.mjs')).default,
+  '/api/twilio/voice': (await import('../netlify/functions/twilio.mjs')).default,
+  '/api/twilio/sms': (await import('../netlify/functions/twilio.mjs')).default,
   '/api/photo': (await import('../netlify/functions/photo.mjs')).default,
   '/api/verify-phone': (await import('../netlify/functions/verify-phone.mjs')).default,
   '/api/partner/leads': (await import('../netlify/functions/partner.mjs')).default,

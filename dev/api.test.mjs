@@ -1304,3 +1304,47 @@ test('client lead form: 3 steps with a progress bar, two project questions, then
   const saved = await db().get(`clientlead:${c.slug}:${(await r.json()).lead_id}`);
   assert.equal(saved.fields.service, 'New gutters'); assert.equal(saved.fields.timeline, 'Within 2 weeks');
 });
+
+test('missed-call text-back: Twilio rings the client, texts unanswered callers and saves them as leads', async () => {
+  process.env.TWILIO_ACCOUNT_SID = 'AC123'; process.env.TWILIO_AUTH_TOKEN = 'tok';
+  const cl = await import('../netlify/lib/clients.mjs');
+  const tw = await import('../netlify/lib/twilio.mjs');
+  const fn = (await import('../netlify/functions/twilio.mjs')).default;
+  await assert.rejects(cl.saveClient({ name: 'Bad Track', city: 'Olathe', niche: 'Roofing', trackingNumber: '123', isNew: true }), /tracking number/);
+  const c = await cl.saveClient({ name: 'Ring Roofing', city: 'Olathe', niche: 'Roofing', phone: '913-204-1100', email: 'owner@ringroof.example', webhook: 'https://hooks.example.com/ring', trackingNumber: '816-204-3300', isNew: true });
+  await assert.rejects(cl.saveClient({ name: 'Other Roofing', city: 'Olathe', niche: 'Roofing', trackingNumber: '(816) 204-3300', isNew: true }), /already used by Ring Roofing/);
+  const call = (path, p, sign = true) => { const u = `https://revantagekc.netlify.app${path}`; return fn(new Request(u, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-twilio-signature': sign ? tw.signatureFor(u, p) : 'nope' }, body: new URLSearchParams(p) })); };
+  const base = { CallSid: 'CA1', From: '+19132047788', To: '+18162043300', FromCity: 'OLATHE', FromState: 'KS' };
+  assert.equal((await call('/api/twilio/voice', base, false)).status, 403, 'unsigned requests are refused');
+  const first = await (await call('/api/twilio/voice', base)).text();
+  assert.match(first, /<Dial timeout="20" action="https:\/\/revantagekc.netlify.app\/api\/twilio\/voice\?step=done" method="POST"><Number>\+19132041100<\/Number><\/Dial>/);
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { sent.push({ u: String(u), body: o.body instanceof URLSearchParams ? Object.fromEntries(o.body) : JSON.parse(o.body) }); return String(u).includes('twilio') ? Response.json({ sid: 'SM1' }, { status: 201 }) : new Response('', { status: 200 }); };
+  try {
+    assert.equal(await (await call('/api/twilio/voice?step=done', { ...base, DialCallStatus: 'completed' })).text(), '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 'answered calls: no text');
+    assert.equal(sent.length, 0);
+    const out = await (await call('/api/twilio/voice?step=done', { ...base, DialCallStatus: 'no-answer' })).text();
+    assert.match(out, /We just sent you a text/);
+    const sms = sent.find((s) => s.u.includes('api.twilio.com'));
+    assert.match(sms.u, /Accounts\/AC123\/Messages.json/);
+    assert.deepEqual(sms.body, { From: '+18162043300', To: '+19132047788', Body: 'Hey, sorry we missed your call! How can we help with your project?' });
+    const crm = sent.find((s) => s.u === 'https://hooks.example.com/ring');
+    assert.equal(crm.body.event, 'missed_call'); assert.equal(crm.body.phone, '(913) 204-7788'); assert.equal(crm.body.missed_call.text_sent, true);
+    // Calling again the same day adds to the same lead, with no second text.
+    await call('/api/twilio/voice?step=done', { ...base, CallSid: 'CA2', DialCallStatus: 'busy' });
+    assert.equal(sent.filter((s) => s.u.includes('api.twilio.com')).length, 1);
+    const leads = (await cl.leadsFor(c.slug)).filter((l) => l.event === 'missed_call');
+    assert.equal(leads.length, 1); assert.equal(leads[0].missed.calls, 2); assert.equal(leads[0].fields.service, 'Missed call, texted back');
+    assert.equal((await cl.statsFor(c.slug)).missed, 1);
+    // Their text reply is saved on the lead.
+    await call('/api/twilio/sms', { From: '+19132047788', To: '+18162043300', Body: 'Need a roof inspection after hail' });
+    assert.equal((await cl.leadsFor(c.slug))[0].fields.message, 'Need a roof inspection after hail');
+    // Hidden caller ID: saved, but no text.
+    await call('/api/twilio/voice?step=done', { ...base, From: 'anonymous', DialCallStatus: 'no-answer' });
+    assert.equal(sent.filter((s) => s.u.includes('api.twilio.com')).length, 1);
+    // Billing hold: the call still rings through, but no text and no lead.
+    await db().set(`client:${c.slug}`, { ...(await cl.getClient(c.slug)), billingHold: { reason: 'canceled' } });
+    assert.doesNotMatch(await (await call('/api/twilio/voice', { ...base, From: '+19135550000' })).text(), /action=/);
+  } finally { globalThis.fetch = realFetch; delete process.env.TWILIO_ACCOUNT_SID; delete process.env.TWILIO_AUTH_TOKEN; }
+});

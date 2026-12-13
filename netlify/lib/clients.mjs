@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import { db, getAll, esc, id, validEmail, normEmail } from './core.mjs';
 import { canSendGmail, sendGmail } from './mailer.mjs';
+import { twilioOn, ringSeconds } from './twilio.mjs';
 
 export const slugify = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/\b(llc|inc|corp|co|ltd)\b\.?/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
 const dayKey = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
@@ -53,6 +54,7 @@ export async function saveClient(f) {
     niche: clean(g('niche'), 60), phone: clean(g('phone'), 30), email: normEmail(g('email')).slice(0, 254),
     headline: clean(g('headline'), 120), intro: clean(g('intro'), 400),
     services: lines(g('services'), 12, 80), badges: lines(g('badges'), 6, 60), areas: lines(g('areas'), 12, 40),
+    trackingNumber: clean(g('trackingNumber'), 30), forwardTo: clean(g('forwardTo'), 30),
     webhook, smsConsent: f.smsConsent !== undefined ? yes(f.smsConsent) : !!cur?.smsConsent,
     active: f.active !== undefined ? f.active !== false && f.active !== '0' : cur?.active !== false,
     hidden: f.hidden !== undefined ? yes(f.hidden) : !!cur?.hidden,
@@ -64,6 +66,15 @@ export async function saveClient(f) {
   if (!c.city) throw new Error('Enter the target city for their lead page');
   if (!c.niche) throw new Error('Enter the niche for their lead page (for example roofing)');
   if (c.email && !validEmail(c.email)) throw new Error('That email for leads does not look right');
+  if (c.trackingNumber && !normPhone(c.trackingNumber)) throw new Error('The tracking number must be a 10-digit US phone number');
+  if (c.forwardTo && !normPhone(c.forwardTo)) throw new Error('The "ring this phone" number must be a 10-digit US phone number');
+  if (c.trackingNumber) {
+    const t = normPhone(c.trackingNumber).e164;
+    const other = (await getAll('client:')).find((x) => x.slug !== slug && x.trackingNumber && normPhone(x.trackingNumber)?.e164 === t);
+    if (other) throw new Error(`That tracking number is already used by ${other.name}`);
+    c.trackingNumber = normPhone(c.trackingNumber).pretty;
+  }
+  if (c.forwardTo) c.forwardTo = normPhone(c.forwardTo).pretty;
   await db().set(`client:${slug}`, c);
   return c;
 }
@@ -90,7 +101,7 @@ export function renderUnavailable(c) {
 
 export async function leadPageInfo(c, site) {
   if (!c) return null;
-  return { client: c, stats: await statsFor(c.slug), leads: await leadsFor(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site };
+  return { client: c, stats: await statsFor(c.slug), leads: await leadsFor(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site, twilio: twilioOn(), ringSeconds: ringSeconds() };
 }
 
 /* ---- numbers ---- */
@@ -114,7 +125,7 @@ export const countView = (slug) => bump(slug, { views: 1 }).catch(() => {});
 export async function statsFor(slug, days = 30, now = Date.now()) {
   const from = dayKey(now - (days - 1) * 86400e3);
   const rows = (await getAll(`clientstat:${slug}:`)).filter((s) => s.day >= from).sort((a, b) => a.day.localeCompare(b.day));
-  const t = rows.reduce((a, s) => { for (const k of ['views', 'leads', 'calls', 'crmOk', 'crmFail', 'msTotal', 'msCount']) a[k] += s[k] || 0; return a; }, { views: 0, leads: 0, calls: 0, crmOk: 0, crmFail: 0, msTotal: 0, msCount: 0 });
+  const t = rows.reduce((a, s) => { for (const k of ['views', 'leads', 'calls', 'missed', 'crmOk', 'crmFail', 'msTotal', 'msCount']) a[k] += s[k] || 0; return a; }, { views: 0, leads: 0, calls: 0, missed: 0, crmOk: 0, crmFail: 0, msTotal: 0, msCount: 0 });
   return { days, rows, ...t, avgMs: t.msCount ? Math.round(t.msTotal / t.msCount) : null, rate: t.views ? Math.round(((t.leads + t.calls) / t.views) * 1000) / 10 : null };
 }
 export async function leadsFor(slug, limit = 50) {
@@ -148,10 +159,11 @@ export function normPhone(v) {
 const telHref = (p) => `tel:${normPhone(p)?.e164 || String(p || '').replace(/[^\d+]/g, '')}`;
 
 const payloadOf = (c, lead) => ({
-  event: lead.event === 'call' ? 'call_click' : 'lead_captured', lead_id: lead.id, client_id: c.slug, client_name: c.name,
+  event: lead.event === 'call' ? 'call_click' : lead.event === 'missed_call' ? 'missed_call' : 'lead_captured', lead_id: lead.id, client_id: c.slug, client_name: c.name,
   source: lead.source, timestamp: lead.at, page: `/c/${c.slug}/`, test: !!lead.test,
   ...(lead.event === 'call' ? {} : { phone: lead.fields.phone, phone_e164: normPhone(lead.fields.phone)?.e164 || '', name: lead.fields.name, email: lead.fields.email, address: lead.fields.address, service: lead.fields.service, timeline: lead.fields.timeline || '', message: lead.fields.message, sms_consent: !!lead.fields.sms_consent,
-    tcpa_consent: !!lead.consent?.given, tcpa_consent_text: lead.consent?.text || '', tcpa_consent_at: lead.consent?.at || '', tcpa_consent_ip: lead.consent?.ip || '' }),
+    tcpa_consent: !!lead.consent?.given, tcpa_consent_text: lead.consent?.text || '', tcpa_consent_at: lead.consent?.at || '', tcpa_consent_ip: lead.consent?.ip || '',
+    ...(lead.event === 'missed_call' ? { missed_call: { calls: lead.missed.calls, text_sent: !!lead.missed.text?.ok, text: lead.missed.text?.body || '', caller_city: lead.missed.city || '', caller_state: lead.missed.state || '' } } : {}) }),
 });
 
 // One form submission or call-button click.
@@ -190,6 +202,51 @@ export async function captureLead(c, input, { now = Date.now(), fetchFn, test = 
   return lead;
 }
 
+// Missed-call text-back: a homeowner called the client's tracking number and
+// nobody picked up. One lead per caller per day; more calls add to its count.
+export const MISSED_TEXT = 'Hey, sorry we missed your call! How can we help with your project?';
+export async function clientByNumber(n) {
+  const t = normPhone(n)?.e164;
+  return t ? (await getAll('client:')).find((x) => x.trackingNumber && normPhone(x.trackingNumber)?.e164 === t) || null : null;
+}
+export async function logMissedCall(c, { from, city = '', state = '', callSid = '', status = '' }, { now = Date.now(), sendText, fetchFn } = {}) {
+  const ph = normPhone(from);
+  const at = new Date(now).toISOString();
+  const dk = ph ? `missedcall:${c.slug}:${ph.e164}` : '';
+  const recent = dk ? await db().get(dk) : null;
+  if (recent && now - recent.t < 86400e3) {
+    const lead = await db().get(`clientlead:${c.slug}:${recent.id}`);
+    if (lead) {
+      lead.missed.calls++; lead.missed.lastAt = at; lead.missed.sids = [...(lead.missed.sids || []), callSid].slice(-10);
+      await db().set(`clientlead:${c.slug}:${lead.id}`, lead);
+      return { lead, repeat: true };
+    }
+  }
+  // Text back only real US numbers (not blocked or anonymous callers).
+  const text = !ph ? { ok: false, error: 'Caller ID was hidden or not a US number' } : sendText ? await sendText(ph.e164, MISSED_TEXT).then((r) => ({ ok: true, sid: r.sid, body: MISSED_TEXT }), (e) => ({ ok: false, error: String(e.message || e).slice(0, 200) })) : { ok: false, error: 'Texting is not set up' };
+  const lead = { id: id(), at, event: 'missed_call', source: 'missed call', test: false,
+    fields: { name: '', phone: ph ? ph.pretty : clean(from, 30) || 'Unknown', email: '', address: '', service: text.ok ? 'Missed call, texted back' : 'Missed call', message: '' },
+    missed: { calls: 1, callSid, status: clean(status, 20), city: clean(city, 60), state: clean(state, 20), trackingNumber: c.trackingNumber, text: { ...text, at } } };
+  lead.crm = c.webhook ? await forward(c.webhook, payloadOf(c, lead), { fetchFn }) : { ok: false, error: 'No CRM webhook set yet', ms: 0 };
+  await db().set(`clientlead:${c.slug}:${lead.id}`, lead);
+  if (dk) await db().set(dk, { t: now, id: lead.id });
+  await bump(c.slug, { missed: 1, ...(lead.crm.ok ? { crmOk: 1, msTotal: lead.crm.ms, msCount: 1 } : c.webhook ? { crmFail: 1 } : {}) }, now);
+  return { lead, repeat: false };
+}
+// A text reply to the missed-call text: saved on that caller's lead.
+export async function logTextReply(c, { from, body }, { now = Date.now() } = {}) {
+  const ph = normPhone(from);
+  const rec = ph ? await db().get(`missedcall:${c.slug}:${ph.e164}`) : null;
+  const lead = rec && now - rec.t < 14 * 86400e3 ? await db().get(`clientlead:${c.slug}:${rec.id}`) : null;
+  if (!lead) return null;
+  const msg = clean(body, 1000);
+  lead.missed.replies = [...(lead.missed.replies || []), { at: new Date(now).toISOString(), body: msg }].slice(-20);
+  lead.fields.message = [lead.fields.message, msg].filter(Boolean).join('\n').slice(-2000);
+  if (/^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*$/i.test(msg)) lead.missed.optedOut = true;
+  await db().set(`clientlead:${c.slug}:${lead.id}`, lead);
+  return lead;
+}
+
 // Send leads the CRM missed again.
 export async function resendFailed(c, { fetchFn } = {}) {
   let ok = 0, failed = 0;
@@ -206,10 +263,14 @@ export async function resendFailed(c, { fetchFn } = {}) {
 export function leadEmail(c, lead, { dashboard = '' } = {}) {
   const f = lead.fields;
   const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', f.service], ['When', f.timeline], ['Address', f.address], ['Message', f.message], ['Agreed to calls and texts', lead.consent?.given ? `Yes, ${new Date(lead.consent.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'medium' })}` : ''], ['Found you through', lead.source]].filter(([, v]) => v);
-  const subject = `New quote request: ${f.name}${f.phone ? `, ${f.phone}` : ''}${f.service ? `, ${f.service}` : ''}`.slice(0, 150);
-  const text = [`New quote request from your Revantage KC page.`, ...(f.phone ? [`CALL: ${f.phone}  (${telHref(f.phone)})`] : []), `Call them back fast. Most people hire whoever answers first.`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', dashboard ? `All your leads: ${dashboard}` : '', '', 'Sent by Revantage KC'].join('\n');
+  if (lead.event === 'missed_call') {
+    rows.splice(0, rows.length, ['Phone', f.phone], ['Calling from', [lead.missed.city, lead.missed.state].filter(Boolean).join(', ')], ['Times they called', String(lead.missed.calls)], ['We texted them', lead.missed.text?.ok ? `Yes: "${lead.missed.text.body}"` : `No (${lead.missed.text?.error || 'not sent'})`], ['Their reply', f.message]);
+    for (let i = rows.length - 1; i >= 0; i--) if (!rows[i][1]) rows.splice(i, 1);
+  }
+  const subject = lead.event === 'missed_call' ? `Missed call: ${f.phone}${lead.missed.text?.ok ? ', we texted them back' : ''}` : `New quote request: ${f.name}${f.phone ? `, ${f.phone}` : ''}${f.service ? `, ${f.service}` : ''}`.slice(0, 150);
+  const text = [lead.event === 'missed_call' ? `You missed a call on your Revantage KC tracking number.` : `New quote request from your Revantage KC page.`, ...(f.phone ? [`CALL: ${f.phone}  (${telHref(f.phone)})`] : []), `Call them back fast. Most people hire whoever answers first.`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', dashboard ? `All your leads: ${dashboard}` : '', '', 'Sent by Revantage KC'].join('\n');
   const html = `<div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;color:#1e293b;line-height:1.5">
-<p style="font-size:18px;font-weight:800;margin:0 0 4px">New quote request</p>
+<p style="font-size:18px;font-weight:800;margin:0 0 4px">${lead.event === 'missed_call' ? 'Missed call' : 'New quote request'}</p>
 ${f.phone ? `<p style="margin:10px 0 4px;font-size:26px;font-weight:800"><a href="${esc(telHref(f.phone))}" style="color:#0369a1;text-decoration:none">&#128222; ${esc(f.phone)}</a></p>
 <p style="margin:0 0 6px"><a href="${esc(telHref(f.phone))}" style="display:inline-block;background:#0369a1;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:8px">Call ${esc(String(f.name || '').split(' ')[0] || 'them')} now</a></p>` : ''}
 <p style="margin:8px 0 14px;color:#475569">Call them back fast. Most people hire whoever answers first.</p>
