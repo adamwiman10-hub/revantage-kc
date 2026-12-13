@@ -32,3 +32,9 @@ td .btn{white-space:nowrap}
 .rep-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
 .rep-dlg .report-frame{height:62vh}
 .btn-lg{font-size:1.05rem;padding:12px 20px}
+
+/* contact enrichment */
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.stat{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;background:#fff}
+.stat b{font-size:22px;line-height:1.1}.stat span{font-size:12.5px;color:#475569}
+.stat.good{border-color:#86efac;background:#f0fdf4}.stat.warn{border-color:#fcd34d;background:#fffbeb}.stat.bad{border-color:#fca5a5;background:#fef2f2}

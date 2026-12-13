@@ -6,7 +6,7 @@ import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLAN
 import { allOpps } from '../lib/opps.mjs';
 import { leadsFor, leadStrength } from '../lib/emails.mjs';
 import { reachFor, contactRank, companyOf } from '../lib/reach.mjs';
-import { lookupBusiness } from '../lib/bizphone.mjs';
+import { loadContacts, attachContacts, leadPublishable, contractPublishable, hiringStatus, usable, companyKey } from '../lib/enrich.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
@@ -98,9 +98,12 @@ export default async (req) => {
     const contracts = reports.flatMap((r) => (r.oppIds || []).map((oid) => ({ oid, sentAt: r.at })))
       .filter(({ oid }) => !seen.has(oid) && seen.add(oid))
       .map(({ oid, sentAt }) => { const o = byId.get(oid); if (!o) return null; let fit = null; try { fit = score(c.profile || {}, o, now).score; } catch {} return { id: oid, title: o.title, agency: o.agency, deadline: o.deadline, city: o.city || '', state: o.state || '', valueMax: o.valueMax ?? o.valueMin ?? null, fit, contact: o.contact || null, url: o.url || '', sentAt }; })
-      .filter((o) => o && (!o.deadline || new Date(o.deadline).getTime() > now - 86400e3))
+      .filter((o) => o && (!o.deadline || new Date(o.deadline).getTime() > now - 86400e3) && contractPublishable(o))
       .sort((a, b) => String(a.deadline || '9').localeCompare(String(b.deadline || '9')));
-    const items = (await store.get('leads:public'))?.items || [];
+    const contactBook = await loadContacts();
+    // Only leads with a phone or email for someone who can hire are shown or counted.
+    const items = attachContacts((await store.get('leads:public'))?.items || [], contactBook).filter(leadPublishable);
+    const states = new Map((await getAll(`leadstate:${email}:`)).map((x) => [x.id, x]));
     const mine = leadsFor(c.profile, items).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const s = site(req);
     // Their lead page: quote requests, visits and calls.
@@ -128,7 +131,7 @@ export default async (req) => {
       records: items.length, leads: recentLeads.length, likely: recentLeads.filter((l) => leadStrength(l) === 'likely').length,
       contracts: reports.filter((r) => new Date(r.at).getTime() >= monthAgo).reduce((n, r) => n + (r.oppIds || []).length, 0),
       reports: reports.filter((r) => new Date(r.at).getTime() >= monthAgo).length,
-      builderPhones: mine.filter((l) => l.company?.phone).length,
+      builderPhones: mine.filter((l) => l.contact?.phone).length,
       homeowners: (await getAll(`quotelead:${email}:`)).filter((q) => new Date(q.at).getTime() >= monthAgo).length,
     };
     return json({
@@ -140,24 +143,16 @@ export default async (req) => {
       contracts,
       // Leads with a phone or email to reach first, then the best fits for their trade.
       // Leads with someone to call or email come first; address-only leads are listed apart.
-      leads: await Promise.all(ranked.filter((r) => r.contact).slice(0, 100).map(async (r, i) => {
-        let l = r.lead;
-        // A builder without a number yet: look it up now (saved 30 days), for the first 25 shown.
-        const co = companyOf(l);
-        if (co && !co.phone && i < 25) { const f = await lookupBusiness(co.name, co.area).catch(() => null); if (f) l = { ...l, company: { ...co, phone: f.phone, website: f.website } }; }
-        return { ...l, strength: leadStrength(l), reach: reachFor(l) };
-      })),
-      areaLeads: ranked.filter((r) => !r.contact).slice(0, 60).map((r) => ({ id: r.lead.id, type: r.lead.type, title: r.lead.title, address: r.lead.address, date: r.lead.date, strength: leadStrength(r.lead) })),
-      areaCount: ranked.filter((r) => !r.contact).length,
+      leads: ranked.slice(0, 100).map((r) => ({ ...r.lead, strength: leadStrength(r.lead), reach: reachFor(r.lead), hiring: hiringStatus(r.lead), state: states.get(r.lead.id) || null })),
       leadCount: mine.length,
       wins: (await getAll(`win:${email}:`)).sort((a, b) => b.at.localeCompare(a.at)),
       portal: process.env.STRIPE_PORTAL_LINK || '',
       refLink: `${s}/?ref=${refCode(email)}`,
-      // Winners are companies: their business phone is looked up (saved 30 days) when the Google key is set.
-      subs: paid(c) ? await Promise.all(subLeadsFor(c.profile, await recentAwards()).slice(0, 10).map(async (a) => {
-        const biz = await lookupBusiness(a.winner, [a.opp.city, a.opp.state].filter(Boolean).join(', ') || 'Kansas City').catch(() => null);
-        return { winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state, phone: biz?.phone || '', website: biz?.website || '' };
-      })) : [],
+      // Contract winners hire subcontractors. Shown only once we have their business phone or email (found by the enrichment job).
+      subs: paid(c) ? subLeadsFor(c.profile, await recentAwards()).map((a) => {
+        const biz = usable(contactBook.byKey.get(companyKey(a.winner)));
+        return biz && { winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state, phone: biz.phone, email: biz.email, website: biz.website, person: biz.person, jobTitle: biz.title, verified: biz.verified, verifiedAt: biz.verifiedAt };
+      }).filter(Boolean).slice(0, 10) : [],
     });
   }
 
@@ -180,6 +175,21 @@ export default async (req) => {
       await store.set(`win:${email}:${at}`, { at, email, business: c.profile?.business_name || '', title: `${lead.fields.service || lead.trade || 'Job'} for ${lead.fields.name}${k.startsWith('clientlead:') ? ' (from your lead page)' : ' (from Revantage KC)'}`, kind: 'private', amount, quote: '', share: false });
     }
     return json({ ok: true, status, amount });
+  }
+
+  /* ---- save a lead, or mark it contacted ---- */
+  if (route === 'lead-state' && m === 'POST') {
+    if (!paid(c)) return json({ error: 'Not found' }, 404);
+    const b = await body(req);
+    const id = String(b.id || '');
+    if (!/^[\w.:-]{1,120}$/.test(id)) return json({ error: 'Missing lead' }, 400);
+    const k = `leadstate:${email}:${id}`;
+    const cur = (await store.get(k)) || { id };
+    if ('saved' in b) cur.saved = !!b.saved;
+    if ('contacted' in b) { cur.contacted = !!b.contacted; cur.contactedAt = b.contacted ? new Date().toISOString() : null; }
+    cur.at = new Date().toISOString();
+    await store.set(k, cur);
+    return json({ ok: true, state: cur });
   }
 
   /* ---- report a win ---- */

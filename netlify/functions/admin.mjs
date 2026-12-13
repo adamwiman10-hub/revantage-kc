@@ -16,6 +16,9 @@ import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
 import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
+import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite } from '../lib/enrich.mjs';
+import { companiesToCheck, TASKS as ENRICH_TASKS } from '../lib/enrichjob.mjs';
+import { companyOf } from '../lib/reach.mjs';
 import { recordSent, backfill, toCheck, saveAward, recentAwards, subLeadsFor, introToWinner, lookupSamAward } from '../lib/awards.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
@@ -52,6 +55,99 @@ export default async (req) => {
 
   const store = db();
   try {
+
+    /* ---- CONTACT ENRICHMENT ---- */
+    if (route === 'enrichment' && m === 'GET') {
+      const [pub, contacts, stats, cfg, job, skips, opps] = await Promise.all([store.get('leads:public'), loadContacts(), loadStats(), getCfg(), store.get('enrich:job'), getAll('researchskip:'), allOpps().catch(() => [])]);
+      const items = attachContacts(pub?.items || [], contacts);
+      const skip = new Set(skips.map((x) => x.id));
+      const withC = items.filter((l) => l.contact);
+      const ph = withC.filter((l) => bizPhone(l.contact.phone)).length, em = withC.filter((l) => validBizEmail(l.contact.email)).length;
+      const both = withC.filter((l) => bizPhone(l.contact.phone) && validBizEmail(l.contact.email)).length;
+      const publishable = items.filter(leadPublishable);
+      const queueLeads = items.filter((l) => researchable(l) && !skip.has(l.id));
+      const openOpps = opps.filter((o) => !o.deadline || new Date(o.deadline) > new Date());
+      const queueOpps = openOpps.filter((o) => !contractPublishable(o) && !skip.has(`opp:${o.id}`));
+      const cost = costOf(stats);
+      const failed = Object.values(stats).reduce((n, s) => n + (s.fail || 0), 0);
+      // Hunter tells us how many searches are left
+      let hunterLeft = null;
+      if (process.env.HUNTER_API_KEY) {
+        try { const r = await fetch(`https://api.hunter.io/v2/account?api_key=${encodeURIComponent(process.env.HUNTER_API_KEY)}`, { signal: AbortSignal.timeout(6000) }); const b = await r.json(); const s = b.data?.requests?.searches; if (s) hunterLeft = s.available - s.used; } catch {}
+      }
+      const companies = [...contacts.byKey.values()];
+      return json({
+        totals: { leads: items.length, withPhone: ph, withEmail: em, withBoth: both, missing: queueLeads.length, publishable: publishable.length,
+          success: publishable.length + queueLeads.length ? Math.round((100 * publishable.length) / (publishable.length + queueLeads.length)) : 0,
+          failed, cost: cost.total, budget: budget(), awaiting: queueLeads.length + queueOpps.length, contracts: openOpps.length, contractsReady: openOpps.length - queueOpps.length,
+          companies: companies.length, companiesFound: companies.filter((c) => c.status === 'found').length },
+        providers: providers().map((p) => ({ id: p.id, name: p.name, configured: p.configured, enabled: !cfg.off?.[p.id], needs: p.needs || '', terms: p.terms, signup: p.signup || '',
+          cost: p.cost, free: p.free === Infinity ? null : p.free, stats: stats[p.id] || { calls: 0, ok: 0, miss: 0, fail: 0 }, spent: Math.round((cost.by[p.id] || 0) * 100) / 100,
+          left: p.id === 'hunter' ? hunterLeft : p.id === 'google' ? Math.max(0, 1000 - (stats.google?.calls || 0)) : null })),
+        job, tasks: ENRICH_TASKS,
+        queue: [
+          ...queueLeads.slice(0, 150).map((l) => ({ kind: 'lead', id: l.id, title: l.title, address: l.address, source: l.source, url: l.caseUrl || l.url, date: l.date,
+            company: companyOf(l)?.name || '', key: companyOf(l) ? companyKey(companyOf(l).name) : '', tried: companyOf(l) ? contacts.byKey.get(companyKey(companyOf(l).name))?.sourcesTried || [] : [],
+            planner: l.planner || null })),
+          ...queueOpps.slice(0, 50).map((o) => ({ kind: 'contract', id: o.id, title: o.title, agency: o.agency, url: o.url, date: o.deadline, contact: o.contact || null })),
+        ],
+        companies: companies.sort((a, b) => String(b.lastTry || '').localeCompare(String(a.lastTry || ''))).slice(0, 200),
+      });
+    }
+    if (route === 'enrichment/test' && m === 'POST') {
+      const { id: pid } = await body(req);
+      const p = providers().find((x) => x.id === pid);
+      if (!p) return json({ error: 'Unknown provider' }, 400);
+      try {
+        if (pid === 'docs') return json({ ok: true, message: 'Reads phones and emails written on permit and planning records. Nothing to connect.' });
+        if (pid === 'website') { const s = await scrapeWebsite(`${new URL(req.url).origin}/contact.html`); return json({ ok: !!s, message: s ? `Read a test page and found ${s.phones.length} phone(s) and ${s.emails.length} email(s).` : 'Could not open the test page.' }); }
+        if (!p.configured) return json({ ok: false, message: `Not connected. Needs ${p.needs}.` });
+        if (pid === 'google') { const f = await googleFind('Clayton Properties Group', 'Kansas City'); return json({ ok: true, message: f ? `Working. Found ${f.listed}${f.phone ? `, ${f.phone}` : ''}.` : 'Working, but the test business was not found.' }); }
+        if (pid === 'hunter') { const r = await fetch(`https://api.hunter.io/v2/account?api_key=${encodeURIComponent(process.env.HUNTER_API_KEY)}`, { signal: AbortSignal.timeout(8000) }); const b = await r.json(); return json({ ok: r.ok, message: r.ok ? `Working. Searches used ${b.data?.requests?.searches?.used ?? '?'} of ${b.data?.requests?.searches?.available ?? '?'}.` : (b.errors?.[0]?.details || `Hunter answered ${r.status}`) }); }
+        const r = await fetch(process.env[`CONTACT_API_${p.custom}_URL`].replace('{name}', 'Clayton%20Properties%20Group').replace('{city}', 'Kansas%20City').replace('{domain}', ''), { headers: process.env[`CONTACT_API_${p.custom}_KEY`] ? { authorization: `Bearer ${process.env[`CONTACT_API_${p.custom}_KEY`]}` } : {}, signal: AbortSignal.timeout(8000) });
+        return json({ ok: r.ok, message: r.ok ? 'Working.' : `It answered ${r.status}.` });
+      } catch (e) { return json({ ok: false, message: String(e.message || e) }); }
+    }
+    if (route === 'enrichment/enable' && m === 'POST') {
+      const b = await body(req);
+      if (!providers().some((p) => p.id === b.id)) return json({ error: 'Unknown provider' }, 400);
+      return json({ ok: true, cfg: await setEnabled(b.id, !!b.on) });
+    }
+    // The admin found a contact by hand: for a company (used on all its leads), one lead, or a contract.
+    if (route === 'enrichment/contact' && m === 'POST') {
+      const b = await body(req);
+      const phone = String(b.phone || '').trim() ? bizPhone(b.phone)?.pretty : '';
+      if (String(b.phone || '').trim() && !phone) return json({ error: 'That phone number does not look right. Use 10 digits.' }, 400);
+      const email = String(b.email || '').trim().toLowerCase();
+      if (email && !validBizEmail(email)) return json({ error: 'That email does not look right.' }, 400);
+      const website = /^https?:\/\/\S+$/i.test(String(b.website || '').trim()) ? String(b.website).trim() : '';
+      const clean = (v, n = 120) => String(v || '').trim().slice(0, n);
+      const at = new Date().toISOString();
+      if (b.kind === 'contract') {
+        const o = (await allOpps()).find((x) => x.id === b.id);
+        if (!o) return json({ error: 'Contract not found' }, 404);
+        await store.set(`oppcontact:${b.id}`, { id: b.id, name: clean(b.name), phone, email, at });
+        return json({ ok: true });
+      }
+      if (!phone && !email) return json({ error: 'Add a phone number or an email.' }, 400);
+      if (b.key) {
+        const k = `contact:${companyKey(b.key.replace(/-/g, ' '))}`;
+        const cur = (await store.get(k)) || { key: companyKey(b.key.replace(/-/g, ' ')), name: clean(b.company) || b.key, created: at };
+        Object.assign(cur, { phone, email, website: website || cur.website || '', person: clean(b.name), title: clean(b.title), phoneSrc: phone ? 'admin' : '', emailSrc: email ? 'admin' : '', verified: 'Checked by Revantage KC', verifiedAt: at, adminAt: at, status: 'found' });
+        await store.set(k, cur);
+        return json({ ok: true });
+      }
+      if (!/^[\w.:-]{1,120}$/.test(String(b.id || ''))) return json({ error: 'Missing lead' }, 400);
+      await store.set(`leadcontact:${b.id}`, { leadId: b.id, company: clean(b.company), name: clean(b.name), title: clean(b.title), phone, email, website, at });
+      return json({ ok: true });
+    }
+    if (route === 'enrichment/skip' && m === 'POST') {
+      const b = await body(req);
+      const k = `${b.kind === 'contract' ? 'opp:' : ''}${String(b.id || '').slice(0, 120)}`;
+      await store.set(`researchskip:${k}`, { id: k, at: new Date().toISOString() });
+      return json({ ok: true });
+    }
+
     /* ---- is the Google phone key working? (shows Google's answer, never the key) ---- */
     if (route === 'places-test') {
       const key = process.env.GOOGLE_PLACES_API_KEY;
@@ -229,7 +325,8 @@ export default async (req) => {
       const c = await store.get(`cust:${normEmail(url.searchParams.get('email'))}`);
       if (!c) return json({ error: 'Not found' }, 404);
       const sent = new Set(((await store.get(`leadsent:${c.email}`)) || { ids: [] }).ids);
-      const items = (await store.get('leads:public'))?.items || [];
+      // Only leads with a phone or email can be sent to a customer.
+      const items = await publishableLeads((await store.get('leads:public'))?.items);
       const rows = rankLeads(c.profile, items).filter((r) => r.score > 30).slice(0, 80).map((r) => ({ ...r, sentBefore: sent.has(r.lead.id) }));
       return json({ rows, customer: { email: c.email, name: c.profile?.business_name || c.email, industry: c.profile?.industry || '', city: c.profile?.city || '' }, canSend: canSendGmail() });
     }
@@ -239,8 +336,8 @@ export default async (req) => {
       if (!c) return json({ error: 'Not found' }, 404);
       if (!canSendGmail()) return json({ error: 'Email sending is not set up (GMAIL_APP_PASSWORD).' }, 400);
       const ids = new Set([].concat(b.ids || []).map(String).slice(0, 30));
-      const leads = ((await store.get('leads:public'))?.items || []).filter((l) => ids.has(l.id));
-      if (!leads.length) return json({ error: 'Pick at least one lead.' }, 400);
+      const leads = (await publishableLeads((await store.get('leads:public'))?.items)).filter((l) => ids.has(l.id));
+      if (!leads.length) return json({ error: 'Pick at least one lead that has a phone or email.' }, 400);
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
       const r = await sendLeadAlert(c, leads, site);
       const name = c.profile?.business_name || c.email;
@@ -339,10 +436,10 @@ export default async (req) => {
       const due = (await getAll('cust:')).filter((c) => dueInfo(c).due);
       if (!due.length) return json({ rows: [] });
       const opps = await allOpps();
-      const leadItems = (await store.get('leads:public'))?.items || [];
+      const leadItems = await publishableLeads((await store.get('leads:public'))?.items);
       const rows = await Promise.all(due.map(async (c) => {
         const sent = new Set((await getAll(`report:${c.email}:`)).flatMap((r) => r.oppIds || []));
-        const picks = rank(c.profile, opps).filter((r) => r.score >= 60 && !sent.has(r.opp.id)).slice(0, 8);
+        const picks = rank(c.profile, opps).filter((r) => r.score >= 60 && !sent.has(r.opp.id) && contractPublishable(r.opp)).slice(0, 8);
         const leadSent = new Set(((await store.get(`leadsent:${c.email}`)) || { ids: [] }).ids);
         const leads = pendingFor(c, leadItems, leadSent).length;
         return { email: c.email, picks: picks.length, top: picks[0]?.score || 0, leads: Math.min(leads, 6) };
@@ -411,7 +508,8 @@ export default async (req) => {
       const c = await store.get(`cust:${normEmail(url.searchParams.get('email'))}`);
       if (!c) return json({ error: 'Not found' }, 404);
       const sent = new Set((await getAll(`report:${c.email}:`)).flatMap((r) => r.oppIds || []));
-      const rows = rank(c.profile, await allOpps()).slice(0, 60).map((r) => ({ ...r, sentBefore: sent.has(r.opp.id) }));
+      // Contracts missing the buyer's name, phone or email are marked; fill them in under Contact enrichment.
+      const rows = rank(c.profile, await allOpps()).slice(0, 60).map((r) => ({ ...r, sentBefore: sent.has(r.opp.id), noContact: !contractPublishable(r.opp) }));
       return json({ rows });
     }
     if (route === 'report' && m === 'POST') {
@@ -421,7 +519,7 @@ export default async (req) => {
       const order = [].concat(b.ids || []).map(String).slice(0, 40);
       const ids = new Set(order);
       const opps = await allOpps();
-      const picked = rank(c.profile, opps, Date.now() - 2 * 86400e3).filter((r) => ids.has(r.opp.id));
+      const picked = rank(c.profile, opps, Date.now() - 2 * 86400e3).filter((r) => ids.has(r.opp.id) && contractPublishable(r.opp));
       picked.sort((a, z) => order.indexOf(a.opp.id) - order.indexOf(z.opp.id));
 
       // "What they want" summaries are saved per listing, so one written for
@@ -447,7 +545,7 @@ export default async (req) => {
 
       const shareToken = /^[A-Za-z0-9_-]{32}$/.test(b.shareToken || '') ? b.shareToken : token();
       const leadSent = (await store.get(`leadsent:${c.email}`)) || { ids: [] };
-      const reportLeads = pendingFor(c, (await store.get('leads:public'))?.items || [], new Set(leadSent.ids));
+      const reportLeads = pendingFor(c, await publishableLeads((await store.get('leads:public'))?.items), new Set(leadSent.ids));
       const subs = PLANS[c.plan] ? subLeadsFor(c.profile, await recentAwards()).slice(0, 3) : [];
       const rep = buildReport(c, picked, {
         subs,
@@ -470,7 +568,7 @@ export default async (req) => {
       if (b.draft) await saveGmailDraft({ to: recipients[0], cc: recipients.slice(1), subject: rep.subject, html: rep.html, text: rep.text });
       if (b.save) {
         const at = new Date().toISOString();
-        await store.set(`report:${c.email}:${at}`, { at, oppIds: [...ids], count: picked.length, subject: rep.subject, html: rep.html, share: shareToken });
+        await store.set(`report:${c.email}:${at}`, { at, oppIds: picked.map((r) => r.opp.id), count: picked.length, subject: rep.subject, html: rep.html, share: shareToken });
         await store.set(`share:${shareToken}`, { at, email: c.email, subject: rep.subject, html: rep.html });
         await recordSent(picked.map((r) => r.opp), c.email);
         await upsertCustomer(c.email, { lastReportAt: at, event: `Report ${b.send ? 'emailed' : 'sent'} with ${picked.length} match${picked.length === 1 ? '' : 'es'}${b.send ? ` to ${recipients.join(', ')}` : ''}` });

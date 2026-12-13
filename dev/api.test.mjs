@@ -94,6 +94,8 @@ test('admin: password, matching and report', async () => {
   assert.equal(nohdr.status, 403);
   const ref = await (await call('refresh', { method: 'POST', body: {}, cookie })).json();
   assert.equal(ref.count, 4, JSON.stringify(ref)); // award notice skipped
+  // Government contracts reach customers only with the buyer's name, phone and email.
+  for (const id of ['sam-a1b2c3', 'sam-m4n5o6']) await db().set(`oppcontact:${id}`, { id, name: 'Pat Buyer', phone: '(816) 926-7000', email: 'pat.buyer@gsa.gov', at: new Date().toISOString() });
   const m = await (await call('match?email=dana%40example.com', { cookie })).json();
   assert.deepEqual(m.rows.slice(0, 2).map((r) => r.opp.id).sort(), ['sam-a1b2c3', 'sam-m4n5o6']);
   assert.ok(m.rows.at(-1).score <= 40); // SDVOSB set-aside they do not hold
@@ -415,10 +417,11 @@ test('weekly email lists jobs closing soon and the trade first', () => {
 test('lead alerts: right trade, each lead once, on the plan schedule', () => {
   const now = new Date('2026-12-04T12:00:00Z').getTime();
   const items = [
-    { id: 'a', trades: ['concrete'], date: '2026-12-03', type: 'x', title: 'A' },
-    { id: 'b', trades: ['roofing'], date: '2026-12-03', type: 'x', title: 'B' },
-    { id: 'c', trades: ['concrete'], date: '2026-10-01', type: 'x', title: 'old' },
-    { id: 'd', trades: ['concrete'], date: '2026-12-02', type: 'x', title: 'D' },
+    { id: 'a', trades: ['concrete'], date: '2026-12-03', type: 'x', title: 'A', contact: { phone: '(816) 204-1000', source: 'admin' } },
+    { id: 'b', trades: ['roofing'], date: '2026-12-03', type: 'x', title: 'B', contact: { phone: '(816) 204-1000', source: 'admin' } },
+    { id: 'c', trades: ['concrete'], date: '2026-10-01', type: 'x', title: 'old', contact: { phone: '(816) 204-1000', source: 'admin' } },
+    { id: 'd', trades: ['concrete'], date: '2026-12-02', type: 'x', title: 'D', contact: { phone: '(816) 204-1000', source: 'admin' } },
+    { id: 'e', trades: ['concrete'], date: '2026-12-03', type: 'x', title: 'No contact' },
   ];
   const c = { email: 'x@y.z', plan: 'leads', status: 'active', profile: { industry: 'concrete', business_name: 'Top Paving' } };
   assert.deepEqual(pendingFor(c, items, new Set(['d']), now).map((l) => l.id), ['a']);
@@ -444,7 +447,7 @@ test('customer dashboard: emailed link signs in once, shows contracts, leads and
   const cookie = v.headers.get('set-cookie').split(';')[0];
   assert.equal((await req(`/verify?t=${t}`)).status, 400, 'link works only once');
   const d = await (await req('', { cookie })).json();
-  assert.equal(d.business, 'Win Paving'); assert.deepEqual(d.leads, []); assert.deepEqual(d.areaLeads.map((l) => l.id), ['l1'], 'address-only leads are listed apart');
+  assert.equal(d.business, 'Win Paving'); assert.deepEqual(d.leads, []); assert.equal(d.areaLeads, undefined, 'address-only leads are never shown');
   assert.equal((await req('', { cookie: cookie.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')) })).status, 401, 'tampered cookie');
   assert.equal((await req('/win', { method: 'POST', cookie, body: {} })).status, 400);
   await req('/win', { method: 'POST', cookie, body: { title: 'Olathe sidewalks', amount: '$12,000', share: true } });
@@ -935,32 +938,115 @@ test('one Add customer form: lead page made with the customer, linked, paused an
   assert.equal(await db().get('client:merge-test-roofing'), null);
 });
 
-test('business phones: builders looked up by name, wrong matches ignored, shown with a call button', async () => {
-  const { addBusinessPhones, sameBusiness } = await import('../netlify/lib/bizphone.mjs');
+test('contact enrichment: listing, then the company website; two sources agree; nothing made up', async () => {
+  const en = await import('../netlify/lib/enrich.mjs');
   const { reachFor } = await import('../netlify/lib/reach.mjs');
-  assert.equal(sameBusiness('Clayton Properties Group Inc', 'Clayton Homes of Raymore'), true);
-  assert.equal(sameBusiness('Cobalt Construction Company LLC', 'Joe\'s Pizza'), false);
-  let calls = 0;
-  const fetchFn = async (u, o) => { calls++; const q = JSON.parse(o.body).textQuery; return new Response(JSON.stringify({ places: q.startsWith('Clayton') ? [{ displayName: { text: 'Clayton Properties Group' }, nationalPhoneNumber: '(816) 555-0100', websiteUri: 'https://example.com' }] : [{ displayName: { text: 'Something Else' }, nationalPhoneNumber: '(816) 555-0199' }] }), { status: 200 }); };
+  process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+  assert.equal(en.sameBusiness('Clayton Properties Group Inc', 'Clayton Homes of Raymore'), true);
+  assert.equal(en.sameBusiness('Cobalt Construction Company LLC', "Joe's Pizza"), false);
+  assert.equal(en.normPhone('(816) 555-0100'), null, 'fictional 555 numbers are never accepted');
+  const hits = [];
+  const fetchFn = async (u, o = {}) => {
+    u = String(u); hits.push(u);
+    if (u.includes('places:searchText')) {
+      assert.equal(o.headers['x-goog-api-key'], 'test-key');
+      assert.match(o.headers['x-goog-fieldmask'], /nationalPhoneNumber/);
+      const q = JSON.parse(o.body).textQuery;
+      return new Response(JSON.stringify({ places: q.startsWith('Clayton') ? [{ id: 'place-1', displayName: { text: 'Clayton Properties Group' }, nationalPhoneNumber: '(816) 204-3300', websiteUri: 'https://clayton.test/' }]
+        : q.startsWith('Blocked') ? [{ id: 'place-2', displayName: { text: 'Blocked Builders' }, websiteUri: 'https://blocked.test/' }] : [{ id: 'x', displayName: { text: 'Somebody Else' }, nationalPhoneNumber: '(816) 204-9999' }] }));
+    }
+    if (u === 'https://clayton.test/robots.txt') return new Response('User-agent: *\nDisallow: /private');
+    if (u === 'https://clayton.test/') return new Response('<a href="tel:+18162043300">Call</a> <a href="/contact-us">Contact</a> <a href="/private/team">Team</a>');
+    if (u === 'https://clayton.test/contact-us') return new Response('<p>Fax: 816-204-1111</p><p>Jane Smith, Estimator: <a href="mailto:jane.smith@clayton.test">jane.smith@clayton.test</a></p><p>info@clayton.test</p>');
+    if (u === 'https://blocked.test/robots.txt') return new Response('User-agent: *\nDisallow: /');
+    return new Response('not found', { status: 404 });
+  };
+  const stats = {};
+  const rec = await en.enrichCompany({ name: 'Clayton Properties Group Inc', area: 'Raymore, MO' }, { stats, fetchFn });
+  assert.equal(rec.phone, '(816) 204-3300');
+  assert.equal(rec.verified, 'Verified by 2 sources');
+  assert.equal(rec.email, 'jane.smith@clayton.test');
+  assert.equal(rec.person, 'Jane Smith'); assert.equal(rec.title, 'Estimator');
+  assert.equal(rec.placeId, 'place-1'); assert.equal(rec.website, 'https://clayton.test/');
+  assert.ok(!hits.includes('https://clayton.test/private/team'), 'robots.txt is obeyed');
+  assert.equal(stats.google.ok, 1); assert.equal(stats.website.ok, 1);
+  // A wrong business on Google and no website: nothing saved, waits for research.
+  const miss = await en.enrichCompany({ name: 'Cobalt Construction Company LLC', area: 'Raymore, MO' }, { stats, fetchFn });
+  assert.equal(miss.status, 'missing'); assert.equal(miss.phone, undefined); assert.equal(stats.google.miss, 1);
+  // A site that blocks robots is not read.
+  const bl = await en.enrichCompany({ name: 'Blocked Builders LLC', area: 'Olathe, KS' }, { stats, fetchFn });
+  assert.equal(bl.siteBlocked, true); assert.equal(bl.status, 'missing');
+  // Google errors are recorded with Google's own message.
+  const err = await en.enrichCompany({ name: 'Err Homes', area: 'KC' }, { stats: {}, fetchFn: async () => new Response(JSON.stringify({ error: { message: 'API key not valid' } }), { status: 400 }) });
+  assert.equal(err.status, 'missing');
+  const st2 = {}; await en.enrichCompany({ name: 'Err Two Homes', area: 'KC' }, { stats: st2, fetchFn: async () => new Response(JSON.stringify({ error: { message: 'API key not valid' } }), { status: 400 }) });
+  assert.match(st2.google.lastError, /400: API key not valid/);
+  // Attach to leads: same company on two projects shares the contact.
   const items = [
-    { id: 'a', company: { name: 'Clayton Properties Group Inc', role: 'builder', area: 'Raymore, MO' }, address: '1 Main St, Raymore, MO' },
-    { id: 'b', company: { name: 'Clayton Properties Group Inc', role: 'builder', area: 'Raymore, MO' }, address: '2 Main St, Raymore, MO' },
-    { id: 'c', company: { name: 'Cobalt Construction Company LLC', role: 'builder', area: 'Raymore, MO' }, address: '3 Main St, Raymore, MO' },
-    { id: 'd', type: 'New home being built', address: '4 Oak St, Raymore, MO' },
+    { id: 'a', type: 'New home being built', title: 'New home being built: Clayton Properties Group Inc', company: { name: 'Clayton Properties Group Inc', role: 'builder', area: 'Raymore, MO' }, address: '1 Main St, Raymore, MO' },
+    { id: 'b', type: 'New home being built', title: 'New home being built: Clayton Properties Group Inc', address: '2 Main St, Raymore, MO' },
+    { id: 'c', type: 'New home being built', title: 'New home being built: Cobalt Construction Company LLC', address: '3 Main St, Raymore, MO' },
+    { id: 'd', type: 'New home being built', title: 'New home being built', address: '4 Oak St, Raymore, MO' },
   ];
-  assert.equal(await addBusinessPhones(items, { key: 'k', fetchFn }), 2);
-  assert.equal(calls, 2);
-  assert.equal(items[1].company.phone, '(816) 555-0100');
-  assert.equal(items[2].company.phone, undefined);
-  assert.equal(items[3].company, undefined);
-  const r = reachFor(items[0]);
-  assert.equal(r.buttons[0].url, 'tel:8165550100');
-  assert.match(r.parts.map((x) => x[0]).join(''), /\(816\) 555-0100/);
-  // Saved: a second run asks Google nothing.
-  await addBusinessPhones(items.map((i) => ({ ...i, company: i.company && { ...i.company, phone: undefined } })), { key: 'k', fetchFn });
-  assert.equal(calls, 2);
-  // No key: nothing looked up.
-  assert.equal(await addBusinessPhones(items, { key: '', fetchFn }), 0);
+  const out = en.attachContacts(items, await en.loadContacts());
+  assert.equal(out[0].contact.phone, '(816) 204-3300'); assert.equal(out[1].contact.phone, '(816) 204-3300');
+  assert.deepEqual(out.filter(en.leadPublishable).map((l) => l.id), ['a', 'b'], 'no contact, no published lead');
+  assert.deepEqual(out.filter(en.researchable).map((l) => l.id), ['c'], 'named company with no contact goes to research; address-only does not');
+  const r = reachFor(out[0]);
+  assert.equal(r.buttons[0].url, 'tel:+18162043300'); assert.match(r.buttons[1].url, /^mailto:jane\.smith@clayton\.test/);
+  // Google-only phones are not kept past the allowed time.
+  assert.equal(en.usable({ phone: '(816) 204-9999', phoneSrc: 'google', googleAt: new Date(Date.now() - 48 * 3600e3).toISOString() }), null);
+  assert.equal(en.usable({ phone: '(816) 204-9999', phoneSrc: 'website', verifiedAt: '2020-01-01' }).phone, '(816) 204-9999');
+  // Strict rules
+  assert.equal(en.leadPublishable({ type: 'New home being built', contact: { email: 'a@b.test' } }), false, 'builders need a phone');
+  assert.equal(en.leadPublishable({ type: 'Commercial construction', contact: { email: 'bids@b.test' } }), true, 'commercial: phone or email');
+  assert.equal(en.contractPublishable({ contact: { name: 'Pat Buyer', phone: '816-513-1000', email: 'pat@kcmo.gov' } }), true);
+  assert.equal(en.contractPublishable({ contact: { name: 'Pat Buyer', email: 'pat@kcmo.gov' } }), false, 'government needs name, phone and email');
+  delete process.env.GOOGLE_PLACES_API_KEY;
+});
+
+test('contact enrichment admin: totals, research queue, hand-entered contacts, provider switches, background job', async () => {
+  const en = await import('../netlify/lib/enrich.mjs');
+  const { runEnrichment, pick } = await import('../netlify/lib/enrichjob.mjs');
+  const bg = (await import('../netlify/functions/enrich-background.mjs')).default;
+  const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const call = (p, o = {}) => admin(new Request(`https://x.test/api/admin/${p}`, { method: o.method || 'GET', headers: { cookie, 'x-rkc': '1', 'content-type': 'application/json' }, body: o.body ? JSON.stringify(o.body) : undefined }));
+  const prev = await db().get('leads:public');
+  await db().set('leads:public', { fetchedAt: new Date().toISOString(), sources: {}, items: [
+    { id: 'q1', type: 'Commercial construction', title: 'Commercial construction: Quill Building Co', address: '9 Elm St, Kansas City, MO', trades: ['concrete'], date: new Date().toISOString() },
+    { id: 'q2', type: 'New subdivision', title: 'New subdivision: Elm Ridge', address: 'Olathe, KS', source: 'Olathe development plans', trades: ['concrete'], date: new Date().toISOString() },
+    { id: 'q3', type: 'Pool going in', title: 'Pool going in', address: '7 Oak, Overland Park, KS', trades: ['concrete'], date: new Date().toISOString() },
+  ] });
+  let d = await (await call('enrichment')).json();
+  assert.ok(d.queue.some((x) => x.id === 'q1') && d.queue.some((x) => x.id === 'q2') && !d.queue.some((x) => x.id === 'q3'));
+  assert.ok(d.providers.find((p) => p.id === 'google').configured === false);
+  assert.match((await (await call('enrichment/test', { method: 'POST', body: { id: 'google' } })).json()).message, /GOOGLE_PLACES_API_KEY/);
+  // Bad phone refused; good one saved for the company and used on its leads.
+  assert.equal((await call('enrichment/contact', { method: 'POST', body: { key: 'quill-building', company: 'Quill Building Co', phone: '12' } })).status, 400);
+  assert.equal((await call('enrichment/contact', { method: 'POST', body: { key: 'quill-building', company: 'Quill Building Co', phone: '816-204-7700', name: 'Sam Lee', title: 'Estimator' } })).status, 200);
+  assert.equal((await call('enrichment/contact', { method: 'POST', body: { id: 'q2', company: 'Elm Ridge Partners', email: 'dev@elmridge.test' } })).status, 200);
+  d = await (await call('enrichment')).json();
+  assert.ok(!d.queue.some((x) => x.id === 'q1' || x.id === 'q2'));
+  assert.equal(d.totals.publishable, 2); assert.equal(d.totals.withPhone, 1); assert.equal(d.totals.withEmail, 1);
+  const pub = await en.publishableLeads((await db().get('leads:public')).items);
+  assert.equal(pub.find((l) => l.id === 'q1').contact.verified, 'Checked by Revantage KC');
+  // Switch a provider off and back on.
+  await call('enrichment/enable', { method: 'POST', body: { id: 'website', on: false } });
+  assert.equal((await en.getCfg()).off.website, true);
+  await call('enrichment/enable', { method: 'POST', body: { id: 'website', on: true } });
+  // Job picking: never-tried first; admin-checked companies are left alone.
+  const recs = new Map([['quill-building', { key: 'quill-building', adminAt: 'x', status: 'found', phone: '(816) 204-7700' }]]);
+  assert.deepEqual(pick('daily', [{ name: 'Quill Building Co', leads: 3 }, { name: 'New Homes LLC', leads: 1 }], recs).map((c) => c.name), ['New Homes LLC']);
+  const job = await runEnrichment('all', { fetchFn: async () => new Response('', { status: 404 }) });
+  assert.equal(job.running, false); assert.ok(job.done >= 0);
+  // The background job: only the admin (with the header) or the daily schedule may start it.
+  assert.equal((await bg(new Request('https://x.test/.netlify/functions/enrich-background?task=retry', { method: 'POST' }))).status, 401);
+  assert.equal((await bg(new Request('https://x.test/.netlify/functions/enrich-background?task=retry', { method: 'POST', headers: { cookie, 'x-rkc': '1' } }))).status, 202);
+  const { jobToken } = await import('../netlify/functions/enrich-background.mjs');
+  assert.equal((await bg(new Request('https://x.test/.netlify/functions/enrich-background?task=daily', { method: 'POST', headers: { 'x-rkc-job': jobToken() } }))).status, 202);
+  assert.equal((await db().get('enrich:job')).task, 'daily');
+  await db().set('leads:public', prev || { items: [], sources: {} });
 });
 
 test('client lead webhook: phone number first, in both forms', async () => {

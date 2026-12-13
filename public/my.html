@@ -39,12 +39,37 @@ function login() {
 }
 
 /* ---------- pieces ---------- */
+const money = (v) => v ? `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '';
 function leadCard(l, i) {
-  const r = l.reach;
-  return `<div class="lead"${i >= 9 ? ' data-more hidden' : ''}><span class="k">${esc(l.type)} <span class="pill ${l.strength === 'likely' ? 'p-likely' : 'p-possible'}">${l.strength === 'likely' ? 'Likely need' : 'Possible need'}</span></span>
-  <h3>${esc(l.company?.name || l.title)}</h3><span class="a">📍 ${esc(l.address || '')}${l.date ? ` · ${esc(day(l.date))}` : ''}</span>
+  const c = l.contact || {};
+  const h = l.hiring || { status: 'potential', label: 'Possible work, based on a building or planning record' };
+  const st = l.state || {};
+  const phoneHref = c.phone ? `tel:+1${c.phone.replace(/\D/g, '').slice(-10)}` : '';
+  const value = l.value || l.valuation || '';
+  return `<div class="lead${st.contacted ? ' done' : ''}" data-lead="${esc(l.id || '')}"${i >= 9 ? ' data-more hidden' : ''}>
+  <span class="k">${esc(l.type)} <span class="pill ${h.status === 'confirmed' ? 'p-likely' : 'p-possible'}" title="${esc(h.label)}">${h.status === 'confirmed' ? '✅ Accepting bids' : 'Possible work'}</span>${st.saved ? ' <span class="pill p-saved">★ Saved</span>' : ''}${st.contacted ? ' <span class="pill p-done">Contacted</span>' : ''}</span>
+  <h3>${esc(l.title || c.company || l.type)}</h3>
+  <span class="a">📍 ${esc(l.address || '')}${l.date ? ` · ${esc(day(l.date))}` : ''}${value ? ` · Value on record ${esc(money(value))}` : ''}</span>
+  ${l.detail ? `<span class="a">${esc(l.detail)}</span>` : ''}
   ${l.tip ? `<span class="a">${esc(l.tip)}</span>` : ''}
-  ${r ? `<div class="reach">${r.parts.map(([t, b]) => b ? `<strong>${esc(t)}</strong>` : esc(t)).join('')}${r.buttons.length ? `<div class="btns">${r.buttons.map((x) => `<a class="btn ${x.primary ? 'b1' : 'b2'}" href="${esc(x.url)}" ${/^https?:/.test(x.url) ? 'target="_blank" rel="noopener"' : ''}>${esc(x.label)}</a>`).join('')}</div>` : ''}</div>` : ''}</div>`;
+  <div class="who">
+    ${c.company ? `<div class="co">${esc(c.company)}</div>` : ''}
+    ${c.name ? `<div class="pn">${esc(c.name)}${c.title ? ` <span>· ${esc(c.title)}</span>` : ''}</div>` : c.title ? `<div class="pn"><span>${esc(c.title)}</span></div>` : ''}
+    ${c.phone ? `<a class="big-tel" href="${esc(phoneHref)}">📞 ${esc(c.phone)}</a>` : ''}
+    ${c.email ? `<a class="em" href="mailto:${esc(c.email)}">✉️ ${esc(c.email)}</a>` : ''}
+    ${c.website ? `<a class="em" href="${esc(c.website)}" target="_blank" rel="noopener">🌐 ${esc(c.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : ''}
+    ${c.verified ? `<span class="ver">✔ ${esc(c.verified)}${c.verifiedAt ? ` · checked ${esc(day(c.verifiedAt))}` : ''}${c.listing ? ' · Google Maps' : ''}</span>` : ''}
+  </div>
+  <div class="btns">
+    ${c.phone ? `<a class="btn b1" href="${esc(phoneHref)}">CALL NOW</a>` : ''}
+    ${c.email ? `<a class="btn ${c.phone ? 'b2' : 'b1'}" href="mailto:${esc(c.email)}?subject=${encodeURIComponent(('Your project: ' + (l.title || l.address || '')).slice(0, 120))}">EMAIL NOW</a>` : ''}
+    ${c.phone ? `<button class="btn b2" type="button" data-copy="${esc(c.phone)}" data-label="Copy phone">Copy phone</button>` : ''}
+    ${c.email ? `<button class="btn b2" type="button" data-copy="${esc(c.email)}" data-label="Copy email">Copy email</button>` : ''}
+    ${/^https?:/.test(l.caseUrl || l.url || '') ? `<a class="btn b2" href="${esc(l.caseUrl || l.url)}" target="_blank" rel="noopener">View original project</a>` : ''}
+    <button class="btn b2" type="button" data-save="${st.saved ? '0' : '1'}">${st.saved ? '★ Saved' : 'Save lead'}</button>
+    <button class="btn b2" type="button" data-contacted="${st.contacted ? '0' : '1'}">${st.contacted ? '✓ Contacted' : 'Mark as contacted'}</button>
+  </div>
+  <span class="src">Source: ${esc(l.source || 'Public record')}${l.ref ? ` · ${esc(l.ref)}` : ''}</span></div>`;
 }
 function quoteRow(q, demo) {
   const st = q.status || 'new';
@@ -61,7 +86,6 @@ function render(d, demo = false) {
   const hi = `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}${first ? `, ${first}` : ''}`;
   const p = d.page;
   const reqs = d.requests || p?.requests || [];
-  const area = d.areaLeads || [];
   const fresh = reqs.filter((q) => q.status === 'new');
   const now = Date.now();
   const open = d.contracts.filter((c) => !c.deadline || new Date(c.deadline) > now);
@@ -119,11 +143,10 @@ function render(d, demo = false) {
   </div>
 
   <section class="card" id="leads" style="margin:0 0 18px">
-    <div class="card-h"><h2>Who to call: builders, developers and the city</h2><span class="sub" style="margin:0">${d.leads.length} contacts</span></div>
-    <p class="sub">New homes, new buildings and planned projects around Kansas City, with the business or city office to call or email. These jobs aren't posted yet, so you can reach out first.</p>
+    <div class="card-h"><h2>Who to call: builders and developers</h2><span class="sub" style="margin:0">${d.leads.length} contacts</span></div>
+    <p class="sub">Every lead here has a phone number or email for the company running the job, checked against their website or business listing. <strong>✅ Accepting bids</strong> means they asked for bids. <strong>Possible work</strong> means a permit or plan shows a job starting, so call early.</p>
     ${d.leads.length ? `<div class="leads">${d.leads.map(leadCard).join('')}</div>${d.leads.length > 9 ? `<p class="more"><button class="btn b2" type="button" data-more-btn>Show all ${d.leads.length} leads</button></p>` : ''}`
-      : `<div class="empty">No contacts in your trade right now. We check public records every day.${d.industry ? '' : ` <a href="welcome.html">Add your trade to your profile</a> so we know what to look for.`}</div>`}
-    ${d.areaCount ? `<details class="area"><summary>Also near you: ${d.areaCount} addresses with work coming up (no public phone)</summary><p class="sub" style="margin:8px 0">Homes and properties from public records where work is likely: repair orders, new rentals, remodels. The owners' phone numbers aren't public, so these are for door-knocking, mailers or yard signs in the area.</p><ul class="arealist">${area.map((l) => `<li><span class="pill ${l.strength === 'likely' ? 'p-likely' : 'p-possible'}">${l.strength === 'likely' ? 'Likely' : 'Possible'}</span> <strong>${esc(l.type)}</strong> · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address || '')}" target="_blank" rel="noopener">${esc(l.address || '')}</a> <span class="sub" style="margin:0">${esc(day(l.date))}</span></li>`).join('')}</ul></details>` : ''}
+      : `<div class="empty">No leads with a verified phone or email in your trade right now. We only show a lead once we have someone you can call, and we check for new ones every day.${d.industry ? '' : ` <a href="welcome.html">Add your trade to your profile</a> so we know what to look for.`}</div>`}
   </section>
 
   <div class="grid">
@@ -145,7 +168,7 @@ function render(d, demo = false) {
   </div>
 
   ${d.subs.length ? `<section class="card" style="margin:0 0 18px"><div class="card-h"><h2>Winners who may need a subcontractor</h2></div><p class="sub">These companies just won public jobs that include your kind of work. <a href="mailto:${esc(d.contact.email)}?subject=Introduce%20me%20to%20a%20winner">Email us</a> and we'll introduce you.</p>
-    <ul class="subs">${d.subs.map((a) => `<li style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><strong>${esc(a.winner)}</strong> won ${esc(a.title)}${a.amount ? ` (${esc(a.amount)})` : ''}<small>${esc(a.agency)}${a.city ? ` · ${esc(a.city)}` : ''} · ${esc(day(a.at))}</small></div>${a.phone ? `<a class="btn b1" href="${esc(tel(a.phone))}">Call ${esc(a.phone)}</a>` : `<a class="btn b2" href="https://www.google.com/search?q=${encodeURIComponent('"' + a.winner + '" phone')}" target="_blank" rel="noopener">Find their phone</a>`}${a.website ? `<a class="btn b3" href="${esc(a.website)}" target="_blank" rel="noopener">Website</a>` : ''}</li>`).join('')}</ul></section>` : ''}
+    <ul class="subs">${d.subs.map((a) => `<li style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><strong>${esc(a.winner)}</strong> won ${esc(a.title)}${a.amount ? ` (${esc(a.amount)})` : ''}<small>${esc(a.agency)}${a.city ? ` · ${esc(a.city)}` : ''} · ${esc(day(a.at))}</small></div>${a.person ? `<small style="width:100%">${esc(a.person)}${a.jobTitle ? `, ${esc(a.jobTitle)}` : ''}</small>` : ''}${a.phone ? `<a class="btn b1" href="${esc(tel(a.phone))}">Call ${esc(a.phone)}</a>` : ''}${a.email ? `<a class="btn ${a.phone ? 'b2' : 'b1'}" href="mailto:${esc(a.email)}">Email</a>` : ''}${a.website ? `<a class="btn b3" href="${esc(a.website)}" target="_blank" rel="noopener">Website</a>` : ''}</li>`).join('')}</ul></section>` : ''}
 
   <section class="card" id="services" style="margin:0 0 18px">
     <div class="card-h"><h2>Your services from Revantage KC</h2><a href="pricing.html">Compare plans →</a></div>
@@ -191,9 +214,8 @@ const SAMPLE = (() => {
     page: { url: 'https://revantagekc.netlify.app/c/your-business/', live: true, crm: true, sendTo: '', views: 128, calls: 5, leads30: 4, thisWeek: 3, lastWeek: 1, series: Array.from({ length: 14 }, (_, i) => ({ day: '2026-01-01', views: [4, 6, 5, 8, 7, 5, 9, 7, 8, 11, 8, 10, 12, 13][i], leads: [0, 1, 0, 1, 0, 0, 1, 0, 0, 2, 0, 1, 2, 2][i] })),
       requests: [{ id: 'a', at: t(2), name: 'Jordan P.', phone: '(913) 555-0142', service: 'Roof replacement', address: 'Olathe', status: 'new' }, { id: 'b', at: t(26), name: 'Casey R.', phone: '(816) 555-0177', service: 'Hail damage repair', address: 'Lenexa', status: 'called' }, { id: 'c', at: t(70), name: 'Taylor M.', phone: '(913) 555-0119', service: 'Gutters', status: 'quoted', amount: '$4,800' }] },
     contracts: [{ id: 'x', title: 'Facility roof repairs', agency: 'City agency', deadline: f(2), fit: 92, contact: { name: 'Pat Buyer', phone: '(913) 555-0150', email: 'purchasing@example.gov' } }, { id: 'y', title: 'Shelter re-roof', agency: 'County agency', deadline: f(6), fit: 86, valueMax: 180000, contact: { name: 'Lee Officer', phone: '(816) 555-0161', email: 'bids@example.gov' } }, { id: 'z', title: 'Gutter replacement', agency: 'Federal agency', deadline: f(27), fit: 74 }],
-    leads: [{ type: 'New home being built', strength: 'possible', company: { name: 'Example Homes LLC' }, address: '1000 Sample Trl, Raymore, MO', date: t(30), reach: { parts: [['Call the builder: '], ['Example Homes LLC', true], [' at '], ['(816) 555-0100', true]], buttons: [{ label: 'Call (816) 555-0100', url: 'tel:8165550100', primary: true }] } },
-      { type: 'Commercial construction', strength: 'possible', company: { name: 'Sample Construction Co' }, address: '500 Sample Pkwy, Raymore, MO', date: t(50), reach: { parts: [['Call the builder: '], ['Sample Construction Co', true], [' at '], ['(816) 555-0122', true]], buttons: [{ label: 'Call (816) 555-0122', url: 'tel:8165550122', primary: true }, { label: 'Their website', url: '#' }] } },
-      { type: 'New subdivision planned', strength: 'possible', title: 'New subdivision: Sample Ridge', address: 'Sample Ridge, Olathe, KS', date: t(80), reach: { parts: [['The city planner on this case is '], ['Pat Planner', true], [' (city planning office). Ask who the developer is.']], buttons: [{ label: 'Email the planner', url: '#', primary: true }] } }],
+    leads: [{ id: 's1', type: 'New home being built', title: 'New home being built: Example Homes LLC', strength: 'possible', hiring: { status: 'potential' }, source: 'Raymore permits', ref: 'Permit 0000', address: '1000 Sample Trl, Raymore, MO', date: t(30), contact: { company: 'Example Homes LLC', name: 'Sam Example', title: 'Purchasing manager', phone: '(816) 555-0100', email: 'purchasing@example.com', website: 'https://example.com', verified: 'Verified by 2 sources', verifiedAt: t(2) } },
+      { id: 's2', type: 'Commercial construction', title: 'Commercial construction: Sample Construction Co', strength: 'possible', hiring: { status: 'confirmed' }, source: 'Bid invitation', address: '500 Sample Pkwy, Raymore, MO', date: t(50), value: 850000, contact: { company: 'Sample Construction Co', title: 'Estimating', phone: '(816) 555-0122', email: 'bids@example.com', verified: "From the company's website", verifiedAt: t(5) } }],
     areaLeads: [], areaCount: 0 };
 })();
 function locked(d) {
@@ -217,8 +239,14 @@ function locked(d) {
 /* ---------- wiring ---------- */
 function wire(d) {
   root.querySelectorAll('[data-out]').forEach((b) => b.addEventListener('click', async (e) => { e.preventDefault(); await post('logout').catch(() => {}); location.reload(); }));
-  root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1500); } catch {} }));
+  root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; setTimeout(() => (b.textContent = b.dataset.label || 'Copy'), 1500); } catch {} }));
   root.querySelector('[data-more-btn]')?.addEventListener('click', (e) => { root.querySelectorAll('[data-more]').forEach((x) => (x.hidden = false)); e.target.remove(); });
+  root.querySelectorAll('[data-lead] [data-save], [data-lead] [data-contacted]').forEach((b) => b.addEventListener('click', async () => {
+    const card = b.closest('[data-lead]'); const l = d.leads.find((x) => x.id === card.dataset.lead); if (!l) return;
+    const body = 'save' in b.dataset ? { saved: b.dataset.save === '1' } : { contacted: b.dataset.contacted === '1' };
+    b.disabled = true;
+    try { const r = await post('lead-state', { id: l.id, ...body }); l.state = r.state; card.outerHTML = leadCard(l, 0); wire(d); } catch (err) { alert(err.message); b.disabled = false; }
+  }));
   const nav = [...root.querySelectorAll('.nav a[href^="#"]')];
   nav.forEach((a) => a.addEventListener('click', () => { nav.forEach((x) => x.classList.toggle('on', x === a)); }));
   root.querySelectorAll('tr[data-id]').forEach((tr) => {

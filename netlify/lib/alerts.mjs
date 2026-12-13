@@ -1,6 +1,7 @@
 // Sends private-work lead alerts to paying customers. Leads only and Starter
 // get them weekly; Professional and Enterprise every day there is something
 // new. Each lead goes to a customer once (remembered in leadsent:<email>).
+import { publishableLeads, leadPublishable } from './enrich.mjs';
 import { db, getAll, PLANS } from './core.mjs';
 import { leadsFor, buildLeadAlert, unsubUrl } from './emails.mjs';
 import { canSendGmail, sendGmail } from './mailer.mjs';
@@ -15,7 +16,7 @@ const everyDays = (plan) => (plan === 'leads' || plan === 'starter' ? 7 : 1);
 export function pendingFor(c, items, sentIds, now = Date.now()) {
   const cutoff = now - FRESH_DAYS * 86400e3;
   // Best match first (see scoreLead in match.mjs); weak fits are left out.
-  const fresh = leadsFor(c.profile, items).filter((l) => !sentIds.has(l.id) && (!l.date || new Date(l.date).getTime() >= cutoff));
+  const fresh = leadsFor(c.profile, items).filter((l) => leadPublishable(l) && !sentIds.has(l.id) && (!l.date || new Date(l.date).getTime() >= cutoff));
   // Leads with someone to call or email go first.
   return rankLeads(c.profile, fresh, now).filter((r) => r.score >= MIN_SCORE).sort((a, b) => contactRank(b.lead) - contactRank(a.lead) || b.score - a.score).slice(0, MAX).map((r) => r.lead);
 }
@@ -26,7 +27,7 @@ export const alertDue = (c, now = Date.now()) =>
 /* dry: report who would get what, send nothing. only: one customer email. */
 export async function runLeadAlerts({ site, dry = false, only = '', force = false } = {}) {
   const store = db();
-  const items = (await store.get('leads:public'))?.items || [];
+  const items = await publishableLeads((await store.get('leads:public'))?.items);
   site = (site || process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, '');
   const address = process.env.MAILING_ADDRESS || '';
   const out = [];

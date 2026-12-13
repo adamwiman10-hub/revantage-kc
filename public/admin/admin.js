@@ -51,7 +51,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers };
+const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers, enrichment };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg, extra] = h.split(':');
@@ -245,11 +245,11 @@ async function findMatches(c, auto) {
   const { rows } = await api('match?email=' + encodeURIComponent(c.email));
   if (!rows.length) { box.innerHTML = '<div class="empty"><p>No open listings to score yet. Add local listings under Opportunities, or load federal listings once the SAM.gov key is set.</p><p><a class="btn btn-secondary" href="#opportunities">Go to opportunities</a></p></div>'; return; }
   const cls = (s) => (s >= 70 ? '' : s >= 50 ? 'mid' : 'lo');
-  const pre = new Set(rows.filter((r) => r.score >= 60 && !r.sentBefore).slice(0, 8).map((r) => r.opp.id));
+  const pre = new Set(rows.filter((r) => r.score >= 60 && !r.sentBefore && !r.noContact).slice(0, 8).map((r) => r.opp.id));
   box.innerHTML = `<ul class="list">${rows.map((r, i) => { const o = r.opp; return `<li><label class="match" for="m-${i}">
-      <input type="checkbox" id="m-${i}" value="${esc(o.id)}" ${pre.has(o.id) ? 'checked' : ''}>
+      <input type="checkbox" id="m-${i}" value="${esc(o.id)}" ${pre.has(o.id) ? 'checked' : ''} ${r.noContact ? 'disabled title="Needs the buyer name, phone and email first"' : ''}>
       <div><p class="agency">${esc(o.agency)} · ${esc(o.level)}</p><h3>${esc(o.title)}</h3>
-        <p class="meta">Due ${esc(fmt(o.deadline, true))} · ${esc([o.city, o.state].filter(Boolean).join(', ') || 'Place not published')}${o.naics ? ` · NAICS ${esc(o.naics)}` : ''}${o.setAside ? ` · ${esc(o.setAside)}` : ''}${r.sentBefore ? ' · <strong>Sent before</strong>' : ''}</p>
+        <p class="meta">Due ${esc(fmt(o.deadline, true))} · ${esc([o.city, o.state].filter(Boolean).join(', ') || 'Place not published')}${o.naics ? ` · NAICS ${esc(o.naics)}` : ''}${o.setAside ? ` · ${esc(o.setAside)}` : ''}${r.sentBefore ? ' · <strong>Sent before</strong>' : ''}${r.noContact ? ' · <span class="chip chip-warn">Needs buyer name, phone and email</span> <a href="#enrichment">Add it</a>' : ''}</p>
         <div class="parts">${r.parts.map((x) => `<span class="chip ${x.status === 'good' ? 'chip-good' : x.status === 'poor' ? 'chip-bad' : x.status === 'unknown' ? 'chip-neutral' : 'chip-info'}" title="${esc(x.factor)}: ${esc(x.points)} of ${esc(x.max)}">${esc(x.note)}</span>`).join('')}${r.barriers.map((b) => `<span class="chip chip-bad">${esc(b)}</span>`).join('')}</div>
         <p class="small row" style="margin:8px 0 0"><a href="../contract.html?id=${encodeURIComponent(o.id)}">Contract page</a>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">Official notice</a>` : ''}</p></div>
       <div class="score ${cls(r.score)}"><strong>${esc(r.score)}</strong><span>match</span></div></label></li>`; }).join('')}</ul>
@@ -652,6 +652,90 @@ async function leads(pick) {
     try { const r = await api('refresh-leads', { method: 'POST', body: {} }); toast(`Updated: ${r.count} leads.`); leads(); }
     catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Update now'; }
   });
+}
+
+
+/* ---------- CONTACT ENRICHMENT ---------- */
+let enrichPoll;
+async function enrichment() {
+  clearTimeout(enrichPoll);
+  const d = await api('enrichment');
+  const t = d.totals;
+  const job = d.job;
+  const money = (n) => `$${Number(n || 0).toFixed(2)}`;
+  const stat = (n, label, cls = '') => `<div class="stat ${cls}"><b>${esc(n)}</b><span>${esc(label)}</span></div>`;
+  const BTN = [['missing-phones', 'FIND MISSING PHONE NUMBERS'], ['missing-emails', 'FIND MISSING EMAILS'], ['all', 'ENRICH ALL EXISTING LEADS'], ['verify', 'VERIFY CONTACT INFORMATION'], ['retry', 'RETRY FAILED SEARCHES'], ['search', 'SEARCH FOR NEW PRIVATE LEADS']];
+  main.innerHTML = `
+  <div class="page-head"><h1>Contact enrichment</h1></div>
+  <p class="hint">Finds a business phone and email for every private lead that names a builder, developer or contractor. Order: project documents, the company's own website and contact pages, the Google business listing, then any licensed contact API you switch on. If nothing is found, the lead waits below for you to research. <strong>No contact = not shown to customers.</strong> Runs by itself every morning at about 6 a.m.</p>
+  <section class="panel"><div class="stats">
+    ${stat(t.leads, 'Leads discovered')}${stat(t.withPhone, 'With phone')}${stat(t.withEmail, 'With email')}${stat(t.withBoth, 'With both')}
+    ${stat(t.publishable, 'Shown to customers', 'good')}${stat(t.missing, 'Missing contact (worth researching)', t.missing ? 'warn' : '')}${stat(t.success + '%', 'Contact success')}
+    ${stat(t.failed, 'Failed API requests this month', t.failed ? 'bad' : '')}${stat(money(t.cost) + ' / ' + money(t.budget), 'API cost this month / limit')}${stat(t.awaiting, 'Awaiting research')}
+    ${stat(`${t.contractsReady} of ${t.contracts}`, 'Open contracts with buyer name, phone and email')}${stat(`${t.companiesFound} of ${t.companies}`, 'Companies with a contact')}
+  </div></section>
+  <section class="panel"><h2>Run now</h2>
+    <div class="row" style="flex-wrap:wrap;gap:8px">${BTN.map(([k, l]) => `<button class="btn ${k === 'missing-phones' ? 'btn-primary' : 'btn-secondary'}" data-run="${k}">${l}</button>`).join('')}<button class="btn btn-secondary" data-test-all>TEST API CONNECTIONS</button></div>
+    <div id="job" style="margin-top:12px">${job ? `<p class="small">${job.running ? '<span class="chip chip-info">Running</span>' : job.error ? '<span class="chip chip-bad">Stopped</span>' : '<span class="chip chip-good">Finished</span>'} <strong>${esc(job.label)}</strong>: ${esc(job.done)} of ${esc(job.total)} companies checked, ${esc(job.found)} with a contact. Started ${esc(fmt(job.startedAt, true))}${job.finishedAt ? `, finished ${esc(fmt(job.finishedAt, true))}` : ''}.${job.error ? ` <span class="err">${esc(job.error)}</span>` : ''}</p>${job.log?.length ? `<details><summary class="small">What it found</summary><ul class="small">${job.log.slice(-60).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}` : '<p class="small muted">Nothing has run yet.</p>'}</div>
+  </section>
+  <section class="panel"><h2>Contact sources</h2>
+    <div class="table-wrap"><table><thead><tr><th>Source</th><th>Status</th><th>Searches this month</th><th>Cost</th><th>Credits left</th><th></th></tr></thead><tbody>
+    ${d.providers.map((p) => `<tr><td><strong>${esc(p.name)}</strong><br><span class="small muted">${esc(p.terms)}</span>${!p.configured && p.needs ? `<br><span class="small">Needs <code>${esc(p.needs)}</code> in Netlify.${p.signup ? ` <a href="${esc(p.signup)}" target="_blank" rel="noopener">Sign up</a>` : ''}</span>` : ''}</td>
+      <td>${p.configured ? (p.enabled ? '<span class="chip chip-good">Connected, on</span>' : '<span class="chip chip-neutral">Connected, off</span>') : '<span class="chip chip-warn">Not connected</span>'}${p.stats.lastError ? `<br><span class="small err">Last error ${esc(fmt(p.stats.lastErrorAt, true))}: ${esc(p.stats.lastError)}</span>` : ''}<div class="small" data-test-out="${esc(p.id)}"></div></td>
+      <td class="small">${esc(p.stats.ok)} found · ${esc(p.stats.miss)} not found · ${esc(p.stats.fail)} failed</td>
+      <td class="small">${p.cost ? `${money(p.cost)} per lookup${p.free ? ` after ${esc(p.free)} free a month` : ''}` : 'Free'}<br>${money(p.spent)} this month</td>
+      <td class="small">${p.left == null ? '—' : esc(p.left)}${p.id === 'google' ? ' free lookups' : ''}</td>
+      <td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" data-test="${esc(p.id)}">Test</button> <button class="btn btn-secondary btn-sm" data-toggle="${esc(p.id)}" data-on="${p.enabled ? '0' : '1'}">${p.enabled ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="hint">Add another licensed contact provider without changing code: in Netlify set <code>CONTACT_API_1_NAME</code>, <code>CONTACT_API_1_URL</code> (use {name}, {city} and {domain} in it), <code>CONTACT_API_1_KEY</code>, <code>CONTACT_API_1_COST</code> and, once their license allows showing contacts to your customers, <code>CONTACT_API_1_TERMS_OK=yes</code>. Monthly spending limit: <code>ENRICH_MONTHLY_BUDGET</code> (now ${money(t.budget)}).</p>
+  </section>
+  <section class="panel"><h2>Research queue (${d.queue.length})</h2>
+    <p class="hint">Leads that name a business or a development but have no phone or email yet, and open contracts missing the buyer's name, phone or email. Open the record, find the builder's or buyer's business contact, and add it. A contact you add for a company is used on all its projects. Never add a homeowner's personal number.</p>
+    ${d.queue.length ? `<ul class="list">${d.queue.map((q) => `<li data-q="${esc(q.kind)}:${esc(q.id)}">
+      <h3>${q.kind === 'contract' ? '🏛️ ' : ''}${esc(q.title)}</h3>
+      <p class="meta">${esc(q.kind === 'contract' ? q.agency : q.address)} · ${esc(q.kind === 'contract' ? 'due ' + fmt(q.date) : fmt(q.date))}${q.source ? ` · ${esc(q.source)}` : ''}${q.url ? ` · <a href="${esc(q.url)}" target="_blank" rel="noopener">Open the record</a>` : ''}${q.company ? ` · <a href="https://www.google.com/search?q=${encodeURIComponent('"' + q.company + '" ' + (q.address || 'Kansas City') + ' phone')}" target="_blank" rel="noopener">Search Google</a>` : ''}</p>
+      ${q.company ? `<p class="small">Business: <strong>${esc(q.company)}</strong>${q.tried?.length ? ` · already tried: ${esc(q.tried.join(', '))}` : ' · not searched yet'}</p>` : ''}
+      ${q.planner ? `<p class="small">City planner: ${esc(q.planner.name)} ${esc(q.planner.phone || '')} ${esc(q.planner.email || '')} (ask who the developer is)</p>` : ''}
+      ${q.contact ? `<p class="small">Has now: ${esc([q.contact.name, q.contact.phone, q.contact.email].filter(Boolean).join(', ') || 'nothing')}</p>` : ''}
+      <form class="row small" data-add-contact style="flex-wrap:wrap;gap:6px">
+        ${q.kind === 'lead' && !q.company ? '<input name="company" placeholder="Company name" maxlength="120" style="max-width:200px">' : ''}
+        <input name="name" placeholder="${q.kind === 'contract' ? 'Buyer name' : 'Person (optional)'}" maxlength="120" style="max-width:170px">
+        ${q.kind === 'lead' ? '<input name="title" placeholder="Job title (optional)" maxlength="80" style="max-width:150px">' : ''}
+        <input name="phone" placeholder="Business phone" maxlength="30" style="max-width:150px">
+        <input name="email" placeholder="Business email" maxlength="120" style="max-width:200px">
+        ${q.kind === 'lead' ? '<input name="website" placeholder="Website (optional)" maxlength="200" style="max-width:180px">' : ''}
+        <input type="hidden" name="key" value="${esc(q.key || '')}"><input type="hidden" name="companyName" value="${esc(q.company || '')}">
+        <button class="btn btn-primary btn-sm">Save contact</button> <button class="btn btn-secondary btn-sm" type="button" data-skip>Skip</button>
+      </form></li>`).join('')}</ul>` : '<p class="muted">Nothing waiting. 🎉</p>'}
+  </section>
+  ${d.companies.length ? `<section class="panel"><h2>Companies checked (${d.companies.length})</h2><div class="table-wrap"><table><thead><tr><th>Company</th><th>Phone</th><th>Email</th><th>How we know</th><th>Last tried</th></tr></thead><tbody>
+    ${d.companies.map((c) => `<tr><td><strong>${esc(c.name)}</strong><br><span class="small muted">${esc(c.area || '')}${c.website ? ` · <a href="${esc(c.website)}" target="_blank" rel="noopener">website</a>` : ''}</span></td><td>${c.phone ? `<a href="tel:${esc(c.phone.replace(/\D/g, ''))}">${esc(c.phone)}</a>` : '<span class="muted">—</span>'}</td><td class="small">${esc(c.email || '—')}${c.person ? `<br>${esc(c.person)}${c.title ? `, ${esc(c.title)}` : ''}` : ''}</td><td class="small">${esc(c.verified || (c.status === 'missing' ? 'Not found yet' : ''))}${c.siteBlocked ? '<br>Website blocks automated reading' : ''}</td><td class="small">${esc(ago(c.lastTry || c.adminAt))}</td></tr>`).join('')}
+  </tbody></table></div></section>` : ''}`;
+
+  main.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    const r = await fetch(`/.netlify/functions/enrich-background?task=${encodeURIComponent(b.dataset.run)}`, { method: 'POST', headers: { 'x-rkc': '1' }, credentials: 'same-origin' });
+    if (r.status === 409) toast('A run is already going. Wait for it to finish.', true);
+    else if (r.status === 401) toast('Signed out. Sign in again.', true);
+    else if (r.status >= 400) toast(`Could not start (${r.status}).`, true);
+    else toast('Started. This page updates as it works.');
+    setTimeout(enrichment, 2500);
+  }));
+  const test = async (id) => { const out = main.querySelector(`[data-test-out="${id}"]`); out.textContent = 'Testing…'; try { const r = await api('enrichment/test', { method: 'POST', body: { id } }); out.innerHTML = `<span class="${r.ok ? '' : 'err'}">${r.ok ? '✔ ' : '✖ '}${esc(r.message)}</span>`; } catch (err) { out.innerHTML = `<span class="err">${esc(err.message)}</span>`; } };
+  main.querySelectorAll('[data-test]').forEach((b) => b.addEventListener('click', () => test(b.dataset.test)));
+  main.querySelector('[data-test-all]').addEventListener('click', () => d.providers.forEach((p) => test(p.id)));
+  main.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => { try { await api('enrichment/enable', { method: 'POST', body: { id: b.dataset.toggle, on: b.dataset.on === '1' } }); enrichment(); } catch (err) { toast(err.message, true); } }));
+  main.querySelectorAll('[data-add-contact]').forEach((f) => {
+    const [kind, ...rest] = f.closest('[data-q]').dataset.q.split(':'); const id = rest.join(':');
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); const fd = new FormData(f);
+      const b = { kind, id, name: fd.get('name'), title: fd.get('title'), phone: fd.get('phone'), email: fd.get('email'), website: fd.get('website'), company: fd.get('company') || fd.get('companyName') };
+      if (kind === 'lead' && fd.get('key')) b.key = fd.get('key');
+      try { await api('enrichment/contact', { method: 'POST', body: b }); toast('Saved. Customers will see it on their next visit or email.'); enrichment(); } catch (err) { toast(err.message, true); }
+    });
+    f.querySelector('[data-skip]').addEventListener('click', async () => { try { await api('enrichment/skip', { method: 'POST', body: { kind, id } }); f.closest('li').remove(); } catch (err) { toast(err.message, true); } });
+  });
+  if (job?.running) enrichPoll = setTimeout(() => { if (location.hash === '#enrichment') enrichment(); }, 5000);
 }
 
 /* ---------- weekly jobs email and lead alerts ---------- */

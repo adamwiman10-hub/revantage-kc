@@ -100,8 +100,11 @@ export async function refreshFederal({ days } = {}) {
 }
 
 export async function allOpps() {
-  const [fed, local, manual] = await Promise.all([db().get('opps:federal'), db().get('opps:local'), getAll('opp:')]);
-  return [...manual, ...(local?.items || []), ...(fed?.items || [])];
+  const [fed, local, manual, fixes] = await Promise.all([db().get('opps:federal'), db().get('opps:local'), getAll('opp:'), getAll('oppcontact:')]);
+  const fix = new Map(fixes.map((f) => [f.id, f]));
+  // The admin can fill in the buyer's name, phone and email by hand (oppcontact:{id}).
+  const withFix = (o) => { const f = fix.get(o.id); return f ? { ...o, contact: { ...(o.contact || {}), ...Object.fromEntries(Object.entries({ name: f.name, phone: f.phone, email: f.email }).filter(([, v]) => v)) } } : o; };
+  return [...manual, ...(local?.items || []), ...(fed?.items || [])].map(withFix);
 }
 
 const clean = (v, n = 300) => String(v ?? '').trim().slice(0, n);
