@@ -150,16 +150,22 @@ const telHref = (p) => `tel:${normPhone(p)?.e164 || String(p || '').replace(/[^\
 const payloadOf = (c, lead) => ({
   event: lead.event === 'call' ? 'call_click' : 'lead_captured', lead_id: lead.id, client_id: c.slug, client_name: c.name,
   source: lead.source, timestamp: lead.at, page: `/c/${c.slug}/`, test: !!lead.test,
-  ...(lead.event === 'call' ? {} : { phone: lead.fields.phone, phone_e164: normPhone(lead.fields.phone)?.e164 || '', name: lead.fields.name, email: lead.fields.email, address: lead.fields.address, service: lead.fields.service, message: lead.fields.message, sms_consent: !!lead.fields.sms_consent }),
+  ...(lead.event === 'call' ? {} : { phone: lead.fields.phone, phone_e164: normPhone(lead.fields.phone)?.e164 || '', name: lead.fields.name, email: lead.fields.email, address: lead.fields.address, service: lead.fields.service, message: lead.fields.message, sms_consent: !!lead.fields.sms_consent,
+    tcpa_consent: !!lead.consent?.given, tcpa_consent_text: lead.consent?.text || '', tcpa_consent_at: lead.consent?.at || '', tcpa_consent_ip: lead.consent?.ip || '' }),
 });
 
 // One form submission or call-button click.
-export async function captureLead(c, input, { now = Date.now(), fetchFn, test = false } = {}) {
+// TCPA consent shown on every /c/ form. It names the business so the person knows exactly who
+// will call or text. The exact words, time, IP address and browser are saved with the lead.
+export const tcpaText = (c) => `By checking this box, I agree to receive calls and text messages about my request from ${c.name} and its partner contractors at the phone number I provided, including calls and texts made with automated technology or prerecorded voices. Consent is not a condition of any purchase. Message and data rates may apply. Reply STOP to opt out.`;
+const agreed = (v) => v === true || v === '1' || v === 'on' || v === 'true' || v === 'yes';
+
+export async function captureLead(c, input, { now = Date.now(), fetchFn, test = false, meta = {} } = {}) {
   const event = input.event === 'call' ? 'call' : 'lead';
   const fields = event === 'call' ? {} : {
     name: clean(input.name, 100), phone: clean(input.phone, 30), email: clean(input.email, 254).toLowerCase(),
     address: clean(input.address, 200), service: clean(input.service, 80), message: clean(input.message, 2000),
-    sms_consent: input.sms_consent === '1' || input.sms_consent === true || input.sms_consent === 'on',
+    sms_consent: agreed(input.tcpa_consent) || agreed(input.sms_consent),
   };
   if (event === 'lead') {
     const missing = [!fields.name && 'name', !fields.phone && 'phone number'].filter(Boolean);
@@ -167,13 +173,16 @@ export async function captureLead(c, input, { now = Date.now(), fetchFn, test = 
     const ph = normPhone(fields.phone);
     if (!ph) { const e = new Error('Please enter a 10-digit phone number so they can call you back.'); e.status = 422; throw e; }
     fields.phone = ph.pretty;
+    if (!test && !agreed(input.tcpa_consent)) { const e = new Error('Please check the box agreeing to calls and texts about your request.'); e.status = 422; throw e; }
     // Spam limit: 30 leads an hour per client.
     const rk = `clientrate:${c.slug}:${new Date(now).toISOString().slice(0, 13)}`;
     const n = ((await db().get(rk))?.n || 0) + 1;
     await db().set(rk, { n });
     if (n > 30 && !test) { const e = new Error('Too many requests right now. Please call instead.'); e.status = 429; throw e; }
   }
-  const lead = { id: id(), at: new Date(now).toISOString(), event, source: clean(input.source, 60) || 'landing-page', fields, test };
+  const at = new Date(now).toISOString();
+  const lead = { id: id(), at, event, source: clean(input.source, 60) || 'landing-page', fields, test,
+    ...(event === 'lead' && agreed(input.tcpa_consent) ? { consent: { given: true, text: tcpaText(c), at, ip: clean(meta.ip, 64), userAgent: clean(meta.userAgent, 300), page: clean(meta.page, 300) || `/c/${c.slug}/` } } : {}) };
   const crm = c.webhook ? await forward(c.webhook, payloadOf(c, lead), { fetchFn }) : { ok: false, error: 'No CRM webhook set yet', ms: 0 };
   lead.crm = crm;
   await db().set(`clientlead:${c.slug}:${lead.id}`, lead);
@@ -196,7 +205,7 @@ export async function resendFailed(c, { fetchFn } = {}) {
 // Replies go to the lead (when they gave an email), not to Revantage KC.
 export function leadEmail(c, lead, { dashboard = '' } = {}) {
   const f = lead.fields;
-  const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', f.service], ['Address', f.address], ['Message', f.message], ['OK to text', f.sms_consent ? 'Yes' : ''], ['Found you through', lead.source]].filter(([, v]) => v);
+  const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', f.service], ['Address', f.address], ['Message', f.message], ['Agreed to calls and texts', lead.consent?.given ? `Yes, ${new Date(lead.consent.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'medium' })}` : ''], ['Found you through', lead.source]].filter(([, v]) => v);
   const subject = `New quote request: ${f.name}${f.phone ? `, ${f.phone}` : ''}${f.service ? `, ${f.service}` : ''}`.slice(0, 150);
   const text = [`New quote request from your Revantage KC page.`, ...(f.phone ? [`CALL: ${f.phone}  (${telHref(f.phone)})`] : []), `Call them back fast. Most people hire whoever answers first.`, '', ...rows.map(([k, v]) => `${k}: ${v}`), '', dashboard ? `All your leads: ${dashboard}` : '', '', 'Sent by Revantage KC'].join('\n');
   const html = `<div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;color:#1e293b;line-height:1.5">
@@ -255,9 +264,9 @@ ${c.services.length ? `<div class="field"><label for="cl-service">What do you ne
 <div class="grid-2"><div class="field"><label for="cl-name">Your name</label><input id="cl-name" name="name" required maxlength="100" autocomplete="name"></div>
 <div class="field"><label for="cl-phone">Phone number <span class="req">required</span></label><input id="cl-phone" name="phone" required maxlength="30" type="tel" inputmode="tel" autocomplete="tel" placeholder="(816) 555-0123" pattern="[^0-9]*([0-9][^0-9]*){10,11}" title="Enter a 10-digit phone number"></div></div>
 <div class="field"><label for="cl-email">Email <span class="opt">optional</span></label><input id="cl-email" name="email" maxlength="254" type="email" autocomplete="email"></div>
-${c.smsConsent ? `<label class="check"><input type="checkbox" name="sms_consent" value="1"><span>Text me about my quote. Message and data rates may apply. Reply STOP to opt out.</span></label>` : ''}
+<label class="check"><input type="checkbox" name="tcpa_consent" value="1" required><span>${esc(tcpaText(c))}</span></label>
 <button class="btn btn-primary" type="submit" style="width:100%">Get my free quote</button>
-<p class="hint" style="margin:10px 0 0">By sending this you agree that ${esc(c.name)} may contact you about your request. We never sell your information.</p></form>
+<p class="hint" style="margin:10px 0 0">We never sell your information. <a href="/privacy.html">Privacy policy</a></p></form>
 </div></section>
 ${c.areas.length ? `<section class="section"><div class="wrap"><h2>Areas we serve</h2><p>${c.areas.map(esc).join(' · ')}</p></div></section>` : ''}</main>
 <footer class="cl-foot"><div class="wrap">${esc(c.name)} · ${esc(where)}${c.phone ? ` · ${esc(c.phone)}` : ''}<br>Website by <a href="/">Revantage KC</a> · <a href="/privacy.html">Privacy policy</a></div></footer>

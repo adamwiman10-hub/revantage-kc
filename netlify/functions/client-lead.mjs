@@ -20,7 +20,9 @@ export default async (req) => {
   const ts = Number(input.timestamp);
   if (String(input.company_fax || '').trim() || (!isJson && input.event !== 'call' && ts > 1e12 && Date.now() - ts < 3000)) return back({ ok: true });
   try {
-    const lead = await captureLead(c, input);
+    const lead = await captureLead(c, input, { meta: {
+      ip: req.headers.get('x-nf-client-connection-ip') || req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '',
+      userAgent: req.headers.get('user-agent') || '', page: req.headers.get('referer') || '' } });
     if (lead.event === 'lead') {
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
       lead.clientEmail = await emailClient(c, lead, { dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}` });

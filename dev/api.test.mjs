@@ -756,7 +756,7 @@ test('client funnels: page, leads to the CRM, numbers and private dashboard', as
   let calls = 0;
   globalThis.fetch = async (u, o) => { calls++; sent.push({ u: String(u), body: JSON.parse(o.body) }); return new Response('', { status: calls === 1 ? 500 : 200 }); };
   try {
-    const r = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Pat', phone: '816-555-0199', message: 'Hail damage', source: 'curl-test' }) }));
+    const r = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Pat', phone: '816-555-0199', message: 'Hail damage', source: 'curl-test', tcpa_consent: true }) }));
     const out = await r.json();
     assert.equal(r.status, 200);
     assert.equal(out.crm.ok, true);
@@ -767,7 +767,7 @@ test('client funnels: page, leads to the CRM, numbers and private dashboard', as
     assert.equal(sent[1].body.name, 'Pat');
 
     // Form post from the page: redirect to thanks. Too-fast or honeypot posts are dropped quietly.
-    const form = (extra) => { const f = new FormData(); for (const [k, v] of Object.entries({ client_id: c.slug, name: 'Sam', phone: '816-555-0111', timestamp: String(Date.now() - 10000), ...extra })) f.append(k, v); return f; };
+    const form = (extra) => { const f = new FormData(); for (const [k, v] of Object.entries({ client_id: c.slug, name: 'Sam', phone: '816-555-0111', timestamp: String(Date.now() - 10000), tcpa_consent: '1', ...extra })) f.append(k, v); return f; };
     let res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', body: form({}) }));
     assert.equal(res.status, 303); assert.equal(res.headers.get('location'), `/c/${c.slug}/thanks`);
     const before = calls;
@@ -777,10 +777,10 @@ test('client funnels: page, leads to the CRM, numbers and private dashboard', as
 
     // CRM down: lead is still saved and counted as failed; resend fixes it.
     globalThis.fetch = async () => new Response('', { status: 503 });
-    res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Lee', phone: '1 (913) 555-0177', email: 'lee@example.com' }) }));
+    res = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Lee', phone: '1 (913) 555-0177', email: 'lee@example.com', tcpa_consent: true }) }));
     assert.equal((await res.json()).crm.ok, false);
     // A phone number is required, and it must be a real 10-digit number.
-    for (const bad of [{ name: 'No Phone', email: 'np@example.com' }, { name: 'Short', phone: '555-0100' }]) {
+    for (const bad of [{ name: 'No Phone', email: 'np@example.com', tcpa_consent: true }, { name: 'Short', phone: '555-0100', tcpa_consent: true }]) {
       const rr = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, ...bad }) }));
       assert.equal(rr.status, 422); assert.match((await rr.json()).error, /phone/i);
     }
@@ -825,7 +825,7 @@ test('client lead emails: content, and saved with the lead', async () => {
   assert.match(m.text, /All your leads: https:\/\/x\/c\/a\/dashboard/);
   assert.deepEqual(await cl.emailClient({ ...c, email: '' }, { fields: {} }), { ok: false, skipped: true, error: 'No client email set' });
   // No webhook and no Gmail in tests: the lead is still saved, with why it was not emailed.
-  const r = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Jo', phone: '913-555-0100' }) }));
+  const r = await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Jo', phone: '913-555-0100', tcpa_consent: true }) }));
   const out = await r.json();
   assert.equal(r.status, 200);
   assert.equal(out.client_email.ok, false);
@@ -845,7 +845,7 @@ test('hidden test clients stay out of Google, and deleting removes everything', 
   const p = await pageFn(new Request(`http://x/c/${c.slug}/`, { headers: { 'user-agent': 'Mozilla/5.0' } }));
   assert.equal(p.headers.get('x-robots-tag'), 'noindex, nofollow');
   assert.match(await p.text(), /<meta name="robots" content="noindex">/);
-  await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Del Me', phone: '816-555-0123' }) }));
+  await leadFn(new Request('http://x/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Del Me', phone: '816-555-0123', tcpa_consent: true }) }));
   const r = await cl.deleteClient(c.slug);
   assert.ok(r.records >= 3); // client, lead, numbers, spam counter
   assert.equal(await cl.getClient(c.slug), null);
@@ -1076,7 +1076,7 @@ test('dashboard: locked until they pay; quote requests with status; contracts ca
   const cl = await import('../netlify/lib/clients.mjs');
   const c = await cl.saveClient({ name: 'Dash Roofing', city: 'Olathe', state: 'KS', niche: 'Roofing', isNew: true });
   await db().set('cust:dash@example.com', { email: 'dash@example.com', plan: 'professional', status: 'active', clientSlug: c.slug, profile: { business_name: 'Dash Roofing', industry: 'roofing' }, history: [] });
-  const lead = await cl.captureLead(c, { name: 'Jordan', phone: '913-555-0142', service: 'Roof' });
+  const lead = await cl.captureLead(c, { name: 'Jordan', phone: '913-555-0142', service: 'Roof', tcpa_consent: true });
   const cookie = await signIn('dash@example.com');
   const d = await (await req('', { cookie })).json();
   assert.equal(d.locked, undefined);
@@ -1262,4 +1262,25 @@ test('Stripe: canceled, paused or unpaid pauses the lead page and flags the cust
   await db().del('stripe-sub:sub_hold');
   await sub(10, 'customer.subscription.deleted', 'canceled');
   assert.equal((await db().get(`cust:${email}`)).inactive, true);
+});
+
+test('client lead forms: required TCPA box naming the business; consent wording, exact time and IP saved and sent to the CRM', async () => {
+  const cl = await import('../netlify/lib/clients.mjs');
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  const c = await cl.saveClient({ name: 'Consent Roofing', city: 'Olathe', state: 'KS', niche: 'Roofing', isNew: true, webhook: 'https://hooks.example.com/c' });
+  const html = cl.renderClientPage(c);
+  const box = html.match(/<input type="checkbox" name="tcpa_consent"[^>]*>/)[0];
+  assert.match(box, /required/); assert.doesNotMatch(box, /checked/);
+  assert.match(html, /calls and text messages about my request from Consent Roofing and its partner contractors/);
+  const post = (body) => leadFn(new Request('https://x.test/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json', 'x-nf-client-connection-ip': '198.51.100.23', 'user-agent': 'TestPhone' }, body: JSON.stringify({ client_id: c.slug, name: 'Kim', phone: '913-204-7788', ...body }) }));
+  const no = await post({});
+  assert.equal(no.status, 422); assert.match((await no.json()).error, /check the box/);
+  const before = Date.now();
+  const ok = await post({ tcpa_consent: true });
+  assert.equal(ok.status, 200);
+  const saved = await db().get(`clientlead:${c.slug}:${(await ok.json()).lead_id}`);
+  assert.equal(saved.consent.given, true); assert.equal(saved.consent.ip, '198.51.100.23'); assert.equal(saved.consent.userAgent, 'TestPhone');
+  assert.equal(saved.consent.at, saved.at); assert.ok(new Date(saved.consent.at).getTime() >= before - 5);
+  assert.match(saved.consent.at, /\.\d{3}Z$/, 'exact time, to the millisecond');
+  assert.equal(saved.consent.text, cl.tcpaText(c));
 });
