@@ -16,6 +16,7 @@ import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
 import { twilioOn, ringSeconds } from '../lib/twilio.mjs';
+import { summary, lowLeadFlags, loadLeadData } from '../lib/metrics.mjs';
 import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
 import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite } from '../lib/enrich.mjs';
 import { createPartner, photoUrl } from '../lib/intake.mjs';
@@ -210,15 +211,17 @@ export default async (req) => {
     }
 
     /* ---- customers ---- */
+    if (route === 'summary' && m === 'GET') return json(await summary());
     if (route === 'customers' && m === 'GET') {
       const clients = await getAll('client:');
       const bySlug = new Map(clients.map((cl) => [cl.slug, cl]));
       const custs = await getAll('cust:');
       const linked = new Set(custs.map((c) => c.clientSlug).filter(Boolean));
+      const flags = lowLeadFlags(custs, await loadLeadData());
       const rows = [];
       for (const c of custs.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''))) {
         const cl = c.clientSlug && bySlug.get(c.clientSlug);
-        rows.push({ ...c, due: dueInfo(c), leadPage: cl ? { slug: cl.slug, active: cl.active, hidden: cl.hidden, billingHold: cl.billingHold || null, leads: (await statsFor(cl.slug)).leads } : null });
+        rows.push({ ...c, due: dueInfo(c), lowLead: flags.get(c.email) || null, leadPage: cl ? { slug: cl.slug, active: cl.active, hidden: cl.hidden, billingHold: cl.billingHold || null, leads: (await statsFor(cl.slug)).leads } : null });
       }
       // Lead pages made before Customers and Clients were merged.
       const unlinked = clients.filter((cl) => !linked.has(cl.slug)).map((cl) => ({ slug: cl.slug, name: cl.name, niche: cl.niche, city: cl.city, active: cl.active, hidden: cl.hidden }));

@@ -1348,3 +1348,32 @@ test('missed-call text-back: Twilio rings the client, texts unanswered callers a
     assert.doesNotMatch(await (await call('/api/twilio/voice', { ...base, From: '+19135550000' })).text(), /action=/);
   } finally { globalThis.fetch = realFetch; delete process.env.TWILIO_ACCOUNT_SID; delete process.env.TWILIO_AUTH_TOKEN; }
 });
+
+test('admin summary: MRR, leads in the last 7 and 30 days, and Low Lead Alert for paying customers', async () => {
+  const mt = await import('../netlify/lib/metrics.mjs');
+  const now = Date.now(), ago = (d) => new Date(now - d * 86400e3).toISOString();
+  const s = db();
+  for (const k of [...await s.keys('cust:'), ...await s.keys('clientlead:'), ...await s.keys('quotelead:'), ...await s.keys('sub:')]) await s.del(k);
+  await s.set('cust:a@x.com', { email: 'a@x.com', plan: 'professional', status: 'active', paidSince: ago(60), profile: { business_name: 'Quiet Co' }, history: [{ at: ago(20), text: 'Lead alert sent (4 leads)' }] });
+  await s.set('cust:b@x.com', { email: 'b@x.com', plan: 'starter', status: 'active', monthlyCents: 2450, paidSince: ago(60), clientSlug: 'busy', profile: { business_name: 'Busy Co' } });
+  await s.set('cust:c@x.com', { email: 'c@x.com', plan: 'leads', status: 'past_due', paidSince: ago(30), history: [{ at: ago(2), text: 'Lead alert sent (3 leads)' }] });
+  await s.set('cust:d@x.com', { email: 'd@x.com', plan: 'professional', status: 'canceled', paidSince: ago(90) });
+  await s.set('cust:e@x.com', { email: 'e@x.com', plan: 'starter', status: 'active', paidSince: ago(3) });
+  await s.set('cust:f@x.com', { email: 'f@x.com', plan: 'leads', status: 'lead' });
+  await s.set('clientlead:busy:1', { id: '1', at: ago(1), event: 'lead', fields: {} });
+  await s.set('clientlead:busy:2', { id: '2', at: ago(10), event: 'missed_call', fields: {} });
+  await s.set('clientlead:busy:3', { id: '3', at: ago(1), event: 'call', fields: {} });
+  await s.set('clientlead:busy:4', { id: '4', at: ago(1), event: 'lead', test: true, fields: {} });
+  await s.set('sub:q1', { id: 'q1', kind: 'quote-request', created: ago(5), status: 'new' });
+  await s.set('sub:q2', { id: 'q2', kind: 'quote-request', created: ago(40), status: 'new' });
+  await s.set('sub:q3', { id: 'q3', kind: 'quote-request', created: ago(1), status: 'unverified' });
+  await s.set('sub:f1', { id: 'f1', kind: 'free-search', created: ago(1) });
+  const r = await mt.summary(now);
+  assert.equal(r.mrrCents, 9900 + 2450 + 1900 + 4900, 'active + past_due; Stripe amount wins over list price; canceled and non-paying left out');
+  assert.equal(r.paying, 4); assert.equal(r.pastDue, 1);
+  assert.deepEqual(r.leads7, { total: 2, quotes: 1, page: 1, missed: 0 });
+  assert.deepEqual(r.leads30, { total: 3, quotes: 1, page: 1, missed: 1 });
+  assert.deepEqual(r.lowLeads.map((c) => c.name), ['Quiet Co'], 'only paying 14+ days with zero leads in 14 days');
+  assert.equal(r.lowLeads[0].lastLeadAt, ago(20));
+  for (const k of [...await s.keys('cust:'), ...await s.keys('clientlead:busy'), ...await s.keys('sub:')]) await s.del(k);
+});

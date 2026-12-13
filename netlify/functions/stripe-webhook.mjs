@@ -20,6 +20,17 @@ export function verify(raw, header, secret, now = Date.now()) {
 
 // Regular prices, plus the half-price founding-customer prices.
 const AMOUNTS = { 1900: 'leads', 4900: 'starter', 9900: 'professional', 24900: 'enterprise', 950: 'leads', 2450: 'starter', 4950: 'professional', 12450: 'enterprise' };
+// What a subscription bills each month, after an active coupon (founding price).
+// Yearly prices are divided by 12. null when Stripe did not send a price.
+function monthly(sub, item) {
+  const p = item.price;
+  if (!p || !Number.isFinite(p.unit_amount)) return null;
+  let cents = p.unit_amount * (item.quantity || 1);
+  if (p.recurring?.interval === 'year') cents = Math.round(cents / 12);
+  const d = sub.discount, cp = d?.coupon;
+  if (cp && (!d.end || d.end * 1000 > Date.now())) cents = cp.percent_off ? Math.round(cents * (1 - cp.percent_off / 100)) : Math.max(0, cents - (cp.amount_off || 0));
+  return cents;
+}
 const planFor = (cents) => AMOUNTS[cents] || (cents ? `custom-${cents}` : null);
 
 // Stopped paying: pause their lead page and flag them inactive. Paying again lifts it.
@@ -53,7 +64,7 @@ export default async (req) => {
     if (email) {
       const plan = planFor(o.amount_total);
       await upsertCustomer(email, {
-        plan, status: 'active', stripeCustomer: o.customer || null, stripeSubscription: o.subscription || null, paidSince: new Date().toISOString(),
+        plan, status: 'active', ...(o.amount_total ? { monthlyCents: o.amount_total } : {}), stripeCustomer: o.customer || null, stripeSubscription: o.subscription || null, paidSince: new Date().toISOString(),
         profile: o.customer_details?.name ? { contact_name: o.customer_details.name } : {},
         event: `Subscribed to ${plan} through Stripe`,
       });
@@ -74,7 +85,7 @@ export default async (req) => {
       const end = o.current_period_end || item.current_period_end;
       const status = event.type === 'customer.subscription.deleted' ? 'canceled' : event.type === 'customer.subscription.paused' ? 'paused' : o.status;
       await upsertCustomer(link.email, {
-        status, ...(planFor(item.price?.unit_amount) ? { plan: planFor(item.price.unit_amount) } : {}),
+        status, ...(planFor(item.price?.unit_amount) ? { plan: planFor(item.price.unit_amount) } : {}), ...(monthly(o, item) != null ? { monthlyCents: monthly(o, item) } : {}),
         cancelAtPeriodEnd: !!o.cancel_at_period_end, periodEnd: end ? new Date(end * 1000).toISOString() : null,
         event: status === 'canceled' ? 'Subscription ended' : o.cancel_at_period_end ? 'Cancellation scheduled for end of period' : `Subscription ${status}`,
       });

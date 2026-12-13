@@ -82,8 +82,24 @@ async function start() {
 }
 
 /* ---------- Today ---------- */
+/* Summary bar at the top of Today: revenue, leads coming in, customers going without. */
+const dollars = (cents) => '$' + (cents / 100).toLocaleString('en-US', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 });
+function summaryBar(s) {
+  if (!s) return '<div class="flash flash-error">Could not load the summary numbers.</div>';
+  const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const split = (l) => [l.quotes && `${pl(l.quotes, 'quote request')}`, l.page && `${l.page} from client pages`, l.missed && pl(l.missed, 'missed call')].filter(Boolean).join(' · ') || 'none yet';
+  const low = s.lowLeads;
+  return `<section class="sumbar" aria-label="Summary">
+    <div class="sum"><span>Active MRR</span><strong>${esc(dollars(s.mrrCents))}</strong><small>${s.paying} paying customer${s.paying === 1 ? '' : 's'}${s.pastDue ? ` · ${s.pastDue} card retrying` : ''}</small></div>
+    <div class="sum"><span>Leads, last 7 days</span><strong>${s.leads7.total}</strong><small>${esc(split(s.leads7))}</small></div>
+    <div class="sum"><span>Leads, last 30 days</span><strong>${s.leads30.total}</strong><small>${esc(split(s.leads30))}</small></div>
+    <div class="sum ${low.length ? 'sum-bad' : 'sum-good'}"><span>Low Lead Alert</span><strong>${low.length}</strong><small>${low.length ? `paying customer${low.length === 1 ? '' : 's'} with 0 leads in ${s.lowLeadDays} days` : `every paying customer got leads in the last ${s.lowLeadDays} days`}</small></div>
+    ${low.length ? `<div class="sum-list">${low.map((c) => `<a class="chip chip-bad" href="#customer:${encodeURIComponent(c.email)}" title="${esc(c.lastLeadAt ? 'Last lead ' + fmt(c.lastLeadAt) : 'No leads yet')}">⚠ Low Lead Alert: ${esc(c.name)} · ${esc(PLAN[c.plan] || c.plan)} · ${esc(c.lastLeadAt ? 'last lead ' + ago(c.lastLeadAt) : 'no leads yet')}</a>`).join('')}</div>` : ''}
+  </section>`;
+}
+
 async function today() {
-  const [me, cus, inb, wins, drafts, af, aw] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins'), api('drafts').catch(() => ({ rows: [] })), api('autofollow').catch(() => null), api('awards').catch(() => null)]);
+  const [me, cus, inb, wins, drafts, af, aw, sum] = await Promise.all([api('me'), api('customers'), api('inbox'), api('wins'), api('drafts').catch(() => ({ rows: [] })), api('autofollow').catch(() => null), api('awards').catch(() => null), api('summary').catch(() => null)]);
   const draft = Object.fromEntries(drafts.rows.map((d) => [d.email, d]));
   const due = cus.rows.filter((c) => c.due.due);
   const active = cus.rows.filter((c) => ['active', 'trialing', 'past_due'].includes(c.status));
@@ -101,6 +117,7 @@ async function today() {
   ];
   const followups = cus.rows.filter((c) => !c.followUpsOff && !PLAN[c.plan] && ['lead', 'profile-only'].includes(c.status) && c.lastReportAt && !c.followedUpAt && Date.now() - new Date(c.lastReportAt) >= 3 * 86400e3);
   main.innerHTML = `
+  ${summaryBar(sum)}
   <div class="page-head"><h1>Today</h1><p class="muted">${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p></div>
   <div class="stats">
     <div class="stat"><span>Reports due</span><strong>${due.length}</strong><small>Starter weekly, other plans daily</small></div>
@@ -188,7 +205,7 @@ async function customers() {
   const draw = () => {
     const q = $('#q').value.toLowerCase();
     const list = rows.filter((c) => !q || `${c.email} ${c.profile.business_name || ''} ${c.profile.contact_name || ''}`.toLowerCase().includes(q));
-    $('#rows').innerHTML = list.length ? list.map((c) => `<tr><td><strong>${esc(c.profile.business_name || '—')}</strong><br><span class="muted small">${esc(c.profile.contact_name || '')} ${esc(c.email)}</span></td><td>${statusChip(c.status)}${c.due.due ? ' <span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? ' <span class="chip chip-neutral">Cancels at period end</span>' : ''}${c.inactive ? ` <span class="chip chip-bad" title="Set by Stripe ${esc(fmt(c.inactiveAt))}">Inactive</span>` : ''}</td><td>${esc(PLAN[c.plan] || '—')}</td><td>${c.leadPage ? `${c.leadPage.billingHold ? '<span class="chip chip-bad">Paused: not paying</span>' : c.leadPage.active ? (c.leadPage.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : '<span class="chip chip-good">Live</span>') : '<span class="chip chip-neutral">Paused</span>'} <span class="small muted">${c.leadPage.leads} lead${c.leadPage.leads === 1 ? '' : 's'}</span>` : '<span class="muted">—</span>'}</td><td>${esc(ago(c.lastReportAt))}</td><td><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Open</a></td></tr>`).join('')
+    $('#rows').innerHTML = list.length ? list.map((c) => `<tr><td><strong>${esc(c.profile.business_name || '—')}</strong><br><span class="muted small">${esc(c.profile.contact_name || '')} ${esc(c.email)}</span></td><td>${statusChip(c.status)}${c.lowLead ? ` <span class="chip chip-bad" title="Paying, but no leads in the last 14 days${c.lowLead.lastLeadAt ? '. Last lead ' + esc(fmt(c.lowLead.lastLeadAt)) : ''}">⚠ Low Lead Alert</span>` : ''}${c.due.due ? ' <span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? ' <span class="chip chip-neutral">Cancels at period end</span>' : ''}${c.inactive ? ` <span class="chip chip-bad" title="Set by Stripe ${esc(fmt(c.inactiveAt))}">Inactive</span>` : ''}</td><td>${esc(PLAN[c.plan] || '—')}</td><td>${c.leadPage ? `${c.leadPage.billingHold ? '<span class="chip chip-bad">Paused: not paying</span>' : c.leadPage.active ? (c.leadPage.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : '<span class="chip chip-good">Live</span>') : '<span class="chip chip-neutral">Paused</span>'} <span class="small muted">${c.leadPage.leads} lead${c.leadPage.leads === 1 ? '' : 's'}</span>` : '<span class="muted">—</span>'}</td><td>${esc(ago(c.lastReportAt))}</td><td><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Open</a></td></tr>`).join('')
       : `<tr><td colspan="6">${rows.length ? 'No customers match that search.' : 'No customers yet. They appear when someone requests a free search, fills in a profile or pays.'}</td></tr>`;
   };
   $('#q').addEventListener('input', draw); draw();
