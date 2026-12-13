@@ -39,7 +39,7 @@ function login() {
 }
 
 /* ---------- pieces ---------- */
-const money = (v) => v ? `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '';
+const fullMoney = (v) => v ? `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '';
 function leadCard(l, i) {
   const c = l.contact || {};
   const h = l.hiring || { status: 'potential', label: 'Possible work, based on a building or planning record' };
@@ -49,7 +49,7 @@ function leadCard(l, i) {
   return `<div class="lead${st.contacted ? ' done' : ''}" data-lead="${esc(l.id || '')}"${i >= 9 ? ' data-more hidden' : ''}>
   <span class="k">${esc(l.type)} <span class="pill ${h.status === 'confirmed' ? 'p-likely' : 'p-possible'}" title="${esc(h.label)}">${h.status === 'confirmed' ? '✅ Accepting bids' : 'Possible work'}</span>${st.saved ? ' <span class="pill p-saved">★ Saved</span>' : ''}${st.contacted ? ' <span class="pill p-done">Contacted</span>' : ''}</span>
   <h3>${esc(l.title || c.company || l.type)}</h3>
-  <span class="a">📍 ${esc(l.address || '')}${l.date ? ` · ${esc(day(l.date))}` : ''}${value ? ` · Value on record ${esc(money(value))}` : ''}</span>
+  <span class="a">📍 ${esc(l.address || '')}${l.date ? ` · ${esc(day(l.date))}` : ''}${value ? ` · Value on record ${esc(fullMoney(value))}` : ''}</span>
   ${l.detail ? `<span class="a">${esc(l.detail)}</span>` : ''}
   ${l.tip ? `<span class="a">${esc(l.tip)}</span>` : ''}
   <div class="who">
