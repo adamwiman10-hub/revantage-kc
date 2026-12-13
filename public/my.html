@@ -81,6 +81,7 @@ function leadCard(l, i) {
     ${c.phone ? `<a class="big-tel" href="${esc(phoneHref)}">📞 ${esc(c.phone)}</a>` : ''}
     ${c.email ? `<a class="em" href="mailto:${esc(c.email)}">✉️ ${esc(c.email)}</a>` : ''}
     ${c.website ? `<a class="em" href="${esc(c.website)}" target="_blank" rel="noopener">🌐 ${esc(c.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : ''}
+    ${c.residential ? `<span class="ver" style="color:#92400e">🏠 Homeowner from property records. Call only: no texts, no autodialers or recorded messages.${c.dnc ? ' ⚠ This number is on the National Do Not Call list: do not cold call it.' : ' Check the Do Not Call list before calling.'}</span>` : ''}
     ${c.verified ? `<span class="ver">✔ ${esc(c.verified)}${c.verifiedAt ? ` · checked ${esc(day(c.verifiedAt))}` : ''}${c.listing ? ' · Google Maps' : ''}</span>` : ''}
   </div>
   <div class="btns">

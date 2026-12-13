@@ -1535,3 +1535,57 @@ test('a failed Google search (bad key) keeps a saved number; fake planner number
   assert.ok(!reachFor(lead('999-9999')).buttons.some((b) => /^Call/.test(b.label)), 'no Call button for 999-9999');
   assert.equal(reachFor(lead('971-9060')).buttons.find((b) => /^Call/.test(b.label)).url, 'tel:+19139719060');
 });
+
+test('property owner lookup: street-address leads only, DNC and litigator numbers hidden, daily cap, opt-out', async () => {
+  const st = await import('../netlify/lib/skiptrace.mjs');
+  const en = await import('../netlify/lib/enrich.mjs');
+  const job = await import('../netlify/lib/enrichjob.mjs');
+  assert.deepEqual(st.parseAddress('1013 Camelback Trl, Raymore, MO'), { street: '1013 Camelback Trl', city: 'Raymore', state: 'MO', zip: '' });
+  assert.deepEqual(st.parseAddress('16704 Garnett St, Overland Park, KS 66221'), { street: '16704 Garnett St', city: 'Overland Park', state: 'KS', zip: '66221' });
+  assert.equal(st.parseAddress('Corner Plaza, Olathe, KS'), null, 'needs a house number');
+  // BatchData-style answer
+  const answer = { status: { code: 200 }, results: { persons: [{ name: { first: 'Jordan', last: 'Smith', full: 'Jordan Smith' },
+    phoneNumbers: [{ number: '8162041111', type: 'Mobile', dnc: true, tcpa: false, score: 90 }, { number: '8162042222', type: 'Land Line', dnc: false, tcpa: false, score: 60 }, { number: '8162043333', type: 'Mobile', dnc: false, tcpa: true, score: 99 }] }] } };
+  const people = st.parsePersons(answer);
+  assert.equal(people[0].name, 'Jordan Smith'); assert.equal(people[0].phones.length, 3);
+  const best = st.bestPhone({ people });
+  assert.equal(best.pick.number, '(816) 204-2222', 'DNC and litigator numbers are skipped'); assert.equal(best.hidden, 2);
+
+  const s = db();
+  for (const k of [...await s.keys('cust:'), ...await s.keys('owner:'), ...await s.keys('enrich:skipday:')]) await s.del(k);
+  const today = new Date().toISOString().slice(0, 10);
+  await s.set('cust:roof@x.com', { email: 'roof@x.com', plan: 'professional', status: 'active', profile: { industry: 'construction', city: 'Raymore', state: 'MO' } });
+  const items = [
+    { id: 'h1', type: 'New home being built', title: 'New home being built', address: '1013 Camelback Trl, Raymore, MO', trades: ['construction'], date: today },
+    { id: 'h2', type: 'New home being built', title: 'New home being built', address: '1330 Sendera Trl, Raymore, MO', trades: ['construction'], date: today },
+    { id: 'b1', type: 'New home being built', title: 'New home being built: Clayton Properties Group Inc', detail: 'builder Clayton Properties Group Inc', address: '1 A St, Raymore, MO', trades: ['construction'], date: today },
+  ];
+  await s.set('leads:public', { items });
+  const due = await job.ownersToCheck();
+  assert.deepEqual(due.map((l) => l.id).sort(), ['h1', 'h2'], 'only street-address leads with no company');
+
+  const realFetch = globalThis.fetch; const calls = [];
+  globalThis.fetch = async (u, o = {}) => { calls.push({ url: String(u), body: o.body, auth: o.headers?.authorization }); return String(u).includes('batchdata') ? Response.json(answer) : new Response('{}', { status: 404 }); };
+  process.env.SKIPTRACE_API_KEY = 'bd_test'; process.env.SKIPTRACE_DAILY_MAX = '1';
+  try {
+    const r = await job.runEnrichment('owners');
+    const bd = calls.filter((c) => c.url.includes('batchdata'));
+    assert.equal(bd.length, 1, 'daily cap of 1');
+    assert.equal(bd[0].auth, 'Bearer bd_test');
+    const sent = JSON.parse(bd[0].body).requests[0].propertyAddress;
+    assert.ok(['1013 Camelback Trl', '1330 Sendera Trl'].includes(sent.street)); assert.deepEqual({ ...sent, street: '' }, { street: '', city: 'Raymore', state: 'MO', zip: '' });
+    assert.equal(r.found, 1);
+    const shown = en.attachContacts(items, await en.loadContacts());
+    const h = shown.find((l) => l.contact?.residential);
+    assert.equal(h.contact.name, 'Jordan Smith'); assert.equal(h.contact.phone, '(816) 204-2222'); assert.equal(h.contact.title, 'Property owner');
+    await job.runEnrichment('owners');
+    assert.equal(calls.filter((c) => c.url.includes('batchdata')).length, 1, 'cap holds for the day');
+    // Opt-out by phone: removed from the lead and never shown again.
+    const admin = (await import('../netlify/functions/admin.mjs')).default;
+    const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ password: 'correct horse' }) }));
+    const ck = login.headers.get('set-cookie').split(';')[0];
+    const rm = await admin(new Request('https://x.test/api/admin/enrichment/owner-remove', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1', cookie: ck }, body: JSON.stringify({ phone: '816-204-2222' }) }));
+    assert.equal((await rm.json()).removed, 1);
+    assert.equal(en.attachContacts(items, await en.loadContacts()).some((l) => l.contact?.residential), false);
+  } finally { globalThis.fetch = realFetch; delete process.env.SKIPTRACE_API_KEY; delete process.env.SKIPTRACE_DAILY_MAX; }
+});

@@ -16,6 +16,7 @@ import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
 import { twilioOn, ringSeconds } from '../lib/twilio.mjs';
+import { lookupOwner, saveOwner, parseAddress, addrKey, skipCost } from '../lib/skiptrace.mjs';
 import { stripeOn, priceFor, PLAN_KEYS } from '../lib/stripe.mjs';
 import { summary, lowLeadFlags, loadLeadData } from '../lib/metrics.mjs';
 import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
@@ -100,13 +101,22 @@ export default async (req) => {
       });
     }
     if (route === 'enrichment/test' && m === 'POST') {
-      const { id: pid } = await body(req);
+      const { id: pid, real } = await body(req);
       const p = providers().find((x) => x.id === pid);
       if (!p) return json({ error: 'Unknown provider' }, 400);
       try {
         if (pid === 'docs') return json({ ok: true, message: 'Reads phones and emails written on permit and planning records. Nothing to connect.' });
         if (pid === 'website') { const s = await scrapeWebsite(`${new URL(req.url).origin}/contact.html`); return json({ ok: !!s, message: s ? `Read a test page and found ${s.phones.length} phone(s) and ${s.emails.length} email(s).` : 'Could not open the test page.' }); }
         if (!p.configured) return json({ ok: false, message: `Not connected. Needs ${p.needs}.` });
+        if (pid === 'skiptrace') {
+          if (!real) return json({ ok: true, message: `Key is set. Click Test on this row to run one real lookup (about $${skipCost().toFixed(2)}).` });
+          const sample = ((await store.get('leads:public'))?.items || []).find((l) => !companyOf(l) && parseAddress(l.address));
+          if (!sample) return json({ ok: false, message: 'No street-address lead to test with yet.' });
+          const r = await lookupOwner(sample.address);
+          await saveOwner(sample.address, { ...r, at: new Date().toISOString() });
+          const ph = r.people.reduce((k, p) => k + p.phones.length, 0);
+          return json({ ok: true, message: r.found ? `Working. ${sample.address}: ${r.people[0].name || 'owner found'}, ${ph} phone number${ph === 1 ? '' : 's'}.` : `Connected, but no owner was found for ${sample.address}.` });
+        }
         if (pid === 'google') { const f = await googleFind('Clayton Properties Group', 'Kansas City'); return json({ ok: true, message: f ? `Working. Found ${f.listed}${f.phone ? `, ${f.phone}` : ''}.` : 'Working, but the test business was not found.' }); }
         if (pid === 'hunter') { const r = await fetch(`https://api.hunter.io/v2/account?api_key=${encodeURIComponent(process.env.HUNTER_API_KEY)}`, { signal: AbortSignal.timeout(8000) }); const b = await r.json(); return json({ ok: r.ok, message: r.ok ? `Working. Searches used ${b.data?.requests?.searches?.used ?? '?'} of ${b.data?.requests?.searches?.available ?? '?'}.` : (b.errors?.[0]?.details || `Hunter answered ${r.status}`) }); }
         const r = await fetch(process.env[`CONTACT_API_${p.custom}_URL`].replace('{name}', 'Clayton%20Properties%20Group').replace('{city}', 'Kansas%20City').replace('{domain}', ''), { headers: process.env[`CONTACT_API_${p.custom}_KEY`] ? { authorization: `Bearer ${process.env[`CONTACT_API_${p.custom}_KEY`]}` } : {}, signal: AbortSignal.timeout(8000) });
@@ -157,6 +167,24 @@ export default async (req) => {
       if (!String(b.name || '').trim()) return json({ error: 'Give the partner a name.' }, 400);
       const { partner, key } = await createPartner(b.name);
       return json({ ok: true, id: partner.id, key }); // shown once, never stored in plain text
+    }
+    // A homeowner asked not to be contacted: by street address, phone number, or both.
+    if (route === 'enrichment/owner-remove' && m === 'POST') {
+      const b = await body(req);
+      const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+      const ph = digits(b.phone), k = addrKey(String(b.address || ''));
+      if (!k && ph.length !== 10) return json({ error: 'Enter a full street address (street, city, state) or a 10-digit phone number.' }, 400);
+      let removed = 0;
+      const at = new Date().toISOString();
+      if (k) { const cur = await store.get(`owner:${k}`); await store.set(`owner:${k}`, { ...(cur || { key: k, address: b.address }), people: [], found: false, removed: true, removedAt: at }); removed++; }
+      if (ph.length === 10) {
+        for (const o of await getAll('owner:')) {
+          if (!(o.people || []).some((p) => p.phones.some((x) => digits(x.number) === ph))) continue;
+          await store.set(`owner:${o.key}`, { ...o, people: [], found: false, removed: true, removedAt: at }); removed++;
+        }
+        await store.set(`ownerblock:${ph}`, { at });
+      }
+      return json({ ok: true, removed });
     }
     if (route === 'enrichment/skip' && m === 'POST') {
       const b = await body(req);
