@@ -13,7 +13,7 @@ const projectName = (l) => String(l.title || '').replace(/^New (subdivision|proj
 // Returns { parts: [[text, bold?]...], buttons: [{ label, url, primary }] }.
 // Older saved leads have the builder only in the title ("New home being built: Clayton Properties Group Inc").
 const BIZ = /\b(inc|llc|l\.l\.c|corp|company|homes|builders?|construction|contracting|contractors?|remodel(ing)?|roofing|plumbing|electric(al)?|hvac|mechanical|group|enterprises?|development|properties|exteriors?|restoration)\b/i;
-function companyOf(l) {
+export function companyOf(l) {
   if (l.company?.name) return l.company;
   const m = String(l.title || '').match(/^(New home being built|Commercial construction|Commercial remodel|Home addition or remodel)[^:]*:\s*(.+)$/i);
   return m && BIZ.test(m[2]) ? { name: m[2].trim(), role: 'builder', area: [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(', ') } : null;

@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS, refCode, isAdmin } from '../lib/core.mjs';
 import { allOpps } from '../lib/opps.mjs';
 import { leadsFor, leadStrength } from '../lib/emails.mjs';
-import { reachFor, contactRank } from '../lib/reach.mjs';
+import { reachFor, contactRank, companyOf } from '../lib/reach.mjs';
 import { lookupBusiness } from '../lib/bizphone.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
@@ -140,7 +140,13 @@ export default async (req) => {
       contracts,
       // Leads with a phone or email to reach first, then the best fits for their trade.
       // Leads with someone to call or email come first; address-only leads are listed apart.
-      leads: ranked.filter((r) => r.contact).slice(0, 100).map((r) => ({ ...r.lead, strength: leadStrength(r.lead), reach: reachFor(r.lead) })),
+      leads: await Promise.all(ranked.filter((r) => r.contact).slice(0, 100).map(async (r, i) => {
+        let l = r.lead;
+        // A builder without a number yet: look it up now (saved 30 days), for the first 25 shown.
+        const co = companyOf(l);
+        if (co && !co.phone && i < 25) { const f = await lookupBusiness(co.name, co.area).catch(() => null); if (f) l = { ...l, company: { ...co, phone: f.phone, website: f.website } }; }
+        return { ...l, strength: leadStrength(l), reach: reachFor(l) };
+      })),
       areaLeads: ranked.filter((r) => !r.contact).slice(0, 60).map((r) => ({ id: r.lead.id, type: r.lead.type, title: r.lead.title, address: r.lead.address, date: r.lead.date, strength: leadStrength(r.lead) })),
       areaCount: ranked.filter((r) => !r.contact).length,
       leadCount: mine.length,
