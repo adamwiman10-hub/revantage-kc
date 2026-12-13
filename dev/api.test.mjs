@@ -1019,3 +1019,17 @@ test('dashboard: locked until they pay; quote requests with status; contracts ca
   const rep = buildReport({ email: 'a@b.c', plan: 'starter', profile: {} }, [{ score: 80, parts: [], barriers: [], opp: { id: 'sam-1', title: 'Roof', agency: 'Army', deadline: '2026-12-30T00:00:00Z', contact: { name: 'Pat Buyer', phone: '913-555-0150', email: 'pat@army.mil' } } }], { siteUrl: 'https://x' });
   assert.match(rep.html, /href="tel:\+19135550150"/); assert.match(rep.text, /Contact: Pat Buyer, 913-555-0150, pat@army.mil/);
 });
+
+test('lead page visits: you (signed in to Admin) and the customer are not counted', async () => {
+  const cl = await import('../netlify/lib/clients.mjs');
+  const page = (await import('../netlify/functions/client-page.mjs')).default;
+  const c = await cl.saveClient({ name: 'Count Roofing', city: 'Olathe', niche: 'Roofing', isNew: true });
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const admin = ok.headers.get('set-cookie').split(';')[0];
+  const ua = { 'user-agent': 'Mozilla/5.0' };
+  await page(new Request(`https://x.test/c/${c.slug}/`, { headers: ua }));
+  await page(new Request(`https://x.test/c/${c.slug}/`, { headers: { ...ua, cookie: admin } }));
+  await page(new Request(`https://x.test/c/${c.slug}/`, { headers: { ...ua, cookie: 'rkc_my=abc' } }));
+  assert.equal((await cl.statsFor(c.slug)).views, 1);
+  await cl.deleteClient(c.slug);
+});

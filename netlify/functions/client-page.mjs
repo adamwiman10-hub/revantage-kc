@@ -1,6 +1,6 @@
 // Client landing pages: /c/{slug}/, the thank-you page /c/{slug}/thanks and
 // the client's private numbers page /c/{slug}/dashboard?key=...
-import { safeEqual } from '../lib/core.mjs';
+import { safeEqual, isAdmin } from '../lib/core.mjs';
 import { getClient, countView, renderClientPage, renderThanks, renderDashboard, statsFor, leadsFor } from '../lib/clients.mjs';
 
 const html = (body, status = 200, extra = {}) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...extra } });
@@ -20,7 +20,9 @@ export default async (req) => {
   if (!c.active) return notFound();
   if (sub === 'thanks') return html(renderThanks(c), 200, { 'x-robots-tag': 'noindex' });
   if (sub) return notFound();
-  if (!/bot|crawl|spider|preview|headless/i.test(req.headers.get('user-agent') || '')) await countView(c.slug);
+  // Only real visitors count: not bots, not you in Admin, not a customer signed in to their dashboard.
+  const own = isAdmin(req) || /(?:^|;\s*)rkc_my=/.test(req.headers.get('cookie') || '');
+  if (!own && !/bot|crawl|spider|preview|headless/i.test(req.headers.get('user-agent') || '')) await countView(c.slug);
   return html(renderClientPage(c), 200, c.hidden ? { 'x-robots-tag': 'noindex, nofollow' } : {});
 };
 export const config = { path: ['/c/*'] };
