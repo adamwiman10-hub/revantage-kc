@@ -6,6 +6,7 @@ import { companyOf } from './reach.mjs';
 import { enrichCompany, companyKey, loadStats, getCfg, costOf, usable, month, budget, providers, checkAddress, usableAddr } from './enrich.mjs';
 import { skipOn, skipDailyMax, ownerAuto, lookupOwner, addrKey, parseAddress, saveOwner } from './skiptrace.mjs';
 import { leadsFor } from './emails.mjs';
+import { applySettings } from './settings.mjs';
 
 export const TASKS = {
   daily: 'Daily run: new companies, missing contacts, refresh listings',
@@ -100,6 +101,7 @@ export function pick(task, companies, recs, now = Date.now()) {
 }
 
 export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e3, fetchFn = fetch, onBefore } = {}) {
+  await applySettings({ force: true });
   const store = db();
   const started = Date.now();
   const job = { task, label: TASKS[task] || task, running: true, startedAt: new Date().toISOString(), done: 0, found: 0, total: 0, log: [] };

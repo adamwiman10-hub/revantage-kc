@@ -681,7 +681,7 @@ async function leads(pick) {
 let enrichPoll;
 async function enrichment() {
   clearTimeout(enrichPoll);
-  const d = await api('enrichment');
+  const [d, sv] = await Promise.all([api('enrichment'), api('settings').catch(() => ({ settings: [] }))]);
   const t = d.totals;
   const job = d.job;
   const money = (n) => `$${Number(n || 0).toFixed(2)}`;
@@ -689,7 +689,7 @@ async function enrichment() {
   const BTN = [['missing-phones', 'FIND MISSING PHONE NUMBERS'], ['addresses', 'CHECK ADDRESSES FOR BUSINESSES'], ['owners', 'LOOK UP PROPERTY OWNERS'], ['missing-emails', 'FIND MISSING EMAILS'], ['all', 'ENRICH ALL EXISTING LEADS'], ['verify', 'VERIFY CONTACT INFORMATION'], ['retry', 'RETRY FAILED SEARCHES'], ['search', 'SEARCH FOR NEW PRIVATE LEADS']];
   main.innerHTML = `
   <div class="page-head"><h1>Contact enrichment</h1></div>
-  <p class="hint">Finds a business phone and email for every private lead that names a builder, developer or contractor. Order: project documents, the company's own website and contact pages, the Google business listing, then any licensed contact API you switch on. If nothing is found, the lead waits below for you to research. <strong>No contact = not shown to customers.</strong> Runs by itself every morning at about 6 a.m.</p>
+  <p class="hint">Finds a way to reach every private lead. <strong>Leads that name a company:</strong> project documents, the company's website, the Google business listing, then any licensed contact API you switch on. <strong>Street address only:</strong> a business Google lists at that exact address; otherwise customers click <em>Get owner's phone</em> (one paid property-owner lookup per click). Runs by itself every morning at about 6 a.m. Anything not found waits below for you to research.</p>
   <section class="panel"><div class="stats">
     ${stat(t.leads, 'Leads discovered')}${stat(t.withPhone, 'With phone')}${stat(t.withEmail, 'With email')}${stat(t.withBoth, 'With both')}
     ${stat(t.publishable, 'Leads with contact info', 'good')}${stat(t.missing, 'Missing contact (worth researching)', t.missing ? 'warn' : '')}${stat(t.success + '%', 'Contact success')}
@@ -700,6 +700,11 @@ async function enrichment() {
     <div class="row" style="flex-wrap:wrap;gap:8px">${BTN.map(([k, l]) => `<button class="btn ${k === 'missing-phones' ? 'btn-primary' : 'btn-secondary'}" data-run="${k}">${l}</button>`).join('')}<button class="btn btn-secondary" data-test-all>TEST API CONNECTIONS</button></div>
     <div id="job" style="margin-top:12px">${job ? `<p class="small">${job.running ? '<span class="chip chip-info">Running</span>' : job.error ? '<span class="chip chip-bad">Stopped</span>' : '<span class="chip chip-good">Finished</span>'} <strong>${esc(job.label)}</strong>: ${esc(job.done)} of ${esc(job.total)} companies checked, ${esc(job.found)} with a contact. Started ${esc(fmt(job.startedAt, true))}${job.finishedAt ? `, finished ${esc(fmt(job.finishedAt, true))}` : ''}.${job.error ? ` <span class="err">${esc(job.error)}</span>` : ''}</p>${job.log?.length ? `<details><summary class="small">What it found</summary><ul class="small">${job.log.slice(-60).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}` : '<p class="small muted">Nothing has run yet.</p>'}</div>
   </section>
+  ${sv.settings.length ? `<section class="panel"><h2>Settings</h2><p class="hint">Changes here work right away, with no Netlify deploy (saves credits). Leave a box empty to use the value set in Netlify.</p>
+    <form id="settings" class="stack" style="display:grid;gap:8px;max-width:640px">${sv.settings.map((s) => s.type === 'bool'
+      ? `<label class="row" style="gap:8px;align-items:center"><input type="checkbox" name="${esc(s.key)}" ${s.value ? 'checked' : ''}> ${esc(s.label)}</label>`
+      : `<label class="row" style="gap:8px;align-items:center;justify-content:space-between"><span>${esc(s.label)}</span><input name="${esc(s.key)}" inputmode="decimal" value="${esc(s.saved)}" placeholder="${esc(s.value)}" style="max-width:110px"></label>`).join('')}
+      <div><button class="btn btn-primary btn-sm" type="submit">Save settings</button></div></form></section>` : ''}
   <section class="panel"><h2>Homeowner opt-out</h2><p class="hint">If a homeowner asks not to be contacted, enter their street address or phone number. Their name and numbers are removed from every lead and never looked up again.</p>
     <form id="optout" class="row" style="gap:8px;flex-wrap:wrap"><input name="address" placeholder="1013 Camelback Trl, Raymore, MO" style="flex:2;min-width:220px"><input name="phone" placeholder="(816) 555-0123" style="flex:1;min-width:150px"><button class="btn btn-secondary" type="submit">Remove</button></form></section>
   <section class="panel"><h2>Contact sources</h2>
@@ -749,6 +754,11 @@ async function enrichment() {
   const test = async (id, real) => { const out = main.querySelector(`[data-test-out="${id}"]`); out.textContent = 'Testing…'; try { const r = await api('enrichment/test', { method: 'POST', body: { id, real: !!real } }); out.innerHTML = `<span class="${r.ok ? '' : 'err'}">${r.ok ? '✔ ' : '✖ '}${esc(r.message)}</span>`; } catch (err) { out.innerHTML = `<span class="err">${esc(err.message)}</span>`; } };
   main.querySelectorAll('[data-test]').forEach((b) => b.addEventListener('click', () => { const id = b.dataset.test; if (id === 'skiptrace' && !confirm('This runs one real property owner lookup, which your provider charges for. Go ahead?')) return; test(id, true); }));
   main.querySelector('#optout')?.addEventListener('submit', async (e) => { e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target)); try { const r = await api('enrichment/owner-remove', { method: 'POST', body: fd }); toast(`Removed (${r.removed} record${r.removed === 1 ? '' : 's'}).`); e.target.reset(); } catch (err) { toast(err.message, true); } });
+  main.querySelector('#settings')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = {}; sv.settings.forEach((s) => { const el = e.target.elements[s.key]; b[s.key] = s.type === 'bool' ? el.checked : el.value.trim(); });
+    try { await api('settings', { method: 'POST', body: b }); toast('Settings saved.'); enrichment(); } catch (err) { toast(err.message, true); }
+  });
   main.querySelector('[data-test-all]').addEventListener('click', () => d.providers.forEach((p) => test(p.id)));
   main.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => { try { await api('enrichment/enable', { method: 'POST', body: { id: b.dataset.toggle, on: b.dataset.on === '1' } }); enrichment(); } catch (err) { toast(err.message, true); } }));
   main.querySelectorAll('[data-add-contact]').forEach((f) => {

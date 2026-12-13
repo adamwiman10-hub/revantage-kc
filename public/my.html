@@ -63,6 +63,7 @@ async function billing(btn) {
 
 /* ---------- pieces ---------- */
 const fullMoney = (v) => v ? `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '';
+let ownerInfo = null; // { left, perMonth } when owner lookups are on
 function leadCard(l, i) {
   const c = l.contact || {};
   const h = l.hiring || { status: 'potential', label: 'Possible work, based on a building or planning record' };
@@ -86,6 +87,7 @@ function leadCard(l, i) {
   </div>
   <div class="btns">
     ${c.phone ? `<a class="btn b1" href="${esc(phoneHref)}">CALL NOW</a>` : ''}
+    ${!c.phone && l.canOwner && ownerInfo ? `<button class="btn b1" type="button" data-owner ${ownerInfo.left ? '' : 'disabled'}>GET OWNER'S PHONE</button><span class="src" style="align-self:center">${ownerInfo.left ? `${esc(ownerInfo.left)} of ${esc(ownerInfo.perMonth)} left this month` : 'No owner lookups left this month'}</span>` : ''}
     ${c.email ? `<a class="btn ${c.phone ? 'b2' : 'b1'}" href="mailto:${esc(c.email)}?subject=${encodeURIComponent(('Your project: ' + (l.title || l.address || '')).slice(0, 120))}">EMAIL NOW</a>` : ''}
     ${c.phone ? `<button class="btn b2" type="button" data-copy="${esc(c.phone)}" data-label="Copy phone">Copy phone</button>` : ''}
     ${c.email ? `<button class="btn b2" type="button" data-copy="${esc(c.email)}" data-label="Copy email">Copy email</button>` : ''}
@@ -105,6 +107,7 @@ function quoteRow(q, demo) {
 }
 
 function render(d, demo = false) {
+  ownerInfo = demo ? null : d.owner || null;
   const first = (d.name || '').trim().split(/\s+/)[0];
   const hour = Number(new Date().toLocaleString('en-US', { ...TZ, hour: 'numeric', hour12: false }));
   const hi = `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}${first ? `, ${first}` : ''}`;
@@ -271,6 +274,16 @@ function wire(d) {
     const body = 'save' in b.dataset ? { saved: b.dataset.save === '1' } : { contacted: b.dataset.contacted === '1' };
     b.disabled = true;
     try { const r = await post('lead-state', { id: l.id, ...body }); l.state = r.state; card.outerHTML = leadCard(l, 0); wire(d); } catch (err) { alert(err.message); b.disabled = false; }
+  }));
+  root.querySelectorAll('[data-lead] [data-owner]').forEach((b) => b.addEventListener('click', async () => {
+    const card = b.closest('[data-lead]'); const i = d.leads.findIndex((x) => x.id === card.dataset.lead); if (i < 0) return;
+    b.disabled = true; b.textContent = 'Looking up…';
+    try {
+      const r = await post('owner', { id: d.leads[i].id });
+      d.leads[i] = r.lead; if (ownerInfo) ownerInfo.left = r.left;
+      card.outerHTML = leadCard(r.lead, 0); wire(d);
+      if (!r.found) alert('No callable number was found for this owner. Numbers on the Do Not Call list are hidden. Try a postcard or a visit.');
+    } catch (err) { alert(err.message); b.disabled = false; b.textContent = "GET OWNER'S PHONE"; }
   }));
   const nav = [...root.querySelectorAll('.nav a[href^="#"]')];
   nav.forEach((a) => a.addEventListener('click', () => { nav.forEach((x) => x.classList.toggle('on', x === a)); }));

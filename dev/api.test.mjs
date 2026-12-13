@@ -1589,3 +1589,58 @@ test('property owner lookup: street-address leads only, DNC and litigator number
     assert.equal(en.attachContacts(items, await en.loadContacts()).some((l) => l.contact?.residential), false);
   } finally { globalThis.fetch = realFetch; delete process.env.SKIPTRACE_API_KEY; delete process.env.SKIPTRACE_DAILY_MAX; }
 });
+
+test('settings in Admin change limits without a deploy; customers click "Get owner\'s phone" (paid per click, monthly limit)', async () => {
+  const s = db();
+  for (const k of [...await s.keys('cust:'), ...await s.keys('owner:'), ...await s.keys('ownerclicks:'), ...await s.keys('addrbiz:'), ...await s.keys('enrich:stats:'), ...await s.keys('settings:'), ...await s.keys('mycode:')]) await s.del(k);
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const ac = ok.headers.get('set-cookie').split(';')[0];
+  // settings: saved values win over Netlify's; empty goes back
+  let r = await call('settings', { method: 'POST', cookie: ac, body: { OWNER_LOOKUPS_PER_CUSTOMER: '1', ENRICH_MONTHLY_BUDGET: '50' } });
+  assert.equal(r.status, 200);
+  const view = (await r.json()).settings;
+  assert.equal(view.find((x) => x.key === 'OWNER_LOOKUPS_PER_CUSTOMER').value, 1);
+  assert.equal((await import('../netlify/lib/enrich.mjs')).budget(), 50);
+  assert.equal((await call('settings', { method: 'POST', cookie: ac, body: { ENRICH_MONTHLY_BUDGET: 'lots' } })).status, 400);
+  assert.equal((await call('settings', { cookie: 'rkc_admin=nope' })).status, 401);
+
+  const today = new Date().toISOString().slice(0, 10);
+  await s.set('cust:click@x.com', { email: 'click@x.com', plan: 'professional', status: 'active', profile: { industry: 'construction', city: 'Raymore', state: 'MO' } });
+  await s.set('leads:public', { items: [
+    { id: 'o1', type: 'New home being built', title: 'New home being built', address: '1013 Camelback Trl, Raymore, MO', trades: ['construction'], date: today },
+    { id: 'o2', type: 'New home being built', title: 'New home being built', address: '1330 Sendera Trl, Raymore, MO', trades: ['construction'], date: today }] });
+  const { codeHash } = await import('../netlify/functions/my.mjs');
+  await s.set('mycode:click@x.com', { h: codeHash('click@x.com', '111222'), exp: Date.now() + 60e3, tries: 0 });
+  const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://x.test/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+  const cookie = (await req('/code', { method: 'POST', body: { email: 'click@x.com', code: '111222' } })).headers.get('set-cookie').split(';')[0];
+
+  // off until the key is set
+  let d = await (await req('', { cookie })).json();
+  assert.equal(d.owner, null); assert.equal((await req('/owner', { method: 'POST', cookie, body: { id: 'o1' } })).status, 503);
+
+  process.env.SKIPTRACE_API_KEY = 'bd_test';
+  const realFetch = globalThis.fetch; let calls = 0;
+  globalThis.fetch = async (u) => { calls++; assert.match(String(u), /batchdata/); return Response.json({ results: { persons: [{ name: { full: 'Jordan Smith' }, phoneNumbers: [{ number: '8162043434', type: 'Mobile', dnc: false, tcpa: false }] }] } }); };
+  try {
+    d = await (await req('', { cookie })).json();
+    assert.deepEqual(d.owner, { left: 1, perMonth: 1 });
+    assert.equal(d.leads.filter((l) => l.canOwner).length, 2);
+    r = await req('/owner', { method: 'POST', cookie, body: { id: 'o1' } });
+    const b = await r.json();
+    assert.equal(r.status, 200); assert.equal(b.found, true); assert.equal(b.left, 0);
+    assert.equal(b.lead.contact.phone, '(816) 204-3434'); assert.equal(b.lead.contact.residential, true); assert.equal(b.lead.canOwner, false);
+    // monthly limit reached; looking up the same address again is free
+    assert.equal((await req('/owner', { method: 'POST', cookie, body: { id: 'o2' } })).status, 429);
+    assert.equal((await req('/owner', { method: 'POST', cookie, body: { id: 'o1' } })).status, 200);
+    assert.equal(calls, 1, 'one paid lookup');
+    const st = await s.get(`enrich:stats:${new Date().toISOString().slice(0, 7)}`);
+    assert.equal(st.skiptrace.calls, 1);
+    // the dashboard now shows the owner's number on that lead
+    d = await (await req('', { cookie })).json();
+    assert.equal(d.leads.find((l) => l.id === 'o1').contact.phone, '(816) 204-3434');
+  } finally {
+    globalThis.fetch = realFetch; delete process.env.SKIPTRACE_API_KEY;
+    await call('settings', { method: 'POST', cookie: ac, body: { OWNER_LOOKUPS_PER_CUSTOMER: '', ENRICH_MONTHLY_BUDGET: '' } });
+    assert.equal((await import('../netlify/lib/enrich.mjs')).budget(), 10, 'back to the default');
+  }
+});

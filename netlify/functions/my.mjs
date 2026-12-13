@@ -6,7 +6,9 @@ import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLAN
 import { allOpps } from '../lib/opps.mjs';
 import { leadsFor, leadStrength } from '../lib/emails.mjs';
 import { reachFor, contactRank, companyOf } from '../lib/reach.mjs';
-import { loadContacts, attachContacts, leadPublishable, contractPublishable, hiringStatus, usable, companyKey } from '../lib/enrich.mjs';
+import { loadContacts, attachContacts, leadPublishable, contractPublishable, hiringStatus, usable, companyKey, getCfg, loadStats, costOf, budget, month as statMonth } from '../lib/enrich.mjs';
+import { skipOn, ownerPerCustomer, lookupOwner, saveOwner, addrKey, parseAddress } from '../lib/skiptrace.mjs';
+import { applySettings } from '../lib/settings.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { stripeOn, stripeApi, priceFor } from '../lib/stripe.mjs';
 import { provisionCustomer } from '../lib/provision.mjs';
@@ -43,6 +45,7 @@ export default async (req) => {
   const m = req.method;
   const store = db();
   if (m !== 'GET' && req.headers.get('x-rkc') !== '1') return json({ error: 'Missing header' }, 403);
+  await applySettings();
 
   /* ---- sign in by email link ---- */
   if (route === 'login' && m === 'POST') {
@@ -138,8 +141,12 @@ export default async (req) => {
       .filter((o) => o && (!o.deadline || new Date(o.deadline).getTime() > now - 86400e3) && contractPublishable(o))
       .sort((a, b) => String(a.deadline || '9').localeCompare(String(b.deadline || '9')));
     const contactBook = await loadContacts();
-    // Only leads with a phone or email for someone who can hire are shown or counted.
-    const items = attachContacts((await store.get('leads:public'))?.items || [], contactBook).filter(leadPublishable);
+    // "Get owner's phone": street-address leads with no phone yet, never looked up.
+    const ownerOn = skipOn() && !(await getCfg()).off?.skiptrace;
+    const ownerable = (l) => ownerOn && !l.contact?.phone && !companyOf(l) && !!parseAddress(l.address) && !contactBook.byOwner.has(addrKey(l.address));
+    // Leads with a phone or email are shown; with strict rules on, so are leads whose owner can still be looked up.
+    const items = attachContacts((await store.get('leads:public'))?.items || [], contactBook).filter((l) => leadPublishable(l) || ownerable(l));
+    const ownerUsed = (await store.get(`ownerclicks:${email}:${statMonth()}`))?.n || 0;
     const states = new Map((await getAll(`leadstate:${email}:`)).map((x) => [x.id, x]));
     const mine = leadsFor(c.profile, items).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const s = site(req);
@@ -180,7 +187,8 @@ export default async (req) => {
       contracts,
       // Leads with a phone or email to reach first, then the best fits for their trade.
       // Leads with someone to call or email come first; address-only leads are listed apart.
-      leads: ranked.slice(0, 100).map((r) => ({ ...r.lead, strength: leadStrength(r.lead), reach: reachFor(r.lead), hiring: hiringStatus(r.lead), state: states.get(r.lead.id) || null })),
+      leads: ranked.slice(0, 100).map((r) => ({ ...r.lead, strength: leadStrength(r.lead), reach: reachFor(r.lead), hiring: hiringStatus(r.lead), state: states.get(r.lead.id) || null, canOwner: ownerable(r.lead) })),
+      owner: ownerOn ? { left: Math.max(0, ownerPerCustomer() - ownerUsed), perMonth: ownerPerCustomer() } : null,
       leadCount: mine.length,
       wins: (await getAll(`win:${email}:`)).sort((a, b) => b.at.localeCompare(a.at)),
       portal: stripeOn() || !!process.env.STRIPE_PORTAL_LINK,
@@ -191,6 +199,43 @@ export default async (req) => {
         return biz && { winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state, phone: biz.phone, email: biz.email, website: biz.website, person: biz.person, jobTitle: biz.title, verified: biz.verified, verifiedAt: biz.verifiedAt };
       }).filter(Boolean).slice(0, 10) : [],
     });
+  }
+
+  /* ---- "Get owner's phone": one property owner lookup, paid per click ---- */
+  if (route === 'owner' && m === 'POST') {
+    if (!paid(c)) return json({ error: 'Not found' }, 404);
+    if (!skipOn() || (await getCfg()).off?.skiptrace) return json({ error: 'Owner lookups are not switched on yet.' }, 503);
+    const id = String((await body(req)).id || '');
+    const lead = ((await store.get('leads:public'))?.items || []).find((l) => l.id === id);
+    if (!lead || companyOf(lead) || !parseAddress(lead.address)) return json({ error: 'This lead has no street address to look up.' }, 400);
+    const key = addrKey(lead.address);
+    const prev = await store.get(`owner:${key}`);
+    if (prev?.removed) return json({ error: 'The owner asked not to be contacted.' }, 410);
+    const usedKey = `ownerclicks:${email}:${statMonth()}`;
+    let used = (await store.get(usedKey))?.n || 0;
+    // Someone already looked this address up in the last 90 days: free.
+    if (!prev || Date.now() - new Date(prev.at).getTime() > 90 * 864e5) {
+      if (used >= ownerPerCustomer()) return json({ error: `You have used all ${ownerPerCustomer()} owner lookups for this month. They reset on the 1st.` }, 429);
+      const stats = await loadStats();
+      if (costOf(stats).total >= budget()) return json({ error: 'Owner lookups are paused until next month. Contact us if you need one now.' }, 429);
+      const s = (stats.skiptrace ||= { calls: 0, ok: 0, miss: 0, fail: 0, lastError: '', lastAt: '' });
+      s.calls++; s.lastAt = new Date().toISOString();
+      try {
+        const r = await lookupOwner(lead.address);
+        await saveOwner(lead.address, { ...r, at: new Date().toISOString(), by: email });
+        if (r.found) s.ok++; else s.miss++;
+      } catch (e) {
+        s.fail++; s.lastError = String(e.message || e).slice(0, 300); s.lastErrorAt = s.lastAt;
+        await store.set(`enrich:stats:${statMonth()}`, stats);
+        return json({ error: 'The owner lookup did not work this time. Try again later.' }, 502);
+      }
+      await store.set(`enrich:stats:${statMonth()}`, stats);
+      used++; await store.set(usedKey, { n: used });
+    }
+    const [l] = attachContacts([lead], await loadContacts());
+    const st = await store.get(`leadstate:${email}:${id}`);
+    return json({ ok: true, found: !!l.contact?.phone, left: Math.max(0, ownerPerCustomer() - used),
+      lead: { ...l, strength: leadStrength(l), reach: reachFor(l), hiring: hiringStatus(l), state: st || null, canOwner: false } });
   }
 
   /* ---- mark a quote request: called, quoted, won, lost ---- */

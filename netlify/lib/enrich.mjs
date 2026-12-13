@@ -29,6 +29,7 @@
 //   enrich:cfg             providers the admin switched off
 import { db, getAll } from './core.mjs';
 import { companyOf } from './reach.mjs';
+import { applySettings } from './settings.mjs';
 
 const UA = 'RevantageKC/1.0 (business contact finder; +https://revantagekc.netlify.app)';
 const env = (k) => process.env[k] || '';
@@ -421,6 +422,7 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
 
 /* ---------- applying contacts to leads ---------- */
 export async function loadContacts() {
+  await applySettings();
   const [recs, manual, addrs, owners] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:'), getAll('owner:')]);
   return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byAddr: new Map(addrs.map((r) => [r.key, r])), byOwner: new Map(owners.map((o) => [o.key, o])) };
 }

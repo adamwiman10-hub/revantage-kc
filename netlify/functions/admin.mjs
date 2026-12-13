@@ -24,6 +24,7 @@ import { hasContact, contractHasContact } from '../lib/enrich.mjs';
 import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite } from '../lib/enrich.mjs';
 import { createPartner, photoUrl } from '../lib/intake.mjs';
 import { companiesToCheck, TASKS as ENRICH_TASKS } from '../lib/enrichjob.mjs';
+import { applySettings, settingsView, saveSettings } from '../lib/settings.mjs';
 import { companyOf } from '../lib/reach.mjs';
 import { recordSent, backfill, toCheck, saveAward, recentAwards, subLeadsFor, introToWinner, lookupSamAward } from '../lib/awards.mjs';
 
@@ -60,7 +61,14 @@ export default async (req) => {
   if (!isAdmin(req)) return json({ error: 'Signed out' }, 401);
 
   const store = db();
+  await applySettings();
   try {
+
+    /* ---- SETTINGS (saved in Blobs: no deploy needed) ---- */
+    if (route === 'settings' && m === 'GET') return json({ settings: await settingsView() });
+    if (route === 'settings' && m === 'POST') {
+      try { return json({ ok: true, settings: await saveSettings(await body(req)) }); } catch (e) { return json({ error: e.message }, 400); }
+    }
 
     /* ---- CONTACT ENRICHMENT ---- */
     if (route === 'enrichment' && m === 'GET') {
