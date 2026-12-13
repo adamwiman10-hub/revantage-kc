@@ -18,6 +18,6 @@ export default async (req) => {
     if (!isAdmin(req) && !paying) return json({ error: 'Sign in to see this invitation to bid.' }, 404);
     return json(Object.fromEntries(FIELDS.map((k) => [k, o[k] ?? null])), 200, { 'cache-control': 'private, no-store' });
   }
-  return json(Object.fromEntries(FIELDS.map((k) => [k, o[k] ?? null])), 200, { 'cache-control': 'public, max-age=600' });
+  return json(Object.fromEntries(FIELDS.map((k) => [k, o[k] ?? null])), 200, { 'cache-control': 'public, max-age=600', 'netlify-cdn-cache-control': 'public, durable, s-maxage=600, stale-while-revalidate=3600', 'netlify-vary': 'query' });
 };
 export const config = { path: '/api/opp' };

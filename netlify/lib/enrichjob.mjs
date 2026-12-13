@@ -55,7 +55,7 @@ export function pick(task, companies, recs, now = Date.now()) {
   return list.sort((a, b) => (rec(a) ? 1 : 0) - (rec(b) ? 1 : 0) || b.leads - a.leads);
 }
 
-export async function runEnrichment(task = 'daily', { max = 60, timeMs = 12 * 60e3, fetchFn = fetch, onBefore } = {}) {
+export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e3, fetchFn = fetch, onBefore } = {}) {
   const store = db();
   const started = Date.now();
   const job = { task, label: TASKS[task] || task, running: true, startedAt: new Date().toISOString(), done: 0, found: 0, total: 0, log: [] };

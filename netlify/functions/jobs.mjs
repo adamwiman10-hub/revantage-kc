@@ -22,6 +22,6 @@ export default async () => {
     .sort((a, b) => a.deadline.localeCompare(b.deadline))
     .slice(0, 400)
     .map((o) => ({ id: o.id, title: o.title, agency: o.agency, deadline: o.deadline, city: o.city || '', state: o.state || '', local: !o.id.startsWith('sam-'), trade: tradeOf(o.naics) }));
-  return json({ updated: new Date().toISOString(), labels: { ...INDUSTRY_LABELS, other: 'Other' }, items }, 200, { 'cache-control': 'public, max-age=900' });
+  return json({ updated: new Date().toISOString(), labels: { ...INDUSTRY_LABELS, other: 'Other' }, items }, 200, { 'cache-control': 'public, max-age=900', 'netlify-cdn-cache-control': 'public, durable, s-maxage=900, stale-while-revalidate=5400', 'netlify-vary': 'query' });
 };
 export const config = { path: '/api/jobs' };
