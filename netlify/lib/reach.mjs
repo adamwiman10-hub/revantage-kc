@@ -11,10 +11,19 @@ const stateOf = (addr) => (String(addr || '').match(/\b(MO|KS)\b/) || [])[1] || 
 const projectName = (l) => String(l.title || '').replace(/^New (subdivision|project)(: )?/i, '').trim();
 
 // Returns { parts: [[text, bold?]...], buttons: [{ label, url, primary }] }.
+// Older saved leads have the builder only in the title ("New home being built: Clayton Properties Group Inc").
+const BIZ = /\b(inc|llc|l\.l\.c|corp|company|homes|builders?|construction|contracting|contractors?|remodel(ing)?|roofing|plumbing|electric(al)?|hvac|mechanical|group|enterprises?|development|properties|exteriors?|restoration)\b/i;
+function companyOf(l) {
+  if (l.company?.name) return l.company;
+  const m = String(l.title || '').match(/^(New home being built|Commercial construction|Commercial remodel|Home addition or remodel)[^:]*:\s*(.+)$/i);
+  return m && BIZ.test(m[2]) ? { name: m[2].trim(), role: 'builder', area: [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(', ') } : null;
+}
+
 export function reachFor(l) {
   const where = [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(' ');
-  if (l.company?.name) {
-    const c = l.company;
+  const co = companyOf(l);
+  if (co) {
+    const c = co;
     if (c.phone) {
       return {
         parts: [[`Call the ${c.role || 'builder'}: `], [c.name, true], [' at '], [c.phone, true], ['. Ask for the construction or purchasing manager and offer your work on this job.']],
