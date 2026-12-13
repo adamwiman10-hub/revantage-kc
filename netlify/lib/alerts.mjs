@@ -5,6 +5,7 @@ import { db, getAll, PLANS } from './core.mjs';
 import { leadsFor, buildLeadAlert, unsubUrl } from './emails.mjs';
 import { canSendGmail, sendGmail } from './mailer.mjs';
 import { rankLeads } from './match.mjs';
+import { contactRank } from './reach.mjs';
 
 const MAX = 15;
 const FRESH_DAYS = 10;
@@ -15,7 +16,8 @@ export function pendingFor(c, items, sentIds, now = Date.now()) {
   const cutoff = now - FRESH_DAYS * 86400e3;
   // Best match first (see scoreLead in match.mjs); weak fits are left out.
   const fresh = leadsFor(c.profile, items).filter((l) => !sentIds.has(l.id) && (!l.date || new Date(l.date).getTime() >= cutoff));
-  return rankLeads(c.profile, fresh, now).filter((r) => r.score >= MIN_SCORE).slice(0, MAX).map((r) => r.lead);
+  // Leads with someone to call or email go first.
+  return rankLeads(c.profile, fresh, now).filter((r) => r.score >= MIN_SCORE).sort((a, b) => contactRank(b.lead) - contactRank(a.lead) || b.score - a.score).slice(0, MAX).map((r) => r.lead);
 }
 export const alertDue = (c, now = Date.now()) =>
   !!PLANS[c.plan] && ['active', 'trialing'].includes(c.status) && c.leadAlerts !== false &&

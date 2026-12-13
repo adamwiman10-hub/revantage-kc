@@ -328,7 +328,7 @@ export function raymoreLeads(features) {
     const builder = COMPANY.test(name) ? companyName(name) : '';
     out.push({
       id: `ray-${a.Project_ID}`, source: 'Raymore permits', type, trades,
-      tip: builder ? `${tip} The builder on the permit is ${builder}.` : tip,
+      tip: builder ? `${tip} The builder on the permit is ${builder.replace(/\.$/, '')}.` : tip,
       title: builder ? `${type}: ${builder}` : type,
       ...(builder ? { company: { name: builder, role: 'builder', area: 'Raymore, MO' } } : {}),
       address: `${titleCase(addr)}, Raymore, MO`,

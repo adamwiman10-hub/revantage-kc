@@ -19,6 +19,9 @@ function companyOf(l) {
   return m && BIZ.test(m[2]) ? { name: m[2].trim(), role: 'builder', area: [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(', ') } : null;
 }
 
+// How directly a lead can be reached: 3 a business phone; 2 a named business; 1 a city planner; 0 address only.
+export const contactRank = (l) => (l.company?.phone ? 3 : companyOf(l) ? 2 : l.planner?.email || l.planner?.phone ? 1 : 0);
+
 export function reachFor(l) {
   const where = [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(' ');
   const co = companyOf(l);
@@ -32,7 +35,7 @@ export function reachFor(l) {
       };
     }
     return {
-      parts: [[`Contact the ${c.role || 'builder'}: `], [c.name, true], ['. Ask for the construction or purchasing manager and offer your work on this job.']],
+      parts: [[`Contact the ${c.role || 'builder'}: `], [c.name.replace(/\.$/, ''), true], ['. Ask for the construction or purchasing manager and offer your work on this job.']],
       buttons: [{ label: 'Find their phone and website', url: google(`"${c.name}" ${c.area || where} phone`), primary: true }],
     };
   }

@@ -444,7 +444,7 @@ test('customer dashboard: emailed link signs in once, shows contracts, leads and
   const cookie = v.headers.get('set-cookie').split(';')[0];
   assert.equal((await req(`/verify?t=${t}`)).status, 400, 'link works only once');
   const d = await (await req('', { cookie })).json();
-  assert.equal(d.business, 'Win Paving'); assert.deepEqual(d.leads.map((l) => l.id), ['l1']);
+  assert.equal(d.business, 'Win Paving'); assert.deepEqual(d.leads, []); assert.deepEqual(d.areaLeads.map((l) => l.id), ['l1'], 'address-only leads are listed apart');
   assert.equal((await req('', { cookie: cookie.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')) })).status, 401, 'tampered cookie');
   assert.equal((await req('/win', { method: 'POST', cookie, body: {} })).status, 400);
   await req('/win', { method: 'POST', cookie, body: { title: 'Olathe sidewalks', amount: '$12,000', share: true } });
@@ -1044,4 +1044,33 @@ test('admin can view any customer dashboard read-only; nobody else can', async (
   assert.equal(d.business, 'View Co');
   assert.equal((await req('/win?as=view%40example.com', { method: 'POST', cookie, body: { title: 'x' } })).status, 403, 'read-only');
   assert.equal((await req('?as=nobody%40example.com', { cookie })).status, 404);
+});
+
+test('homeowner quote requests go to up to 3 paying customers in that trade, nearby first, and show on their dashboard', async () => {
+  const { pickCustomers, routeQuote } = await import('../netlify/lib/quotes.mjs');
+  const cust = (email, industry, city, plan = 'starter', status = 'active') => ({ email, plan, status, profile: { business_name: email.split('@')[0], industry, city, state: 'KS' } });
+  const list = [cust('far@x.com', 'roofing', 'Lawrence'), cust('near@x.com', 'roofing', 'Olathe'), cust('free@x.com', 'roofing', 'Olathe', null, 'lead'), cust('plumb@x.com', 'hvac', 'Olathe'), cust('b@x.com', 'roofing', 'Topeka'), cust('c@x.com', 'roofing', 'Salina')];
+  const q = { id: 'q-1', fields: { trade: 'roofing', address: 'Olathe, KS', name: 'Pat', phone: '913-555-0142', email: 'pat@example.com', details: 'Leak', consent: '1' } };
+  const picked = pickCustomers(list, q);
+  assert.equal(picked.length, 3);
+  assert.equal(picked[0].email, 'near@x.com', 'nearby first');
+  assert.ok(!picked.some((c) => c.email === 'free@x.com' || c.email === 'plumb@x.com'), 'only paying customers in that trade');
+  // Fair share: someone who already got many this month goes last.
+  assert.ok(!pickCustomers(list, { fields: { trade: 'roofing', address: 'Shawnee, KS' } }, new Map([['b@x.com', 9]])).slice(0, 1).some((c) => c.email === 'b@x.com'));
+
+  for (const c of list) await db().set(`cust:${c.email}`, { ...c, history: [] });
+  const mails = [];
+  const sent = await routeQuote({ ...q, id: 'q-route-1' }, { tradeLabel: 'Roofing', canSend: () => true, send: async (m) => { mails.push(m); } });
+  assert.equal(sent.length, 3);
+  assert.equal(mails[0].replyTo, 'pat@example.com');
+  assert.match(mails[0].text, /^Someone wants a quote\nCALL: 913-555-0142\nEMAIL: pat@example\.com/);
+  const t = crypto.randomBytes(24).toString('base64url');
+  await db().set(`mylogin:${t}`, { email: 'near@x.com', exp: Date.now() + 60e3 });
+  const cookie = (await my(new Request(`https://x.test/api/my/verify?t=${t}`))).headers.get('set-cookie').split(';')[0];
+  const d = await (await my(new Request('https://x.test/api/my', { headers: { cookie } }))).json();
+  assert.equal(d.requests[0].phone, '913-555-0142'); assert.equal(d.requests[0].source, 'Revantage KC');
+  const r = await my(new Request('https://x.test/api/my/quote-status', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ id: 'q-route-1', status: 'called' }) }));
+  assert.equal(r.status, 200);
+  assert.equal((await db().get('quotelead:near@x.com:q-route-1')).status, 'called');
+  for (const c of list) await db().del(`cust:${c.email}`);
 });

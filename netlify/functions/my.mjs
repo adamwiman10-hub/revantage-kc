@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS, refCode, isAdmin } from '../lib/core.mjs';
 import { allOpps } from '../lib/opps.mjs';
 import { leadsFor, leadStrength } from '../lib/emails.mjs';
-import { reachFor } from '../lib/reach.mjs';
+import { reachFor, contactRank } from '../lib/reach.mjs';
+import { lookupBusiness } from '../lib/bizphone.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
@@ -114,9 +115,13 @@ export default async (req) => {
       page = {
         url: `${s}/c/${cl.slug}/`, live: cl.active !== false, hidden: !!cl.hidden, crm: !!cl.webhook, sendTo: cl.email || '',
         views: st.views, calls: st.calls, leads30: st.leads, thisWeek: wk(0, 7), lastWeek: wk(7, 14), series,
-        requests: all.slice(0, 50).map((l) => ({ id: l.id, at: l.at, name: l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address, message: l.fields.message, source: l.source, status: l.status || 'new', amount: l.amount || '' })),
+        requests: all.slice(0, 50).map((l) => ({ id: l.id, at: l.at, name: l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address, message: l.fields.message, source: 'Your lead page', status: l.status || 'new', amount: l.amount || '' })),
       };
     }
+    // Homeowners who asked Revantage KC for quotes and were sent to this customer.
+    const homeowners = (await getAll(`quotelead:${email}:`)).map((q) => ({ id: q.id, at: q.at, name: q.fields?.name, phone: q.fields?.phone, email: q.fields?.email, service: q.trade || q.fields?.trade, address: q.fields?.address, message: q.fields?.details, source: 'Revantage KC', status: q.status || 'new', amount: q.amount || '' }));
+    const requests = [...(page?.requests || []), ...homeowners].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60);
+    const ranked = rankLeads(c.profile || {}, mine, now).map((r) => ({ ...r, contact: contactRank(r.lead) })).sort((a, b) => b.contact - a.contact || b.score - a.score);
     const monthAgo = now - 30 * 86400e3;
     const recentLeads = mine.filter((l) => l.date && new Date(l.date).getTime() >= monthAgo);
     const month = {
@@ -124,41 +129,49 @@ export default async (req) => {
       contracts: reports.filter((r) => new Date(r.at).getTime() >= monthAgo).reduce((n, r) => n + (r.oppIds || []).length, 0),
       reports: reports.filter((r) => new Date(r.at).getTime() >= monthAgo).length,
       builderPhones: mine.filter((l) => l.company?.phone).length,
+      homeowners: (await getAll(`quotelead:${email}:`)).filter((q) => new Date(q.at).getTime() >= monthAgo).length,
     };
     return json({
-      contact, month, page, planKey: c.plan,
+      contact, month, page, requests, planKey: c.plan,
       email, business: c.profile?.business_name || '', name: c.profile?.contact_name || '',
       plan: PLANS[c.plan]?.label || null, status: c.status, paid: paid(c),
       industry: INDUSTRY_LABELS[c.profile?.industry] || '',
       reports: reports.slice(0, 30).map((r) => ({ at: r.at, subject: r.subject, count: r.count, url: r.share ? `${s}/r/${r.share}` : null })),
       contracts,
       // Leads with a phone or email to reach first, then the best fits for their trade.
-      leads: rankLeads(c.profile || {}, mine, now)
-        .map((r) => ({ ...r, contact: (r.lead.company?.phone ? 2 : 0) + (r.lead.planner?.email || r.lead.planner?.phone ? 1 : 0) }))
-        .sort((a, b) => b.contact - a.contact || b.score - a.score).slice(0, 100)
-        .map((r) => ({ ...r.lead, strength: leadStrength(r.lead), reach: reachFor(r.lead) })),
+      // Leads with someone to call or email come first; address-only leads are listed apart.
+      leads: ranked.filter((r) => r.contact).slice(0, 100).map((r) => ({ ...r.lead, strength: leadStrength(r.lead), reach: reachFor(r.lead) })),
+      areaLeads: ranked.filter((r) => !r.contact).slice(0, 60).map((r) => ({ id: r.lead.id, type: r.lead.type, title: r.lead.title, address: r.lead.address, date: r.lead.date, strength: leadStrength(r.lead) })),
+      areaCount: ranked.filter((r) => !r.contact).length,
       leadCount: mine.length,
       wins: (await getAll(`win:${email}:`)).sort((a, b) => b.at.localeCompare(a.at)),
       portal: process.env.STRIPE_PORTAL_LINK || '',
       refLink: `${s}/?ref=${refCode(email)}`,
-      subs: paid(c) ? subLeadsFor(c.profile, await recentAwards()).slice(0, 10).map((a) => ({ winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state })) : [],
+      // Winners are companies: their business phone is looked up (saved 30 days) when the Google key is set.
+      subs: paid(c) ? await Promise.all(subLeadsFor(c.profile, await recentAwards()).slice(0, 10).map(async (a) => {
+        const biz = await lookupBusiness(a.winner, [a.opp.city, a.opp.state].filter(Boolean).join(', ') || 'Kansas City').catch(() => null);
+        return { winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state, phone: biz?.phone || '', website: biz?.website || '' };
+      })) : [],
     });
   }
 
   /* ---- mark a quote request: called, quoted, won, lost ---- */
   if (route === 'quote-status' && m === 'POST') {
     const b = await body(req);
-    if (!paid(c) || !c.clientSlug) return json({ error: 'Not found' }, 404);
+    if (!paid(c)) return json({ error: 'Not found' }, 404);
     const id = String(b.id || '');
-    const k = `clientlead:${c.clientSlug}:${id}`;
-    const lead = /^[A-Za-z0-9_-]{6,64}$/.test(id) ? await store.get(k) : null;
+    const ok = /^[A-Za-z0-9_-]{6,64}$/.test(id);
+    let k = ok && c.clientSlug ? `clientlead:${c.clientSlug}:${id}` : '';
+    let lead = k ? await store.get(k) : null;
+    if (!lead && ok) { k = `quotelead:${email}:${id}`; lead = await store.get(k); }
     if (!lead) return json({ error: 'That request was not found.' }, 404);
+    lead.fields ||= {};
     const status = ['new', 'called', 'quoted', 'won', 'lost'].includes(b.status) ? b.status : 'new';
     const amount = String(b.amount ?? lead.amount ?? '').replace(/[^\d.,$]/g, '').slice(0, 20);
     await store.set(k, { ...lead, status, amount, statusAt: new Date().toISOString() });
     if (status === 'won' && lead.status !== 'won') {
       const at = new Date().toISOString();
-      await store.set(`win:${email}:${at}`, { at, email, business: c.profile?.business_name || '', title: `${lead.fields.service || 'Job'} for ${lead.fields.name} (from your lead page)`, kind: 'private', amount, quote: '', share: false });
+      await store.set(`win:${email}:${at}`, { at, email, business: c.profile?.business_name || '', title: `${lead.fields.service || lead.trade || 'Job'} for ${lead.fields.name}${k.startsWith('clientlead:') ? ' (from your lead page)' : ' (from Revantage KC)'}`, kind: 'private', amount, quote: '', share: false });
     }
     return json({ ok: true, status, amount });
   }

@@ -48,7 +48,7 @@ function leadCard(l, i) {
 }
 function quoteRow(q, demo) {
   const st = q.status || 'new';
-  return `<tr data-id="${esc(q.id)}"><td class="who"><strong>${esc(q.name)}</strong><small>${esc(when(q.at))}${q.address ? ` · ${esc(q.address)}` : ''}</small>${q.message ? `<span class="msg">“${esc(q.message.slice(0, 140))}”</span>` : ''}</td>
+  return `<tr data-id="${esc(q.id)}"><td class="who"><strong>${esc(q.name)}</strong><small>${esc(when(q.at))}${q.address ? ` · ${esc(q.address)}` : ''}${q.source ? ` · <span class="src">${esc(q.source)}</span>` : ''}</small>${q.message ? `<span class="msg">“${esc(q.message.slice(0, 140))}”</span>` : ''}</td>
   <td><a class="tel" href="${esc(tel(q.phone))}">${esc(q.phone)}</a>${q.email ? `<br><a class="small" href="mailto:${esc(q.email)}" style="font-size:12px">${esc(q.email)}</a>` : ''}</td>
   <td class="hide-sm">${esc(q.service || 'Quote request')}</td>
   <td style="white-space:nowrap"><select class="st" data-v="${st}" aria-label="Status for ${esc(q.name)}"${demo ? ' disabled' : ''}>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === st ? ' selected' : ''}>${v}</option>`).join('')}</select>${['quoted', 'won'].includes(st) ? `<input class="amt" placeholder="$ amount" value="${esc(q.amount)}" aria-label="Amount"${demo ? ' disabled' : ''}>` : ''}</td>
@@ -60,7 +60,8 @@ function render(d, demo = false) {
   const hour = Number(new Date().toLocaleString('en-US', { ...TZ, hour: 'numeric', hour12: false }));
   const hi = `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}${first ? `, ${first}` : ''}`;
   const p = d.page;
-  const reqs = p?.requests || [];
+  const reqs = d.requests || p?.requests || [];
+  const area = d.areaLeads || [];
   const fresh = reqs.filter((q) => q.status === 'new');
   const now = Date.now();
   const open = d.contracts.filter((c) => !c.deadline || new Date(c.deadline) > now);
@@ -80,7 +81,7 @@ function render(d, demo = false) {
     [false, '⭐', 'Google Business Profile', 'Show up on Google Maps when people nearby search for your trade.', 'Ask about it', ask('Google Business Profile setup')],
     [pk === 'enterprise', '👥', 'Team access', 'Reports sent to up to 10 people on your team.', 'Upgrade', 'pricing.html'],
   ];
-  const nav = [['top', '🏠 Overview'], ['quotes', '📞 Quote requests', fresh.length], ['leads', '📍 Job leads', d.leads.length], ['contracts', '🏛️ Contracts'], ['page', '🌐 Your lead page'], ['services', '⭐ Your services'], ['wins', '🏆 Wins'], ['reports', '📨 Past reports']];
+  const nav = [['top', '🏠 Overview'], ['quotes', '📞 Quote requests', fresh.length], ['leads', '📇 Who to call', d.leads.length], ['contracts', '🏛️ Contracts'], ['page', '🌐 Your lead page'], ['services', '⭐ Your services'], ['wins', '🏆 Wins'], ['reports', '📨 Past reports']];
   return `<div class="app">
 <aside class="side">${LOGO}
   <nav class="nav">${nav.map(([id, t, n], i) => `<a ${i ? '' : 'class="on" '}href="#${id}">${t}${n ? ` <b>${n}</b>` : ''}</a>`).join('')}<a href="welcome.html">⚙️ Profile</a></nav>
@@ -94,21 +95,21 @@ function render(d, demo = false) {
   </div>
   ${d.status === 'past_due' ? `<div class="banner" style="background:linear-gradient(120deg,#7c2d12,#b45309)"><div style="font-size:30px">⚠️</div><div><h2>Your last payment didn't go through</h2><p>Update your card to keep your leads coming.</p></div>${d.portal ? `<a class="btn" href="${esc(d.portal)}">Update card</a>` : ''}</div>` : ''}
   ${fresh.length ? `<div class="banner"><div style="font-size:30px">📞</div><div><h2>${fresh.length} ${fresh.length === 1 ? 'person is' : 'people are'} waiting for your call</h2><p>Call them back fast. Most homeowners hire whoever calls first.</p></div><a class="btn" href="#quotes">See quote requests</a></div>`
-    : `<div class="banner"><div style="font-size:30px">📍</div><div><h2>${d.leads.length} early job leads in your trade</h2><p>From Kansas City area public records. Reach out before anyone else does.</p></div><a class="btn" href="#leads">See job leads</a></div>`}
+    : `<div class="banner"><div style="font-size:30px">📍</div><div><h2>${d.leads.length} builders and contacts to call</h2><p>From Kansas City area public records, with who to call or email. Reach out before anyone else does.</p></div><a class="btn" href="#leads">See who to call</a></div>`}
 
   <div class="kpis">
-    <div class="kpi"><span>Quote requests</span><strong>${p ? p.leads30 : '—'}</strong><small>${p ? `last 30 days${p.thisWeek || p.lastWeek ? ` · <span class="${p.thisWeek >= p.lastWeek ? 'up' : ''}">${p.thisWeek >= p.lastWeek ? '▲' : '▼'} ${p.thisWeek} this week</span>` : ''}` : 'Comes with a lead page'}</small></div>
-    <div class="kpi"><span>Early job leads for you</span><strong>${d.leads.length}</strong><small>${likely} likely need your work</small></div>
+    <div class="kpi"><span>People asking for a quote</span><strong>${reqs.filter((q) => Date.now() - new Date(q.at) < 30 * 864e5).length}</strong><small>last 30 days · ${fresh.length} waiting for a call</small></div>
+    <div class="kpi"><span>Contractors and builders to call</span><strong>${d.leads.length}</strong><small>with a name, phone or email</small></div>
     <div class="kpi"><span>Open contracts</span><strong>${open.length}</strong><small>${soon.length} due in the next 7 days</small></div>
     <div class="kpi"><span>Lead page visits</span><strong>${p ? p.views : '—'}</strong><small>${p ? `last 30 days · ${p.calls} call taps` : 'Ask us to set one up'}</small></div>
   </div>
 
   <div class="grid">
     <section class="card" id="quotes">
-      <div class="card-h"><h2>Quote requests</h2>${p ? `<span class="pill ${p.live ? 'p-won' : 'p-possible'}">● ${p.live ? 'Page live' : 'Page paused'}</span>` : ''}</div>
-      <p class="sub">From your lead page. These people asked <em>you</em> for a quote. Mark each one as you go.</p>
+      <div class="card-h"><h2>People asking for a quote</h2>${p ? `<span class="pill ${p.live ? 'p-won' : 'p-possible'}">● ${p.live ? 'Page live' : 'Page paused'}</span>` : ''}</div>
+      <p class="sub">Homeowners who asked to be called about a job${p ? ', from your lead page and from Revantage KC' : ''}. Every one has a phone number. Mark each one as you go.</p>
       ${reqs.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Customer</th><th>Phone</th><th class="hide-sm">Needs</th><th>Status</th><th></th></tr></thead><tbody>${reqs.slice(0, 25).map((q) => quoteRow(q, demo)).join('')}</tbody></table></div>`
-        : `<div class="empty">${p ? 'No quote requests yet. They show up here, and in your email, the moment someone fills out your page.' : 'Get a page that sends homeowners straight to your phone. We build it and send you every request.'}${p ? '' : `<br><a class="btn b2" href="${ask('Lead page for my business')}">Ask about a lead page</a>`}</div>`}
+        : `<div class="empty">No requests yet. When a homeowner near you asks for ${esc((d.industry || 'your kind of').toLowerCase())} work, it shows up here and in your email with their phone number.${p ? '' : `<br><a class="btn b2" href="${ask('Lead page for my business')}">Get your own lead page for more</a>`}</div>`}
     </section>
     <section class="card">
       <div class="card-h"><h2>Coming up</h2></div>
@@ -118,10 +119,11 @@ function render(d, demo = false) {
   </div>
 
   <section class="card" id="leads" style="margin:0 0 18px">
-    <div class="card-h"><h2>Early job leads near you</h2><span class="sub" style="margin:0">${d.leads.length} leads · ${likely} likely</span></div>
-    <p class="sub">From Kansas City area public records. These aren't posted jobs yet, so you can reach out first.</p>
+    <div class="card-h"><h2>Who to call: builders, developers and the city</h2><span class="sub" style="margin:0">${d.leads.length} contacts</span></div>
+    <p class="sub">New homes, new buildings and planned projects around Kansas City, with the business or city office to call or email. These jobs aren't posted yet, so you can reach out first.</p>
     ${d.leads.length ? `<div class="leads">${d.leads.map(leadCard).join('')}</div>${d.leads.length > 9 ? `<p class="more"><button class="btn b2" type="button" data-more-btn>Show all ${d.leads.length} leads</button></p>` : ''}`
-      : `<div class="empty">No leads in your trade right now. We check public records every day.${d.industry ? '' : ` <a href="welcome.html">Add your trade to your profile</a> so we know what to look for.`}</div>`}
+      : `<div class="empty">No contacts in your trade right now. We check public records every day.${d.industry ? '' : ` <a href="welcome.html">Add your trade to your profile</a> so we know what to look for.`}</div>`}
+    ${d.areaCount ? `<details class="area"><summary>Also near you: ${d.areaCount} addresses with work coming up (no public phone)</summary><p class="sub" style="margin:8px 0">Homes and properties from public records where work is likely: repair orders, new rentals, remodels. The owners' phone numbers aren't public, so these are for door-knocking, mailers or yard signs in the area.</p><ul class="arealist">${area.map((l) => `<li><span class="pill ${l.strength === 'likely' ? 'p-likely' : 'p-possible'}">${l.strength === 'likely' ? 'Likely' : 'Possible'}</span> <strong>${esc(l.type)}</strong> · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address || '')}" target="_blank" rel="noopener">${esc(l.address || '')}</a> <span class="sub" style="margin:0">${esc(day(l.date))}</span></li>`).join('')}</ul></details>` : ''}
   </section>
 
   <div class="grid">
@@ -143,7 +145,7 @@ function render(d, demo = false) {
   </div>
 
   ${d.subs.length ? `<section class="card" style="margin:0 0 18px"><div class="card-h"><h2>Winners who may need a subcontractor</h2></div><p class="sub">These companies just won public jobs that include your kind of work. <a href="mailto:${esc(d.contact.email)}?subject=Introduce%20me%20to%20a%20winner">Email us</a> and we'll introduce you.</p>
-    <ul class="subs">${d.subs.map((a) => `<li><strong>${esc(a.winner)}</strong> won ${esc(a.title)}${a.amount ? ` (${esc(a.amount)})` : ''}<small>${esc(a.agency)}${a.city ? ` · ${esc(a.city)}` : ''} · ${esc(day(a.at))}</small></li>`).join('')}</ul></section>` : ''}
+    <ul class="subs">${d.subs.map((a) => `<li style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><strong>${esc(a.winner)}</strong> won ${esc(a.title)}${a.amount ? ` (${esc(a.amount)})` : ''}<small>${esc(a.agency)}${a.city ? ` · ${esc(a.city)}` : ''} · ${esc(day(a.at))}</small></div>${a.phone ? `<a class="btn b1" href="${esc(tel(a.phone))}">Call ${esc(a.phone)}</a>` : `<a class="btn b2" href="https://www.google.com/search?q=${encodeURIComponent('"' + a.winner + '" phone')}" target="_blank" rel="noopener">Find their phone</a>`}${a.website ? `<a class="btn b3" href="${esc(a.website)}" target="_blank" rel="noopener">Website</a>` : ''}</li>`).join('')}</ul></section>` : ''}
 
   <section class="card" id="services" style="margin:0 0 18px">
     <div class="card-h"><h2>Your services from Revantage KC</h2><a href="pricing.html">Compare plans →</a></div>
@@ -167,6 +169,7 @@ function render(d, demo = false) {
         <li><span class="d">✓</span><span>Checked <b>${d.month.records.toLocaleString()} public records</b> around Kansas City and found <b>${d.month.leads} leads</b> in your trade${d.month.likely ? `, <b>${d.month.likely}</b> likely need` : ''}</span></li>
         ${gov ? `<li><span class="d">✓</span><span>Hand-picked <b>${d.month.contracts} government contract${d.month.contracts === 1 ? '' : 's'}</b> for you in <b>${d.month.reports} report${d.month.reports === 1 ? '' : 's'}</b></span></li>` : ''}
         ${p ? `<li><span class="d">✓</span><span>Brought <b>${p.views} visitor${p.views === 1 ? '' : 's'}</b> to your lead page and sent you <b>${p.leads30} quote request${p.leads30 === 1 ? '' : 's'}</b> and <b>${p.calls} call${p.calls === 1 ? '' : 's'}</b></span></li>` : ''}
+        ${d.month.homeowners ? `<li><span class="d">✓</span><span>Sent you <b>${d.month.homeowners} homeowner${d.month.homeowners === 1 ? '' : 's'}</b> who asked for a quote, with phone and email</span></li>` : ''}
         ${d.month.builderPhones ? `<li><span class="d">✓</span><span>Found the builder's phone number on <b>${d.month.builderPhones} lead${d.month.builderPhones === 1 ? '' : 's'}</b></span></li>` : ''}
       </ul>
     </section>
@@ -183,13 +186,15 @@ function render(d, demo = false) {
 const SAMPLE = (() => {
   const t = (h) => new Date(Date.now() - h * 36e5).toISOString(); const f = (d) => new Date(Date.now() + d * 864e5).toISOString();
   return { name: 'Mike', business: 'Your business', email: '', plan: 'Professional', planKey: 'professional', status: 'active', industry: 'Roofing', contact: { name: 'Adam', phone: '', email: 'revantagekc@gmail.com' }, portal: '', refLink: '', subs: [], wins: [], reports: [{ at: t(30), subject: 'Your daily contracts: 3 new matches' }],
-    month: { records: 1218, leads: 14, likely: 6, contracts: 6, reports: 20, builderPhones: 3 },
+    month: { records: 1218, leads: 14, likely: 6, contracts: 6, reports: 20, builderPhones: 3, homeowners: 2 },
+    requests: [{ id: 'a', at: t(2), name: 'Jordan P.', phone: '(913) 555-0142', service: 'Roof replacement', address: 'Olathe', status: 'new', source: 'Your lead page' }, { id: 'b', at: t(26), name: 'Casey R.', phone: '(816) 555-0177', service: 'Hail damage repair', address: 'Lenexa', status: 'called', source: 'Revantage KC' }, { id: 'c', at: t(70), name: 'Taylor M.', phone: '(913) 555-0119', service: 'Gutters', status: 'quoted', amount: '$4,800', source: 'Revantage KC' }],
     page: { url: 'https://revantagekc.netlify.app/c/your-business/', live: true, crm: true, sendTo: '', views: 128, calls: 5, leads30: 4, thisWeek: 3, lastWeek: 1, series: Array.from({ length: 14 }, (_, i) => ({ day: '2026-01-01', views: [4, 6, 5, 8, 7, 5, 9, 7, 8, 11, 8, 10, 12, 13][i], leads: [0, 1, 0, 1, 0, 0, 1, 0, 0, 2, 0, 1, 2, 2][i] })),
       requests: [{ id: 'a', at: t(2), name: 'Jordan P.', phone: '(913) 555-0142', service: 'Roof replacement', address: 'Olathe', status: 'new' }, { id: 'b', at: t(26), name: 'Casey R.', phone: '(816) 555-0177', service: 'Hail damage repair', address: 'Lenexa', status: 'called' }, { id: 'c', at: t(70), name: 'Taylor M.', phone: '(913) 555-0119', service: 'Gutters', status: 'quoted', amount: '$4,800' }] },
     contracts: [{ id: 'x', title: 'Facility roof repairs', agency: 'City agency', deadline: f(2), fit: 92, contact: { name: 'Pat Buyer', phone: '(913) 555-0150', email: 'purchasing@example.gov' } }, { id: 'y', title: 'Shelter re-roof', agency: 'County agency', deadline: f(6), fit: 86, valueMax: 180000, contact: { name: 'Lee Officer', phone: '(816) 555-0161', email: 'bids@example.gov' } }, { id: 'z', title: 'Gutter replacement', agency: 'Federal agency', deadline: f(27), fit: 74 }],
     leads: [{ type: 'New home being built', strength: 'possible', company: { name: 'Example Homes LLC' }, address: '1000 Sample Trl, Raymore, MO', date: t(30), reach: { parts: [['Call the builder: '], ['Example Homes LLC', true], [' at '], ['(816) 555-0100', true]], buttons: [{ label: 'Call (816) 555-0100', url: 'tel:8165550100', primary: true }] } },
-      { type: 'Storm damage reported', strength: 'likely', title: 'Hail, 1.25 inch', address: 'Olathe, KS', date: t(50), reach: { parts: [['Drive the area', true], [' and post an offer in local groups.']], buttons: [] } },
-      { type: 'Roof repair ordered', strength: 'likely', title: 'City ordered a roof repair', address: '4200 block of Sample St, Kansas City, MO', date: t(80), reach: { parts: [['Mail a postcard', true], [' or leave a door hanger.']], buttons: [] } }] };
+      { type: 'Commercial construction', strength: 'possible', company: { name: 'Sample Construction Co' }, address: '500 Sample Pkwy, Raymore, MO', date: t(50), reach: { parts: [['Call the builder: '], ['Sample Construction Co', true], [' at '], ['(816) 555-0122', true]], buttons: [{ label: 'Call (816) 555-0122', url: 'tel:8165550122', primary: true }, { label: 'Their website', url: '#' }] } },
+      { type: 'New subdivision planned', strength: 'possible', title: 'New subdivision: Sample Ridge', address: 'Sample Ridge, Olathe, KS', date: t(80), reach: { parts: [['The city planner on this case is '], ['Pat Planner', true], [' (city planning office). Ask who the developer is.']], buttons: [{ label: 'Email the planner', url: '#', primary: true }] } }],
+    areaLeads: [], areaCount: 0 };
 })();
 function locked(d) {
   const L = d.links || {};
@@ -198,9 +203,9 @@ function locked(d) {
   root.innerHTML = `<div class="locked"><div class="blur" aria-hidden="true">${render({ ...SAMPLE, business: d.business || 'Your business', name: d.name }, true)}</div>
   <div class="lock" role="dialog" aria-labelledby="lock-h"><div class="lock-card">${LOGO}
     <h2 id="lock-h">🔒 ${back ? 'Welcome back. Restart your plan to unlock your dashboard' : 'Choose a plan to unlock your dashboard'}</h2>
-    <p>This is what you get${d.business ? ` for ${esc(d.business)}` : ''}: quote requests with phone numbers, early job leads before anyone else, government contracts matched to you, and every deadline in one place. Cancel any time.</p>
+    <p>This is what you get${d.business ? ` for ${esc(d.business)}` : ''}: homeowners asking for a quote, with their phone and email; builders and developers to call; government contracts with the buyer's phone and email; and every deadline in one place. Cancel any time.</p>
     <div class="plans">
-      ${plan('leads', 'Leads only', 19, ['Early job leads in your trade', 'How to reach each one', 'Your dashboard'])}
+      ${plan('leads', 'Leads only', 19, ['Homeowners asking for quotes, with phone and email', 'Builders and developers to call', 'Your dashboard'])}
       ${plan('starter', 'Starter', 49, ['Everything in Leads only', 'Government contracts, weekly', 'Deadline list'])}
       ${plan('professional', 'Professional', 99, ['Everything in Starter', 'Daily alerts and fit scores', 'Questions answered by email'], true)}
       ${plan('enterprise', 'Enterprise', 249, ['Everything in Professional', 'Up to 10 team members', 'Priority support'])}
@@ -219,7 +224,7 @@ function wire(d) {
   root.querySelectorAll('tr[data-id]').forEach((tr) => {
     const save = async () => {
       const sel = tr.querySelector('.st'); const amt = tr.querySelector('.amt');
-      try { await post('quote-status', { id: tr.dataset.id, status: sel.value, amount: amt?.value }); const q = d.page.requests.find((x) => x.id === tr.dataset.id); Object.assign(q, { status: sel.value, amount: amt?.value || q.amount || '' }); if (sel.value === 'won') return load(); show(d); }
+      try { await post('quote-status', { id: tr.dataset.id, status: sel.value, amount: amt?.value }); const q = (d.requests || d.page?.requests || []).find((x) => x.id === tr.dataset.id); Object.assign(q, { status: sel.value, amount: amt?.value || q.amount || '' }); if (sel.value === 'won') return load(); show(d); }
       catch (err) { alert(err.message); }
     };
     tr.querySelector('.st')?.addEventListener('change', save);

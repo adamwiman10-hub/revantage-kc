@@ -1,5 +1,6 @@
 // Receives every form on the public site, saves it, and sends the visitor on.
 import { notifyOwner } from '../lib/notify.mjs';
+import { routeQuote } from '../lib/quotes.mjs';
 import { INDUSTRY_LABELS } from '../lib/match.mjs';
 import { db, id, normEmail, validEmail, upsertCustomer, redirect, htmlPage, esc, PROFILE_FIELDS, findByRef } from '../lib/core.mjs';
 
@@ -72,8 +73,10 @@ export default async (req) => {
   const f = fields;
   const where = [f.city, f.state].filter(Boolean).join(', ');
   if (kind === 'quote-request') {
+    // Straight to up to 3 paying customers who do this work (they agreed to this on the form).
+    const sent = f.consent ? await routeQuote(sub, { tradeLabel: TRADES[f.trade] || '' }).catch(() => []) : [];
     await notifyOwner(`New quote request: ${TRADES[f.trade] || f.trade} in ${f.address}`,
-      [['Needs', TRADES[f.trade] || f.trade], ['Job', f.details], ['For', { home: 'Their home', business: 'Their business', property: 'A property they manage' }[f.who] || f.who], ['When', { soon: 'As soon as possible', month: 'Within a month', later: 'Next few months', pricing: 'Just getting prices' }[f.timeline] || f.timeline], ['Address', f.address], ['Name', f.name], ['Phone', f.phone], ['Email', f.email]],
+      [['Needs', TRADES[f.trade] || f.trade], ['Job', f.details], ['For', { home: 'Their home', business: 'Their business', property: 'A property they manage' }[f.who] || f.who], ['When', { soon: 'As soon as possible', month: 'Within a month', later: 'Next few months', pricing: 'Just getting prices' }[f.timeline] || f.timeline], ['Address', f.address], ['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Sent to', sent.length ? sent.map((x) => `${x.name}${x.ok ? '' : ' (email failed)'}`).join(', ') : 'Nobody yet: no paying customer does this work. Send it by hand from Leads.']],
       `${site}/admin/#leads`);
     return redirect(form.to);
   }
