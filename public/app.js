@@ -23,7 +23,8 @@ const stripeButtons = document.querySelectorAll('[data-stripe]');
 const phoneSlots = document.querySelectorAll('[data-phone]');
 if (stripeButtons.length || phoneSlots.length) {
   fetch('/api/config').then((r) => r.ok ? r.json() : null).then((cfg) => {
-    for (const a of stripeButtons) { const link = cfg?.stripe?.[a.dataset.stripe]; if (link) a.href = link; }
+    const ref = (() => { try { return sessionStorage.getItem('rkc_ref') || ''; } catch { return ''; } })();
+    for (const a of stripeButtons) { const k = a.dataset.stripe; const link = cfg?.checkout?.[k] ? `/api/checkout?plan=${k}${ref ? `&ref=${ref}` : ''}` : cfg?.stripe?.[k]; if (link) a.href = link; }
     // Show the phone number wherever a slot exists, once it is set in Netlify.
     if (cfg?.phone) for (const el of phoneSlots) { const a = el.matches('a') ? el : el.querySelector('a'); if (a) { a.href = 'tel:' + cfg.phone.replace(/[^\d+]/g, ''); a.textContent = cfg.phone; } el.hidden = false; }
   }).catch(() => {});

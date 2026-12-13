@@ -18,6 +18,8 @@ const routes = {
   '/api/stripe-webhook': (await import('../netlify/functions/stripe-webhook.mjs')).default,
   '/api/twilio/voice': (await import('../netlify/functions/twilio.mjs')).default,
   '/api/twilio/sms': (await import('../netlify/functions/twilio.mjs')).default,
+  '/api/checkout': (await import('../netlify/functions/checkout.mjs')).default,
+  '/api/create-portal-session': (await import('../netlify/functions/create-portal-session.mjs')).default,
   '/api/photo': (await import('../netlify/functions/photo.mjs')).default,
   '/api/verify-phone': (await import('../netlify/functions/verify-phone.mjs')).default,
   '/api/partner/leads': (await import('../netlify/functions/partner.mjs')).default,
@@ -39,7 +41,7 @@ http.createServer(async (req, res) => {
     const headers = Object.fromEntries(r.headers);
     res.writeHead(r.status, headers); res.end(Buffer.from(await r.arrayBuffer())); return;
   }
-  let p = path.join(root, 'public', decodeURIComponent({ '/privacy': '/privacy.html', '/terms': '/terms.html' }[url.pathname] || url.pathname));
+  let p = path.join(root, 'public', decodeURIComponent({ '/privacy': '/privacy.html', '/terms': '/terms.html', '/portal': '/my.html' }[url.pathname] || url.pathname));
   if (!p.startsWith(path.join(root, 'public'))) { res.writeHead(403); res.end(); return; }
   try { if ((await fs.stat(p)).isDirectory()) p = path.join(p, 'index.html'); const data = await fs.readFile(p); res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' }); res.end(data); }
   catch { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); }

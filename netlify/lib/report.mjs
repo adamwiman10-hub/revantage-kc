@@ -157,7 +157,7 @@ ${team.length ? box(`Also sent to your team: ${team.map(esc).join(', ')}`, C.sof
 ${reminders.length ? `<div style="border:1px solid ${C.line};border-left:4px solid ${C.bad};border-radius:8px;padding:14px 16px;margin:0 0 20px">${label('Deadline reminders')}<ul style="margin:0;padding-left:18px;font-size:14px">${reminders.map((r) => { const d = daysTo(r.deadline, now); return `<li style="margin:0 0 3px"><strong>${d <= 0 ? 'Due today' : `Due in ${d} day${d === 1 ? '' : 's'}`}:</strong> ${r.url ? `<a href="${esc(r.url)}" target="_blank" style="color:${C.accent}">${esc(r.title)}</a>` : esc(r.title)}${r.sentAt ? ` <span style="color:${C.mute}">(sent ${esc(dueShort(r.sentAt))})</span>` : ''}</li>`; }).join('')}</ul></div>` : ''}
 <p style="margin:0 0 6px;font-size:16px">Hi ${esc(who)},</p>
 <p style="margin:0 0 18px;font-size:15px">${esc(opening)}</p>
-${plan !== 'sample' && site ? `<p style="margin:0 0 20px">${button('Open your dashboard', `${site}/my.html`)}</p><p style="margin:-12px 0 20px;font-size:13px;color:${C.mute}">See every lead and contract in one place, mark the ones you win, and update what you do. Sign in with this email address.</p>` : ''}
+${plan !== 'sample' && site ? `<p style="margin:0 0 20px">${button('Open your dashboard', `${site}/portal`)}</p><p style="margin:-12px 0 20px;font-size:13px;color:${C.mute}">See every lead and contract in one place, mark the ones you win, and update what you do. Sign in with this email address.</p>` : ''}
 ${opts.leadsFirst ? `${leadsHtml}
 <div style="height:14px"></div>${strip}${body}` : `${strip}${body}
 ${leadsHtml}`}
@@ -172,7 +172,7 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
 <p style="margin:0 0 10px">${n ? 'Want help putting a bid together on any of these? Just reply to this email.' : 'Questions? Just reply to this email.'}</p>
 <p style="margin:0;font-weight:700;color:${C.navy}">${esc(sender.name)}</p><p style="margin:0;color:${C.mute};font-size:14px">${['Revantage KC', sender.phone, sender.email].filter(Boolean).map(esc).join(' · ')}</p>
 </div>
-<p style="margin:24px 0 0;font-size:12px;color:#64748b">${plan === 'sample' ? `You received this free sample because you asked for one.` : `You get this ${plan === 'starter' ? 'every week' : 'every weekday'} on the ${plan[0].toUpperCase() + plan.slice(1)} plan for ${esc(biz)}.${manage ? ` <a href="${esc(manage)}" style="color:${C.accent}">Manage your plan</a>` : ''}${site ? ` · <a href="${esc(site)}/my.html" style="color:${C.accent}">Your dashboard</a> · <a href="${esc(site)}/welcome.html" style="color:${C.accent}">Update your business profile</a>` : ''}`}<br>Match notes are guidance, not eligibility rulings. Always confirm requirements in the official notice. Revantage KC is a private company, not a government agency.</p>
+<p style="margin:24px 0 0;font-size:12px;color:#64748b">${plan === 'sample' ? `You received this free sample because you asked for one.` : `You get this ${plan === 'starter' ? 'every week' : 'every weekday'} on the ${plan[0].toUpperCase() + plan.slice(1)} plan for ${esc(biz)}.${manage ? ` <a href="${esc(manage)}" style="color:${C.accent}">Manage your plan</a>` : ''}${site ? ` · <a href="${esc(site)}/portal" style="color:${C.accent}">Your dashboard</a> · <a href="${esc(site)}/welcome.html" style="color:${C.accent}">Update your business profile</a>` : ''}`}<br>Match notes are guidance, not eligibility rulings. Always confirm requirements in the official notice. Revantage KC is a private company, not a government agency.</p>
 </div></div>`;
 
   const line = (t) => `   ${t}`;
@@ -192,7 +192,7 @@ ${plan === 'sample' && n ? box(`<strong>Want contracts like these every week?</s
     ...(leads.length ? ['EARLY PRIVATE JOB LEADS NEAR YOU (from public records, not posted jobs)', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}${l.title ? `: ${l.title}` : ''}${l.where ? `, ${l.where}` : ''}${plan === 'sample' ? '' : `\n  ${reachText(l)}`}`), ...(plan === 'sample' && site ? [`Every early lead in your trade, from $19 a month: ${site}/pricing.html`] : []), ''] : [])
   ];
   const text = [`Revantage KC: ${kicker}`, '', `Hi ${who},`, '', opening, '',
-    ...(plan !== 'sample' && site ? [`Your dashboard (every lead and contract in one place; sign in with this email): ${site}/my.html`, ''] : []),
+    ...(plan !== 'sample' && site ? [`Your dashboard (every lead and contract in one place; sign in with this email): ${site}/portal`, ''] : []),
     ...reminders.flatMap((r, i) => [...(i ? [] : ['DEADLINE REMINDERS']), `- ${r.title}: due ${dueLong(r.deadline)}`, ...(i === reminders.length - 1 ? [''] : [])]),
     ...(opts.leadsFirst ? [] : GOV_TEXT),
     ...LEAD_TEXT,

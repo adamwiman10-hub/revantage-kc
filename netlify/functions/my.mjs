@@ -2,12 +2,14 @@
 // emailed to them (no passwords). The link is single-use and expires in 30
 // minutes; the session cookie lasts 30 days and is signed with SESSION_SECRET.
 import crypto from 'node:crypto';
-import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS, refCode, isAdmin } from '../lib/core.mjs';
+import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS, refCode, isAdmin, upsertCustomer } from '../lib/core.mjs';
 import { allOpps } from '../lib/opps.mjs';
 import { leadsFor, leadStrength } from '../lib/emails.mjs';
 import { reachFor, contactRank, companyOf } from '../lib/reach.mjs';
 import { loadContacts, attachContacts, leadPublishable, contractPublishable, hiringStatus, usable, companyKey } from '../lib/enrich.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
+import { stripeOn, stripeApi, priceFor } from '../lib/stripe.mjs';
+import { provisionCustomer } from '../lib/provision.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
 import { getClient, statsFor, leadsFor as pageLeads } from '../lib/clients.mjs';
@@ -32,6 +34,7 @@ export function whoIs(req) {
 }
 const site = (req) => (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
 async function body(req) { try { return await req.json(); } catch { return {}; } }
+export const codeHash = (email, code) => crypto.createHmac('sha256', key()).update(`code|${email}|${code}`).digest('base64url');
 const paid = (c) => !!PLANS[c.plan] && ['active', 'trialing', 'past_due'].includes(c.status);
 
 export default async (req) => {
@@ -55,9 +58,12 @@ export default async (req) => {
       await store.set(`mylogin:${t}`, { email, exp: Date.now() + 30 * 60e3 });
       await store.set(`myrate:${email}`, { at: Date.now() });
       const link = `${site(req)}/api/my/verify?t=${t}`;
-      await sendGmail({ to: email, subject: 'Your Revantage KC sign-in link',
-        html: `<p>Hi,</p><p>Click below to see your contracts and leads. The link works once and expires in 30 minutes.</p><p><a href="${esc(link)}" style="display:inline-block;background:#0369a1;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Sign in to Revantage KC</a></p><p style="color:#64748b;font-size:13px">If you didn't ask for this, you can ignore this email.</p>`,
-        text: `Sign in to Revantage KC (works once, expires in 30 minutes):\n${link}\n\nIf you didn't ask for this, ignore this email.` });
+      // A 6-digit code too, for typing in on /portal (handy on a phone).
+      const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+      await store.set(`mycode:${email}`, { h: codeHash(email, code), exp: Date.now() + 15 * 60e3, tries: 0 });
+      await sendGmail({ to: email, subject: `${code} is your Revantage KC sign-in code`,
+        html: `<p>Hi,</p><p>Your sign-in code is:</p><p style="font-size:30px;font-weight:800;letter-spacing:6px;margin:8px 0 16px">${code}</p><p>Type it on the sign-in page. It works for 15 minutes.</p><p>Or click below to sign in straight away (works once, for 30 minutes):</p><p><a href="${esc(link)}" style="display:inline-block;background:#0369a1;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700">Sign in</a></p><p style="color:#64748b;font-size:13px">If you didn't ask for this, ignore this email.</p>`,
+        text: `Your Revantage KC sign-in code: ${code}\n(works for 15 minutes)\n\nOr sign in with this link (works once, 30 minutes):\n${link}\n\nIf you didn't ask for this, ignore this email.` });
     }
     return json({ ok: true });
   }
@@ -65,8 +71,39 @@ export default async (req) => {
     const t = url.searchParams.get('t') || '';
     const rec = /^[A-Za-z0-9_-]{32}$/.test(t) ? await store.get(`mylogin:${t}`) : null;
     if (rec) await store.del(`mylogin:${t}`);
-    if (!rec || rec.exp < Date.now()) return htmlPage('Link expired', '<h1>That sign-in link has expired</h1><p>Links work once and last 30 minutes.</p><p><a class="btn btn-primary" href="/my.html">Send a new link</a></p>', 400);
-    return new Response(null, { status: 303, headers: { location: '/my.html', 'set-cookie': makeCookie(req, rec.email) } });
+    if (!rec || rec.exp < Date.now()) return htmlPage('Link expired', '<h1>That sign-in link has expired</h1><p>Links work once and last 30 minutes.</p><p><a class="btn btn-primary" href="/portal">Send a new link</a></p>', 400);
+    return new Response(null, { status: 303, headers: { location: '/portal', 'set-cookie': makeCookie(req, rec.email) } });
+  }
+  // The 6-digit code from the sign-in email. Five wrong tries and the code stops working.
+  if (route === 'code' && m === 'POST') {
+    const b = await body(req);
+    const email = normEmail(b.email), code = String(b.code || '').replace(/\D/g, '');
+    const rec = validEmail(email) && await store.get(`mycode:${email}`);
+    const fail = (msg) => json({ error: msg }, 400);
+    if (!rec || rec.exp < Date.now() || rec.tries >= 5) { if (rec) await store.del(`mycode:${email}`); return fail('That code has expired. Ask for a new one.'); }
+    if (code.length !== 6 || !safeEqual(codeHash(email, code), rec.h)) { await store.set(`mycode:${email}`, { ...rec, tries: rec.tries + 1 }); return fail(rec.tries + 1 >= 5 ? 'Too many tries. Ask for a new code.' : 'That code is not right. Check the email and try again.'); }
+    await store.del(`mycode:${email}`);
+    return json({ ok: true }, 200, { 'set-cookie': makeCookie(req, email) });
+  }
+  // Straight back from Stripe Checkout: /portal?session_id=... signs them in.
+  // The session must be paid, under 2 hours old, and is used once.
+  if (route === 'checkout' && m === 'GET') {
+    const sid = url.searchParams.get('session_id') || '';
+    const back = (q) => new Response(null, { status: 303, headers: { location: `/portal${q}` } });
+    if (!/^cs_[A-Za-z0-9_]{10,200}$/.test(sid) || !stripeOn()) return back('?paid=1');
+    if (await store.get(`checkoutlogin:${sid}`)) return back('?paid=1');
+    let s;
+    try { s = await stripeApi('GET', `checkout/sessions/${sid}`); } catch { return back('?paid=1'); }
+    const email = normEmail(s.customer_details?.email || s.customer_email);
+    if (s.status !== 'complete' || !validEmail(email) || Date.now() / 1000 - s.created > 2 * 3600) return back('?paid=1');
+    await store.set(`checkoutlogin:${sid}`, { at: new Date().toISOString(), email });
+    // If Stripe's webhook hasn't arrived yet, set them up now (it is safe to run twice).
+    const cur = await store.get(`cust:${email}`);
+    if (!cur?.clientSlug) {
+      if (!cur || !['active', 'trialing', 'past_due'].includes(cur.status)) await upsertCustomer(email, { status: 'active', stripeCustomer: s.customer || null, stripeSubscription: s.subscription || null, paidSince: new Date().toISOString(), ...(['leads', 'starter', 'professional', 'enterprise'].includes(s.metadata?.plan) ? { plan: s.metadata.plan } : {}), event: 'Paid through Stripe Checkout' });
+      await provisionCustomer(email, s, { site: site(req), plan: s.metadata?.plan }).catch((e) => console.error('provision', e.message));
+    }
+    return new Response(null, { status: 303, headers: { location: '/portal?welcome=1', 'set-cookie': makeCookie(req, email) } });
   }
   if (route === 'logout') return json({ ok: true }, 200, { 'set-cookie': 'rkc_my=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
 
@@ -86,8 +123,8 @@ export default async (req) => {
     return json({
       locked: true, email, business: c.profile?.business_name || '', name: c.profile?.contact_name || '',
       plan: PLANS[c.plan]?.label || null, status: c.status, contact,
-      links: { leads: pre(process.env.STRIPE_LINK_LEADS), starter: pre(process.env.STRIPE_LINK_STARTER), professional: pre(process.env.STRIPE_LINK_PROFESSIONAL), enterprise: pre(process.env.STRIPE_LINK_ENTERPRISE) },
-      portal: process.env.STRIPE_PORTAL_LINK || '',
+      links: Object.fromEntries(['leads', 'starter', 'professional', 'enterprise'].map((k) => [k, priceFor(k) && stripeOn() ? `/api/checkout?plan=${k}&email=${encodeURIComponent(email)}` : pre(process.env[`STRIPE_LINK_${k.toUpperCase()}`])])),
+      portal: stripeOn() || !!process.env.STRIPE_PORTAL_LINK,
     });
   }
   if (route === '' && m === 'GET') {
@@ -146,7 +183,7 @@ export default async (req) => {
       leads: ranked.slice(0, 100).map((r) => ({ ...r.lead, strength: leadStrength(r.lead), reach: reachFor(r.lead), hiring: hiringStatus(r.lead), state: states.get(r.lead.id) || null })),
       leadCount: mine.length,
       wins: (await getAll(`win:${email}:`)).sort((a, b) => b.at.localeCompare(a.at)),
-      portal: process.env.STRIPE_PORTAL_LINK || '',
+      portal: stripeOn() || !!process.env.STRIPE_PORTAL_LINK,
       refLink: `${s}/?ref=${refCode(email)}`,
       // Contract winners hire subcontractors. Shown only once we have their business phone or email (found by the enrichment job).
       subs: paid(c) ? subLeadsFor(c.profile, await recentAwards()).map((a) => {

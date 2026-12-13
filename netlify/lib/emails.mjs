@@ -103,11 +103,11 @@ ${reachHtml(l, C)}
 <p style="margin:6px 0 0;font-size:12px;color:${C.muted}">${esc(l.source)}${l.date ? ` · ${day(l.date)}` : ''}${l.url ? ` · <a href="${esc(l.url)}" style="color:${C.muted}">Public record</a>` : ''}</p></div>`).join('');
   const subject = `${leads.length} new early job lead${leads.length === 1 ? '' : 's'} for ${biz}`;
   const html = shell(`New job leads for ${biz}`, `<p style="margin:0 0 8px;line-height:1.5">These are early job leads from Kansas City area public records since my last email: properties that will likely need your kind of work soon. They are not posted jobs, so nobody is taking bids yet. Reach out first, before the owner starts looking. <b>Likely need</b> means the owner was ordered to fix something or a problem was reported. <b>Possible need</b> means something new is happening there that usually leads to hiring.</p>${items}
-<p style="margin:16px 0 0;font-size:14px"><a href="${site}/my.html" style="color:${C.accent}">See all your leads and contracts</a></p>
+<p style="margin:16px 0 0;font-size:14px"><a href="${site}/portal" style="color:${C.accent}">See all your leads and contracts</a></p>
 <p style="margin:12px 0 0;font-size:14px">– ${esc(process.env.SENDER_NAME || 'Adam')}, Revantage KC</p>`,
   footerHtml({ why: 'You get these lead alerts with your Revantage KC plan.', unsub, address }));
   const text = [`New job leads for ${biz}`, '', ...leads.map((l) => `- [${STRENGTH_LABEL[leadStrength(l)]}] ${l.type}: ${l.title}${l.address ? `, ${l.address}` : ''}\n  ${l.tip || ''}\n  ${reachText(l)}`), '',
-    `All your leads: ${site}/my.html`, '', footerText({ why: 'Lead alerts come with your Revantage KC plan.', unsub, address })].join('\n');
+    `All your leads: ${site}/portal`, '', footerText({ why: 'Lead alerts come with your Revantage KC plan.', unsub, address })].join('\n');
   return { subject, html, text };
 }
 

@@ -16,6 +16,7 @@ import { tradeOf } from './jobs.mjs';
 import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
 import { twilioOn, ringSeconds } from '../lib/twilio.mjs';
+import { stripeOn, priceFor, PLAN_KEYS } from '../lib/stripe.mjs';
 import { summary, lowLeadFlags, loadLeadData } from '../lib/metrics.mjs';
 import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
 import { hasContact, contractHasContact } from '../lib/enrich.mjs';
@@ -186,6 +187,7 @@ export default async (req) => {
         ok: true,
         setup: {
           sam: !!process.env.SAM_API_KEY, stripeWebhook: !!process.env.STRIPE_WEBHOOK_SECRET,
+          checkout: stripeOn() && PLAN_KEYS.every((k) => priceFor(k)), stripeKey: stripeOn(),
           stripeLinks: ['STRIPE_LINK_STARTER', 'STRIPE_LINK_PROFESSIONAL', 'STRIPE_LINK_ENTERPRISE'].every((k) => process.env[k]),
           portal: !!process.env.STRIPE_PORTAL_LINK, phone: !!process.env.CONTACT_PHONE, alerts: !!process.env.RESEND_API_KEY || canSendGmail(), gmail: canSendGmail(), states: process.env.SAM_STATES || 'MO,KS',
         },

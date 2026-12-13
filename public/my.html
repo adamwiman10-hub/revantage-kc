@@ -28,14 +28,37 @@ const STATUS = { new: '🔵 New', called: 'Called', quoted: 'Quoted', won: 'Won'
 
 /* ---------- sign in ---------- */
 function login() {
-  root.innerHTML = `<div class="login"><form id="lf">${LOGO}<h1>Sign in to your dashboard</h1><p>Enter the email you use with Revantage KC. We'll email you a sign-in link. No password needed.</p>
+  root.innerHTML = `<div class="login"><form id="lf">${LOGO}<h1>${new URLSearchParams(location.search).get('paid') ? 'Thanks for subscribing!' : 'Sign in to your dashboard'}</h1><p>Enter the email you used at checkout. We'll email you a 6-digit code. No password needed.</p>
   <label for="le">Email</label><input id="le" type="email" required autocomplete="email" maxlength="254"><p class="err" id="lerr" role="alert"></p>
-  <button class="btn b1" type="submit">Email me a sign-in link</button><small>New here? <a href="pricing.html">See plans</a> · <a href="free-search.html">Free contract search</a></small></form></div>`;
+  <button class="btn b1" type="submit">Email me a code</button><small>New here? <a href="pricing.html">See plans</a> · <a href="free-search.html">Free contract search</a></small></form></div>`;
   document.getElementById('lf').addEventListener('submit', async (e) => {
     e.preventDefault(); const b = e.submitter; b.disabled = true; document.getElementById('lerr').textContent = '';
-    try { await post('login', { email: document.getElementById('le').value }); e.target.innerHTML = `${LOGO}<h1>Check your email</h1><p>If that address is on file, a sign-in link is on its way. It works once and lasts 30 minutes. Check Spam if you don't see it in a minute.</p>`; }
+    const email = document.getElementById('le').value.trim();
+    try { await post('login', { email }); codeStep(email); }
     catch (err) { document.getElementById('lerr').textContent = err.message; b.disabled = false; }
   });
+}
+function codeStep(email) {
+  root.innerHTML = `<div class="login"><form id="cf">${LOGO}<h1>Check your email</h1><p>If <strong>${esc(email)}</strong> is on file, we just sent a 6-digit code. It works for 15 minutes. Check Spam if you don't see it in a minute.</p>
+  <label for="lc">6-digit code</label><input id="lc" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required style="font-size:24px;letter-spacing:6px;text-align:center"><p class="err" id="cerr" role="alert"></p>
+  <button class="btn b1" type="submit">Sign in</button><small>You can also click the link in the email. <a href="#" id="again">Use a different email</a></small></form></div>`;
+  const input = document.getElementById('lc'); input.focus();
+  document.getElementById('again').addEventListener('click', (e) => { e.preventDefault(); login(); });
+  document.getElementById('cf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const b = e.submitter; b.disabled = true; document.getElementById('cerr').textContent = '';
+    try { await post('code', { email, code: input.value }); location.replace('/portal'); }
+    catch (err) { document.getElementById('cerr').textContent = err.message; b.disabled = false; input.select(); }
+  });
+}
+// "Manage Subscription & Billing": opens Stripe's billing page for this customer.
+async function billing(btn) {
+  const was = btn.textContent; btn.disabled = true; btn.textContent = 'Opening Stripe...';
+  try {
+    const r = await fetch('/api/create-portal-session', { method: 'POST', headers: { 'x-rkc': '1' }, credentials: 'same-origin' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.url) throw new Error(d.error || 'Could not open billing. Try again in a minute.');
+    location.href = d.url;
+  } catch (err) { alert(err.message); btn.disabled = false; btn.textContent = was; }
 }
 
 /* ---------- pieces ---------- */
@@ -115,9 +138,9 @@ function render(d, demo = false) {
 <main>
   <div class="top" id="top">
     <div><h1>${esc(hi)}</h1><p>${esc(d.business || d.email)}${d.industry ? ` · ${esc(d.industry)}` : ''} · <span class="pill p-plan">${esc(d.plan || '')} plan</span>${d.status === 'past_due' ? ' <span class="pill p-due">Payment due</span>' : ''}</p></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">${p ? `<a class="btn b2" href="${esc(p.url)}" target="_blank" rel="noopener">Open your lead page</a>` : ''}${d.portal ? `<a class="btn b3" href="${esc(d.portal)}">Manage plan</a>` : ''}<button class="btn b3" type="button" data-out>Sign out</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${p ? `<a class="btn b2" href="${esc(p.url)}" target="_blank" rel="noopener">Open your lead page</a>` : ''}${d.portal ? '<button class="btn b3" type="button" data-billing>Manage Subscription &amp; Billing</button>' : ''}<button class="btn b3" type="button" data-out>Sign out</button></div>
   </div>
-  ${d.status === 'past_due' ? `<div class="banner" style="background:linear-gradient(120deg,#7c2d12,#b45309)"><div style="font-size:30px">⚠️</div><div><h2>Your last payment didn't go through</h2><p>Update your card to keep your leads coming.</p></div>${d.portal ? `<a class="btn" href="${esc(d.portal)}">Update card</a>` : ''}</div>` : ''}
+  ${d.status === 'past_due' ? `<div class="banner" style="background:linear-gradient(120deg,#7c2d12,#b45309)"><div style="font-size:30px">⚠️</div><div><h2>Your last payment didn't go through</h2><p>Update your card to keep your leads coming.</p></div>${d.portal ? '<button class="btn" type="button" data-billing>Update card</button>' : ''}</div>` : ''}
   ${fresh.length ? `<div class="banner"><div style="font-size:30px">📞</div><div><h2>${fresh.length} ${fresh.length === 1 ? 'person is' : 'people are'} waiting for your call</h2><p>Call them back fast. Most homeowners hire whoever calls first.</p></div><a class="btn" href="#quotes">See quote requests</a></div>`
     : `<div class="banner"><div style="font-size:30px">📍</div><div><h2>${d.leads.length} builders and contacts to call</h2><p>From Kansas City area public records, with who to call or email. Reach out before anyone else does.</p></div><a class="btn" href="#leads">See who to call</a></div>`}
 
@@ -232,13 +255,14 @@ function locked(d) {
       ${plan('professional', 'Professional', 99, ['Everything in Starter', 'Daily alerts and fit scores', 'Questions answered by email'], true)}
       ${plan('enterprise', 'Enterprise', 249, ['Everything in Professional', 'Up to 10 team members', 'Priority support'])}
     </div>
-    <div class="lock-foot"><span>Secure checkout by Stripe. Use <strong>${esc(d.email)}</strong> so your dashboard unlocks right away.</span><span>${d.portal ? `<a href="${esc(d.portal)}">Manage billing</a> · ` : ''}<a href="pricing.html">Compare plans</a> · <a href="#" data-out>Sign out</a></span></div>
+    <div class="lock-foot"><span>Secure checkout by Stripe. Use <strong>${esc(d.email)}</strong> so your dashboard unlocks right away.</span><span>${d.portal ? '<a href="#" data-billing>Manage Subscription &amp; Billing</a> · ' : ''}<a href="pricing.html">Compare plans</a> · <a href="#" data-out>Sign out</a></span></div>
   </div></div></div>`;
 }
 
 /* ---------- wiring ---------- */
 function wire(d) {
   root.querySelectorAll('[data-out]').forEach((b) => b.addEventListener('click', async (e) => { e.preventDefault(); await post('logout').catch(() => {}); location.reload(); }));
+  root.querySelectorAll('[data-billing]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); billing(b); }));
   root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; setTimeout(() => (b.textContent = b.dataset.label || 'Copy'), 1500); } catch {} }));
   root.querySelector('[data-more-btn]')?.addEventListener('click', (e) => { root.querySelectorAll('[data-more]').forEach((x) => (x.hidden = false)); e.target.remove(); });
   root.querySelectorAll('[data-lead] [data-save], [data-lead] [data-contacted]').forEach((b) => b.addEventListener('click', async () => {
@@ -271,6 +295,9 @@ function adminBar(d) {
   root.querySelectorAll('select, input, textarea, form button, [data-out]').forEach((x) => { x.disabled = true; });
 }
 async function load() {
+  // Straight back from Stripe Checkout: sign in with the checkout session.
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('session_id') && !AS) { location.replace('/api/my/checkout?session_id=' + encodeURIComponent(qs.get('session_id'))); return; }
   const r = await fetch('/api/my' + (AS ? `?as=${encodeURIComponent(AS)}` : ''), { credentials: 'same-origin' });
   if (r.status === 401) { if (AS) { root.innerHTML = '<p style="padding:40px;text-align:center">Sign in to <a href="/admin/">Admin</a> first, then press View their dashboard again.</p>'; return; } return login(); }
   if (!r.ok) { root.innerHTML = `<p style="padding:40px;text-align:center">${esc((await r.json().catch(() => ({}))).error || 'Something went wrong.')}</p>`; return; }
@@ -278,6 +305,10 @@ async function load() {
   document.title = `${d.business || 'Your dashboard'} | Revantage KC`;
   if (d.locked) { locked(d); wire(d); adminBar(d); return; }
   show(d); adminBar(d);
+  if (qs.get('welcome') && !AS) {
+    root.querySelector('main')?.insertAdjacentHTML('afterbegin', `<div class="banner" role="status"><div style="font-size:30px">🎉</div><div><h2>You're all set!</h2><p>Your plan is active${d.page ? ` and your lead page is live at <a href="${esc(d.page.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(d.page.url.replace(/^https?:\/\//, ''))}</a>` : ''}. Bookmark this page: sign in here any time with your email.</p></div></div>`);
+    history.replaceState(null, '', '/portal');
+  }
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
 }
 load().catch(() => login());

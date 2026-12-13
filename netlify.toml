@@ -33,3 +33,9 @@
   from = "/terms"
   to = "/terms.html"
   status = 200
+
+# Customer dashboard and sign-in (Stripe Checkout sends new customers here).
+[[redirects]]
+  from = "/portal"
+  to = "/my.html"
+  status = 200

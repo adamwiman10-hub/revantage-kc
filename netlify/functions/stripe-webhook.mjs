@@ -4,6 +4,8 @@ import { notifyOwner } from '../lib/notify.mjs';
 import crypto from 'node:crypto';
 import { db, json, normEmail, upsertCustomer, safeEqual, id, getAll } from '../lib/core.mjs';
 import { setBillingHold, HOLD_STATUSES } from '../lib/clients.mjs';
+import { provisionCustomer } from '../lib/provision.mjs';
+import { findByRef } from '../lib/core.mjs';
 
 export function verify(raw, header, secret, now = Date.now()) {
   const v1 = [];
@@ -62,7 +64,7 @@ export default async (req) => {
   if (event.type === 'checkout.session.completed' && o.mode === 'subscription') {
     const email = normEmail(o.customer_details?.email || o.customer_email);
     if (email) {
-      const plan = planFor(o.amount_total);
+      const plan = ['leads', 'starter', 'professional', 'enterprise'].includes(o.metadata?.plan) ? o.metadata.plan : planFor(o.amount_total);
       await upsertCustomer(email, {
         plan, status: 'active', ...(o.amount_total ? { monthlyCents: o.amount_total } : {}), stripeCustomer: o.customer || null, stripeSubscription: o.subscription || null, paidSince: new Date().toISOString(),
         profile: o.customer_details?.name ? { contact_name: o.customer_details.name } : {},
@@ -70,11 +72,17 @@ export default async (req) => {
       });
       if (o.subscription) await store.set(`stripe-sub:${o.subscription}`, { email });
       await billingState(email, 'active', (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''));
+      // Referral code carried through checkout.
+      const ref = o.metadata?.ref || o.client_reference_id;
+      const cur = await store.get(`cust:${email}`);
+      if (ref && !cur?.referredBy) { const r = await findByRef(String(ref).toLowerCase()); if (r && r.email !== email) await upsertCustomer(email, { referredBy: r.email, event: `Referred by ${r.email}` }); }
+      // No manual step: their lead page is made now and a welcome email goes out.
+      const prov = await provisionCustomer(email, o, { site: (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''), plan }).catch((e) => ({ error: String(e.message || e) }));
       const sid = id();
       await store.set(`sub:${sid}`, { id: sid, kind: 'payment', label: 'New subscription', created: new Date().toISOString(), status: 'new', email, fields: { plan, amount: (o.amount_total || 0) / 100 } });
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
       const dollars = (o.amount_total || 0) / 100;
-      await notifyOwner(`New paying customer: ${plan || 'unknown'} plan, $${dollars} a month`, [['Email', email], ['Name', o.customer_details?.name], ['Plan', plan], ['Amount', `$${dollars} per month`]], `${site}/admin/#customer:${encodeURIComponent(email)}`);
+      await notifyOwner(`New paying customer: ${plan || 'unknown'} plan, $${dollars} a month`, [['Email', email], ['Name', o.customer_details?.name], ['Plan', plan], ['Amount', `$${dollars} per month`], ['Lead page', prov.page ? `${site}/c/${prov.page.slug}/ (made automatically)` : `Not made: ${prov.error || 'unknown'}`], ['Welcome email', prov.welcome?.ok ? 'Sent' : prov.welcome?.error || 'Not sent (Gmail not set up)']], `${site}/admin/#customer:${encodeURIComponent(email)}`);
     }
   } else if (SUB_EVENTS.has(event.type)) {
     // Find the customer by subscription, or by their Stripe customer id.

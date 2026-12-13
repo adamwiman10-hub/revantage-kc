@@ -1390,3 +1390,70 @@ test('contact rules off (the default): every lead and contract shows, with whate
     assert.equal(en.hasContact(bare), false, 'the research queue still knows it has no contact');
   } finally { process.env.CONTACT_RULES = 'strict'; }
 });
+
+test('self-serve sign-up: checkout goes to /portal, webhook makes the customer and lead page, code sign-in, billing portal', async () => {
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  const SESSION = { id: 'cs_test_abcdefghijklmnop', object: 'checkout.session', mode: 'subscription', status: 'complete', created: Math.floor(Date.now() / 1000) - 60,
+    customer: 'cus_123', subscription: 'sub_123', amount_total: 4900, metadata: { plan: 'starter' },
+    customer_details: { email: 'Pat@Example.com', name: 'Pat Lee', phone: '+18162040111' },
+    custom_fields: [{ key: 'businessname', text: { value: 'Lee Concrete' } }, { key: 'trade', dropdown: { value: 'concrete' } }, { key: 'city', text: { value: 'Olathe' } }] };
+  globalThis.fetch = async (u, o = {}) => {
+    const url = String(u); calls.push({ url, method: o.method || 'GET', body: o.body ? String(o.body) : '' });
+    if (url.includes('/checkout/sessions/cs_')) return Response.json(SESSION);
+    if (url.includes('/checkout/sessions')) return Response.json({ id: 'cs_new', url: 'https://checkout.stripe.com/c/pay/cs_new' });
+    if (url.includes('/billing_portal/sessions')) return Response.json({ url: 'https://billing.stripe.com/p/session/abc' });
+    return new Response('{}', { status: 404 });
+  };
+  process.env.STRIPE_SECRET_KEY = 'sk_test_x'; process.env.STRIPE_PRICE_STARTER = 'price_starter';
+  try {
+    // 1. Pricing button: Stripe Checkout that comes back to /portal.
+    const co = (await import('../netlify/functions/checkout.mjs')).default;
+    const r = await co(new Request('https://revantagekc.netlify.app/api/checkout?plan=starter&ref=0123abcd'));
+    assert.equal(r.status, 303); assert.equal(r.headers.get('location'), 'https://checkout.stripe.com/c/pay/cs_new');
+    const body = decodeURIComponent(calls.at(-1).body);
+    assert.match(body, /success_url=https:\/\/revantagekc.netlify.app\/portal\?session_id=\{CHECKOUT_SESSION_ID\}/);
+    assert.match(body, /line_items\[0\]\[price\]=price_starter/); assert.match(body, /custom_fields\[0\]\[key\]=businessname/); assert.match(body, /metadata\[ref\]=0123abcd/);
+    assert.equal((await co(new Request('https://x.test/api/checkout?plan=nope'))).headers.get('location'), '/pricing.html');
+
+    // 2. Webhook: active customer and a live lead page, no manual step. Running twice makes one page.
+    const ev = (id) => ({ id, type: 'checkout.session.completed', data: { object: SESSION } });
+    assert.equal((await webhook(signed(ev('evt_ss1')))).status, 200);
+    const c = await db().get('cust:pat@example.com');
+    assert.equal(c.status, 'active'); assert.equal(c.plan, 'starter'); assert.equal(c.profile.business_name, 'Lee Concrete'); assert.equal(c.profile.industry, 'concrete'); assert.equal(c.profile.state, 'KS');
+    const cl = await (await import('../netlify/lib/clients.mjs')).getClient(c.clientSlug);
+    assert.equal(cl.name, 'Lee Concrete'); assert.equal(cl.city, 'Olathe'); assert.equal(cl.niche, 'Concrete and asphalt'); assert.equal(cl.active, true); assert.equal(cl.customerEmail, 'pat@example.com');
+    await webhook(signed(ev('evt_ss2')));
+    assert.equal((await db().get('cust:pat@example.com')).clientSlug, c.clientSlug);
+    assert.equal((await db().keys('client:lee-concrete')).length, 1, 'one page only');
+
+    // 3. Back from Stripe: /portal?session_id signs them in once.
+    const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://x.test/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+    const back = await req(`/checkout?session_id=${SESSION.id}`);
+    assert.equal(back.status, 303); assert.equal(back.headers.get('location'), '/portal?welcome=1');
+    const cookie = back.headers.get('set-cookie').split(';')[0];
+    assert.equal((await (await req('', { cookie })).json()).business, 'Lee Concrete');
+    const again = await req(`/checkout?session_id=${SESSION.id}`);
+    assert.equal(again.headers.get('location'), '/portal?paid=1'); assert.equal(again.headers.get('set-cookie'), null, 'session link works once');
+
+    // 4. 6-digit code sign-in: right code works once; wrong codes run out.
+    const { codeHash } = await import('../netlify/functions/my.mjs');
+    await db().set('mycode:pat@example.com', { h: codeHash('pat@example.com', '123456'), exp: Date.now() + 60e3, tries: 0 });
+    assert.equal((await req('/code', { method: 'POST', body: { email: 'pat@example.com', code: '000000' } })).status, 400);
+    const ok = await req('/code', { method: 'POST', body: { email: 'Pat@example.com', code: '123 456' } });
+    assert.equal(ok.status, 200); assert.match(ok.headers.get('set-cookie'), /^rkc_my=/);
+    assert.equal((await req('/code', { method: 'POST', body: { email: 'pat@example.com', code: '123456' } })).status, 400, 'code works once');
+    await db().set('mycode:pat@example.com', { h: codeHash('pat@example.com', '654321'), exp: Date.now() + 60e3, tries: 5 });
+    assert.equal((await req('/code', { method: 'POST', body: { email: 'pat@example.com', code: '654321' } })).status, 400, 'locked after 5 tries');
+
+    // 5. Manage Subscription & Billing: Stripe's portal for their own Stripe customer.
+    const portal = (await import('../netlify/functions/create-portal-session.mjs')).default;
+    const pr = (ck) => portal(new Request('https://revantagekc.netlify.app/api/create-portal-session', { method: 'POST', headers: { 'x-rkc': '1', ...(ck ? { cookie: ck } : {}) } }));
+    assert.equal((await pr()).status, 401);
+    const p = await pr(cookie);
+    assert.deepEqual(await p.json(), { url: 'https://billing.stripe.com/p/session/abc' });
+    assert.match(decodeURIComponent(calls.at(-1).body), /customer=cus_123&return_url=https:\/\/revantagekc.netlify.app\/portal/);
+  } finally {
+    globalThis.fetch = realFetch; delete process.env.STRIPE_SECRET_KEY; delete process.env.STRIPE_PRICE_STARTER;
+  }
+});
