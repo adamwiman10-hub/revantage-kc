@@ -52,6 +52,21 @@ export default async (req) => {
 
   const store = db();
   try {
+    /* ---- is the Google phone key working? (shows Google's answer, never the key) ---- */
+    if (route === 'places-test') {
+      const key = process.env.GOOGLE_PLACES_API_KEY;
+      if (!key) return json({ ok: false, problem: 'GOOGLE_PLACES_API_KEY is not set for Functions. Add it in Netlify, then redeploy.' });
+      const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'x-goog-fieldmask': 'places.displayName,places.nationalPhoneNumber' },
+        body: JSON.stringify({ textQuery: 'Clayton Properties Group Kansas City', pageSize: 3, regionCode: 'US' }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) return json({ ok: false, googleStatus: r.status, googleSays: body.error?.message || body.error?.status || 'no message' });
+      return json({ ok: true, found: (body.places || []).map((p) => `${p.displayName?.text}: ${p.nationalPhoneNumber || 'no phone'}`) });
+    }
+
     /* ---- overview ---- */
     if (route === 'me') {
       const fed = (await store.get('opps:federal')) || {};
