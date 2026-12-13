@@ -2,7 +2,7 @@
 // emailed to them (no passwords). The link is single-use and expires in 30
 // minutes; the session cookie lasts 30 days and is signed with SESSION_SECRET.
 import crypto from 'node:crypto';
-import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS, refCode } from '../lib/core.mjs';
+import { db, getAll, json, htmlPage, normEmail, validEmail, safeEqual, esc, PLANS, refCode, isAdmin } from '../lib/core.mjs';
 import { allOpps } from '../lib/opps.mjs';
 import { leadsFor, leadStrength } from '../lib/emails.mjs';
 import { reachFor } from '../lib/reach.mjs';
@@ -69,9 +69,13 @@ export default async (req) => {
   }
   if (route === 'logout') return json({ ok: true }, 200, { 'set-cookie': 'rkc_my=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
 
-  const email = whoIs(req);
+  // Admin can look at any customer's dashboard (read-only) with ?as=their email.
+  const as = url.searchParams.get('as');
+  if (as && !isAdmin(req)) return json({ error: 'Signed out' }, 401);
+  if (as && m !== 'GET') return json({ error: 'This is a read-only view of their dashboard.' }, 403);
+  const email = as ? normEmail(as) : whoIs(req);
   const c = email && await store.get(`cust:${email}`);
-  if (!c) return json({ error: 'Signed out' }, 401);
+  if (!c) return json({ error: as ? 'No customer with that email' : 'Signed out' }, as ? 404 : 401);
 
   /* ---- dashboard ---- */
   const contact = { name: process.env.SENDER_NAME || 'Adam', phone: process.env.CONTACT_PHONE || '', email: process.env.CONTACT_EMAIL || 'revantagekc@gmail.com' };

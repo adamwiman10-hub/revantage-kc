@@ -1033,3 +1033,15 @@ test('lead page visits: you (signed in to Admin) and the customer are not counte
   assert.equal((await cl.statsFor(c.slug)).views, 1);
   await cl.deleteClient(c.slug);
 });
+
+test('admin can view any customer dashboard read-only; nobody else can', async () => {
+  const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://x.test/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+  await db().set('cust:view@example.com', { email: 'view@example.com', plan: 'starter', status: 'active', profile: { business_name: 'View Co' }, history: [] });
+  assert.equal((await req('?as=view%40example.com')).status, 401, 'not signed in to Admin');
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const d = await (await req('?as=view%40example.com', { cookie })).json();
+  assert.equal(d.business, 'View Co');
+  assert.equal((await req('/win?as=view%40example.com', { method: 'POST', cookie, body: { title: 'x' } })).status, 403, 'read-only');
+  assert.equal((await req('?as=nobody%40example.com', { cookie })).status, 404);
+});
