@@ -3,7 +3,10 @@
 // Progress is saved in enrich:job so the admin page can show it.
 import { db, getAll } from './core.mjs';
 import { companyOf } from './reach.mjs';
-import { enrichCompany, companyKey, loadStats, getCfg, costOf, usable, month } from './enrich.mjs';
+import { enrichCompany, companyKey, loadStats, getCfg, costOf, usable, month, budget } from './enrich.mjs';
+import { skipOn, skipDailyMax, lookupOwner, addrKey, parseAddress, saveOwner } from './skiptrace.mjs';
+import { leadsFor } from './emails.mjs';
+import { PLANS } from './core.mjs';
 
 export const TASKS = {
   daily: 'Daily run: new companies, missing contacts, refresh listings',
@@ -13,7 +16,23 @@ export const TASKS = {
   verify: 'Verify contact information',
   retry: 'Retry failed searches',
   search: 'Search for new private leads, then enrich them',
+  owners: 'Look up property owners for street-address leads',
 };
+
+// Street-address leads (no company) worth an owner lookup: fresh, matched to
+// at least one paying customer's trade, and not looked up in the last 90 days.
+export async function ownersToCheck(now = Date.now()) {
+  const items = (await db().get('leads:public'))?.items || [];
+  const paying = (await getAll('cust:')).filter((c) => !!PLANS[c.plan] && ['active', 'trialing', 'past_due'].includes(c.status) && !c.inactive);
+  const wanted = new Set(paying.flatMap((c) => leadsFor(c.profile || {}, items).map((l) => l.id)));
+  const known = new Map((await getAll('owner:')).map((o) => [o.key, o]));
+  const seen = new Set();
+  const day = 864e5;
+  return items
+    .filter((l) => wanted.has(l.id) && !companyOf(l) && parseAddress(l.address) && (!l.date || now - new Date(l.date).getTime() < 30 * day))
+    .filter((l) => { const k = addrKey(l.address); if (!k || seen.has(k)) return false; seen.add(k); const o = known.get(k); return !o || (!o.removed && now - new Date(o.at).getTime() > 90 * day); })
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+}
 
 // Every company named on a lead or as a contract winner, newest first.
 export async function companiesToCheck() {
@@ -76,6 +95,33 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
       if (r && usable(r)) { job.found++; if (job.log.length < 200) job.log.push(`${r.name}: ${[usable(r).phone, usable(r).email].filter(Boolean).join(', ')}`); }
       else if (job.log.length < 200) job.log.push(`${c.name}: nothing found yet`);
       if (job.done % 5 === 0) { await store.set(`enrich:stats:${m}`, stats); await save(); }
+    }
+    // Then homeowners: street-address leads with no company.
+    if (skipOn() && !(cfg.off || {}).skiptrace && ['daily', 'owners', 'all', 'missing-phones'].includes(task)) {
+      const today = new Date().toISOString().slice(0, 10);
+      const dayKey = `enrich:skipday:${today}`;
+      const usedToday = (await store.get(dayKey))?.n || 0;
+      const room = Math.max(0, skipDailyMax() - usedToday);
+      const owners = (await ownersToCheck()).slice(0, room);
+      if (owners.length) job.log.push(`Property owners: ${owners.length} address${owners.length === 1 ? '' : 'es'} to look up`);
+      else if (!room) job.log.push(`Property owners: daily limit of ${skipDailyMax()} reached`);
+      job.total += owners.length; await save();
+      let n = usedToday;
+      for (const l of owners) {
+        if (Date.now() - started > timeMs) { job.log.push('Stopped for time; the rest run next time.'); break; }
+        if (costOf(stats).total >= budget()) { job.log.push(`Monthly budget of $${budget()} reached; owner lookups paused.`); break; }
+        const s = (stats.skiptrace ||= { calls: 0, ok: 0, miss: 0, fail: 0, lastError: '', lastAt: '' });
+        s.calls++; s.lastAt = new Date().toISOString(); n++;
+        try {
+          const r = await lookupOwner(l.address, { fetchFn });
+          await saveOwner(l.address, { ...r, at: new Date().toISOString() });
+          if (r.found) { s.ok++; job.found++; if (job.log.length < 200) job.log.push(`${l.address}: ${r.people[0].name || 'owner'} (${r.people.reduce((k, p) => k + p.phones.length, 0)} phone numbers)`); }
+          else { s.miss++; if (job.log.length < 200) job.log.push(`${l.address}: no owner found`); }
+        } catch (e) { s.fail++; s.lastError = String(e.message || e).slice(0, 300); s.lastErrorAt = s.lastAt; if (job.log.length < 200) job.log.push(`${l.address}: ${s.lastError}`); }
+        job.done++;
+        await store.set(dayKey, { n });
+        if (job.done % 5 === 0) { await store.set(`enrich:stats:${m}`, stats); await save(); }
+      }
     }
     await store.set(`enrich:stats:${m}`, stats);
     job.cost = costOf(stats).total;

@@ -11,7 +11,8 @@
 //      added through CONTACT_API_n_* environment variables)
 //   6. the admin research queue (a person checks it by hand)
 //
-// Rules: businesses only. Private homeowners are never looked up. Nothing is
+// Leads with only a street address (no company) use the property-owner lookup
+// in skiptrace.mjs when SKIPTRACE_API_KEY is set. Nothing is
 // ever made up: every phone and email saved here was read from a document, a
 // company website, a business listing, a licensed API or typed in by the admin.
 //
@@ -62,6 +63,10 @@ export function providers() {
       terms: 'Only switch on after Hunter confirms in writing that you may show its data to your paying customers. Then set HUNTER_TERMS_OK=yes.',
       signup: 'https://hunter.io/users/sign_up' },
   ];
+  list.push({ id: 'skiptrace', name: `Property owner lookup (${skipProvider() === 'batchdata' ? 'BatchData' : skipProvider()}), for street addresses with no company`, kind: 'residential', cost: skipCost(), free: 0,
+    needs: 'SKIPTRACE_API_KEY', configured: skipOn(),
+    terms: `Homeowner numbers: Do Not Call and TCPA-litigator numbers are hidden${showDnc() ? ' (turned off by SKIPTRACE_SHOW_DNC)' : ''}. Calls only, no texts or autodialers. At most ${skipDailyMax()} lookups a day.`,
+    signup: 'https://batchdata.io' });
   for (let n = 1; n <= 5; n++) {
     const url = env(`CONTACT_API_${n}_URL`);
     if (!url) continue;
@@ -93,6 +98,7 @@ export function costOf(stats) {
   }
   return { by, total: Math.round(total * 100) / 100 };
 }
+import { skipOn, skipProvider, skipCost, skipDailyMax, showDnc, addrKey, bestPhone } from './skiptrace.mjs';
 export const budget = () => Number(env('ENRICH_MONTHLY_BUDGET')) || 10;
 
 /* ---------- 3. Google Places ---------- */
@@ -338,16 +344,25 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
 
 /* ---------- applying contacts to leads ---------- */
 export async function loadContacts() {
-  const [recs, manual] = await Promise.all([getAll('contact:'), getAll('leadcontact:')]);
-  return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])) };
+  const [recs, manual, owners] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('owner:')]);
+  return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byOwner: new Map(owners.map((o) => [o.key, o])) };
 }
 // Adds what we know to each lead: lead.contact = { name, company, title, phone, email, website, verified, verifiedAt, source }.
-export function attachContacts(items, { byKey, byLead }, now = Date.now()) {
+export function attachContacts(items, { byKey, byLead, byOwner = new Map() }, now = Date.now()) {
   return items.map((l) => {
     const m = byLead.get(l.id);
     if (m) return { ...l, contact: { company: m.company || companyOf(l)?.name || '', name: m.name || '', title: m.title || '', phone: m.phone || '', email: m.email || '', website: m.website || '', verified: 'Checked by Revantage KC', verifiedAt: m.at, source: 'admin' } };
     const co = companyOf(l);
-    if (!co) return l;
+    if (!co) {
+      // Street address only: the property owner, from the owner lookup.
+      const o = byOwner.get(addrKey(l.address));
+      if (!o || o.removed || !o.found) return l;
+      const { pick, hidden } = bestPhone(o);
+      const name = pick?.name || o.people?.[0]?.name || '';
+      if (!pick && !name) return l;
+      return { ...l, contact: { company: '', name, title: 'Property owner', phone: pick?.number || '', phoneType: pick?.type || '', dnc: !!pick?.dnc, email: '', website: '',
+        residential: true, hiddenNumbers: hidden, verified: `Property owner record (${o.provider === 'batchdata' ? 'BatchData' : o.provider})`, verifiedAt: o.at, source: 'skiptrace' } };
+    }
     const u = usable(byKey.get(companyKey(co.name)), now);
     if (!u) return { ...l, company: co };
     return { ...l, company: { ...co, phone: u.phone, email: u.email, website: u.website }, contact: { company: co.name.replace(/\.$/, ''), name: u.person, title: u.title, phone: u.phone, email: u.email, website: u.website, verified: u.verified, verifiedAt: u.verifiedAt, source: u.phoneSrc || u.emailSrc, listing: u.listing } };
