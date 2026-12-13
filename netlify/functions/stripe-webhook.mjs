@@ -2,7 +2,8 @@
 // The customer record is updated so the admin console knows who to serve.
 import { notifyOwner } from '../lib/notify.mjs';
 import crypto from 'node:crypto';
-import { db, json, normEmail, upsertCustomer, safeEqual, id } from '../lib/core.mjs';
+import { db, json, normEmail, upsertCustomer, safeEqual, id, getAll } from '../lib/core.mjs';
+import { setBillingHold, HOLD_STATUSES } from '../lib/clients.mjs';
 
 export function verify(raw, header, secret, now = Date.now()) {
   const v1 = [];
@@ -20,6 +21,21 @@ export function verify(raw, header, secret, now = Date.now()) {
 // Regular prices, plus the half-price founding-customer prices.
 const AMOUNTS = { 1900: 'leads', 4900: 'starter', 9900: 'professional', 24900: 'enterprise', 950: 'leads', 2450: 'starter', 4950: 'professional', 12450: 'enterprise' };
 const planFor = (cents) => AMOUNTS[cents] || (cents ? `custom-${cents}` : null);
+
+// Stopped paying: pause their lead page and flag them inactive. Paying again lifts it.
+// past_due is left alone: Stripe is still retrying the card.
+async function billingState(email, status, site) {
+  const hold = HOLD_STATUSES.has(status) ? status : ['active', 'trialing'].includes(status) ? null : undefined;
+  if (hold === undefined) return;
+  const cur = await db().get(`cust:${email}`);
+  if (!hold && !cur?.inactive) return;
+  const page = await setBillingHold(email, hold);
+  const label = { canceled: 'canceled', unpaid: 'unpaid', paused: 'paused', incomplete_expired: 'never completed payment' }[hold];
+  await upsertCustomer(email, hold ? { inactive: true, inactiveReason: hold, inactiveAt: new Date().toISOString(), event: `Inactive: subscription ${label}${page ? '. Lead page paused' : ''}` }
+    : { inactive: false, inactiveReason: null, inactiveAt: null, event: `Active again${page ? '. Lead page back on' : ''}` });
+  if (hold) await notifyOwner(`Customer inactive (${label}): ${cur?.profile?.business_name || email}`, [['Email', email], ['Stripe status', hold], ['Lead page', page ? `Paused: ${site}/c/${page.slug}/ now shows "currently unavailable"` : 'None']], `${site}/admin/#customer:${encodeURIComponent(email)}`).catch(() => {});
+}
+const SUB_EVENTS = new Set(['customer.subscription.updated', 'customer.subscription.deleted', 'customer.subscription.paused', 'customer.subscription.resumed']);
 
 export default async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
@@ -42,23 +58,27 @@ export default async (req) => {
         event: `Subscribed to ${plan} through Stripe`,
       });
       if (o.subscription) await store.set(`stripe-sub:${o.subscription}`, { email });
+      await billingState(email, 'active', (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''));
       const sid = id();
       await store.set(`sub:${sid}`, { id: sid, kind: 'payment', label: 'New subscription', created: new Date().toISOString(), status: 'new', email, fields: { plan, amount: (o.amount_total || 0) / 100 } });
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
       const dollars = (o.amount_total || 0) / 100;
       await notifyOwner(`New paying customer: ${plan || 'unknown'} plan, $${dollars} a month`, [['Email', email], ['Name', o.customer_details?.name], ['Plan', plan], ['Amount', `$${dollars} per month`]], `${site}/admin/#customer:${encodeURIComponent(email)}`);
     }
-  } else if (event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted') {
-    const link = await store.get(`stripe-sub:${o.id}`);
+  } else if (SUB_EVENTS.has(event.type)) {
+    // Find the customer by subscription, or by their Stripe customer id.
+    let link = await store.get(`stripe-sub:${o.id}`);
+    if (!link?.email && o.customer) { const c = (await getAll('cust:')).find((x) => x.stripeCustomer === o.customer); if (c) link = { email: c.email }; }
     if (link?.email) {
       const item = o.items?.data?.[0] || {};
       const end = o.current_period_end || item.current_period_end;
-      const status = event.type === 'customer.subscription.deleted' ? 'canceled' : o.status;
+      const status = event.type === 'customer.subscription.deleted' ? 'canceled' : event.type === 'customer.subscription.paused' ? 'paused' : o.status;
       await upsertCustomer(link.email, {
         status, ...(planFor(item.price?.unit_amount) ? { plan: planFor(item.price.unit_amount) } : {}),
         cancelAtPeriodEnd: !!o.cancel_at_period_end, periodEnd: end ? new Date(end * 1000).toISOString() : null,
         event: status === 'canceled' ? 'Subscription ended' : o.cancel_at_period_end ? 'Cancellation scheduled for end of period' : `Subscription ${status}`,
       });
+      await billingState(link.email, status, (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''));
     }
   }
   await store.set(`stripe-event:${event.id}`, { at: new Date().toISOString(), type: event.type });

@@ -59,6 +59,7 @@ export async function saveClient(f) {
     customerEmail: f.customerEmail !== undefined ? normEmail(f.customerEmail) : (cur?.customerEmail || ''),
     key: cur?.key || crypto.randomBytes(18).toString('base64url'),
     created: cur?.created || new Date().toISOString(), updated: new Date().toISOString(),
+    ...(cur?.billingHold ? { billingHold: cur.billingHold } : {}), // only Stripe lifts a billing hold
   };
   if (!c.city) throw new Error('Enter the target city for their lead page');
   if (!c.niche) throw new Error('Enter the niche for their lead page (for example roofing)');
@@ -68,6 +69,25 @@ export async function saveClient(f) {
 }
 
 // Everything the admin needs to show one lead page.
+// Billing: when Stripe says a customer stopped paying (canceled, paused or unpaid),
+// their lead page stops taking and delivering leads until they pay again.
+// Kept apart from the admin's own on/off switch (active), so paying again
+// only lifts the billing hold and never turns on a page the admin paused.
+export const HOLD_STATUSES = new Set(['canceled', 'unpaid', 'paused', 'incomplete_expired']);
+export async function setBillingHold(email, reason) {
+  const store = db();
+  const cust = await store.get(`cust:${email}`);
+  const cl = cust?.clientSlug ? await getClient(cust.clientSlug) : null;
+  if (!cl) return null;
+  if (reason) cl.billingHold = { reason, at: new Date().toISOString() }; else delete cl.billingHold;
+  await store.set(`client:${cl.slug}`, cl);
+  return cl;
+}
+export function renderUnavailable(c) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Currently unavailable</title><link rel="stylesheet" href="/app.css"></head>
+<body><main id="main" class="section"><div class="mid panel" style="max-width:520px;margin:40px auto;text-align:center"><h1>This page is currently unavailable</h1><p>${esc(c.name)} is not taking requests through this page right now.</p><p>Need this kind of work done? We can connect you with other local contractors.</p><p><a class="btn btn-primary" href="/get-quotes.html">Get free quotes</a></p></div></main></body></html>`;
+}
+
 export async function leadPageInfo(c, site) {
   if (!c) return null;
   return { client: c, stats: await statsFor(c.slug), leads: await leadsFor(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site };

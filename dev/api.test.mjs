@@ -1223,3 +1223,43 @@ test('permit leads keep the project value on record', async () => {
   const op = opLeads([{ attributes: { CaseNumber: 'C1', PermitType: 'Commercial Building', WorkClass: 'New', MainAddressLine1: '1 Main', MainAddressLine2: 'Overland Park, KS', Valuation: 1250000, IssueDate: Date.now() } }]);
   assert.equal(op[0].value, 1250000);
 });
+
+test('Stripe: canceled, paused or unpaid pauses the lead page and flags the customer inactive; paying again restores it', async () => {
+  const cl = await import('../netlify/lib/clients.mjs');
+  const page = (await import('../netlify/functions/client-page.mjs')).default;
+  const capture = (await import('../netlify/functions/client-lead.mjs')).default;
+  const email = 'hold@example.com';
+  const c = await cl.saveClient({ name: 'Hold Roofing', city: 'Olathe', state: 'KS', niche: 'Roofing', isNew: true, customerEmail: email });
+  await db().set(`cust:${email}`, { email, plan: 'professional', status: 'active', stripeCustomer: 'cus_hold', clientSlug: c.slug, profile: { business_name: 'Hold Roofing' }, history: [] });
+  await db().set('stripe-sub:sub_hold', { email });
+  const sub = (n, type, status) => webhook(signed({ id: `evt_hold_${n}`, type, data: { object: { id: 'sub_hold', customer: 'cus_hold', status, items: { data: [{ price: { unit_amount: 9900 } }] } } } }));
+  const lead = () => capture(new Request('https://x.test/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: c.slug, name: 'Test Person', phone: '913-204-5511', message: 'Need a roof' }) }));
+  const leadsSaved = async () => (await db().keys(`clientlead:${c.slug}:`)).length;
+
+  for (const [n, type, status] of [[1, 'customer.subscription.deleted', 'canceled'], [3, 'customer.subscription.paused', 'paused'], [5, 'customer.subscription.updated', 'unpaid']]) {
+    await sub(n, type, status);
+    const cust = await db().get(`cust:${email}`);
+    assert.equal(cust.inactive, true, type); assert.equal(cust.inactiveReason, status);
+    assert.equal((await cl.getClient(c.slug)).billingHold.reason, status);
+    const r = await page(new Request(`https://x.test/c/${c.slug}/`));
+    assert.equal(r.status, 503); assert.match(await r.text(), /currently unavailable/);
+    const before = await leadsSaved();
+    assert.equal((await lead()).status, 503);
+    assert.equal(await leadsSaved(), before, 'no lead saved or delivered');
+    // admin edits do not lift the hold
+    await cl.saveClient({ slug: c.slug, name: 'Hold Roofing', city: 'Olathe', state: 'KS', niche: 'Roofing', active: true });
+    assert.ok((await cl.getClient(c.slug)).billingHold);
+    // paying again restores it
+    await sub(n + 1, 'customer.subscription.updated', 'active');
+    assert.equal((await db().get(`cust:${email}`)).inactive, false);
+    assert.equal((await cl.getClient(c.slug)).billingHold, undefined);
+    assert.equal((await page(new Request(`https://x.test/c/${c.slug}/`))).status, 200);
+  }
+  // past_due (Stripe still retrying) leaves the page on
+  await sub(9, 'customer.subscription.updated', 'past_due');
+  assert.equal((await cl.getClient(c.slug)).billingHold, undefined);
+  // found by Stripe customer id when the subscription link is missing
+  await db().del('stripe-sub:sub_hold');
+  await sub(10, 'customer.subscription.deleted', 'canceled');
+  assert.equal((await db().get(`cust:${email}`)).inactive, true);
+});

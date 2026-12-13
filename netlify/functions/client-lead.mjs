@@ -13,6 +13,8 @@ export default async (req) => {
   try { input = isJson ? await req.json() : Object.fromEntries(await req.formData()); } catch { return json({ error: 'Could not read the request' }, 400); }
   const c = await getClient(String(input.client_id || ''));
   if (!c || !c.active) return json({ error: 'Unknown client_id' }, 404);
+  // Billing hold: nothing is saved, emailed or sent to their CRM.
+  if (c.billingHold) return isJson ? json({ error: 'This page is not taking requests right now.' }, 503) : redirect(`/c/${c.slug}/`);
   const back = (ok) => isJson ? json(ok) : redirect(`/c/${c.slug}/thanks`);
   // Spam traps: the hidden field is filled in, or the form was sent within 3 seconds of loading.
   const ts = Number(input.timestamp);

@@ -217,7 +217,7 @@ export default async (req) => {
       const rows = [];
       for (const c of custs.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''))) {
         const cl = c.clientSlug && bySlug.get(c.clientSlug);
-        rows.push({ ...c, due: dueInfo(c), leadPage: cl ? { slug: cl.slug, active: cl.active, hidden: cl.hidden, leads: (await statsFor(cl.slug)).leads } : null });
+        rows.push({ ...c, due: dueInfo(c), leadPage: cl ? { slug: cl.slug, active: cl.active, hidden: cl.hidden, billingHold: cl.billingHold || null, leads: (await statsFor(cl.slug)).leads } : null });
       }
       // Lead pages made before Customers and Clients were merged.
       const unlinked = clients.filter((cl) => !linked.has(cl.slug)).map((cl) => ({ slug: cl.slug, name: cl.name, niche: cl.niche, city: cl.city, active: cl.active, hidden: cl.hidden }));
