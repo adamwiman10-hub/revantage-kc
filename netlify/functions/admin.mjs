@@ -17,6 +17,7 @@ import { runFollowUps, autoFollowOn } from '../lib/followups.mjs';
 import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib/prospects.mjs';
 import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
 import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite } from '../lib/enrich.mjs';
+import { createPartner, photoUrl } from '../lib/intake.mjs';
 import { companiesToCheck, TASKS as ENRICH_TASKS } from '../lib/enrichjob.mjs';
 import { companyOf } from '../lib/reach.mjs';
 import { recordSent, backfill, toCheck, saveAward, recentAwards, subLeadsFor, introToWinner, lookupSamAward } from '../lib/awards.mjs';
@@ -140,6 +141,18 @@ export default async (req) => {
       if (!/^[\w.:-]{1,120}$/.test(String(b.id || ''))) return json({ error: 'Missing lead' }, 400);
       await store.set(`leadcontact:${b.id}`, { leadId: b.id, company: clean(b.company), name: clean(b.name), title: clean(b.title), phone, email, website, at });
       return json({ ok: true });
+    }
+    /* ---- lead partners (inbound API keys) ---- */
+    if (route === 'partners' && m === 'GET') {
+      const rows = (await getAll('partner:')).map(({ keyHash, ...p }) => p).sort((a, z) => z.created.localeCompare(a.created));
+      return json({ rows, endpoint: `${(process.env.SITE_URL || url.origin).replace(/\/$/, '')}/api/partner/leads` });
+    }
+    if (route === 'partners' && m === 'POST') {
+      const b = await body(req);
+      if (b.id) { const p = await store.get(`partner:${b.id}`); if (!p) return json({ error: 'Not found' }, 404); p.active = !!b.active; await store.set(`partner:${b.id}`, p); return json({ ok: true }); }
+      if (!String(b.name || '').trim()) return json({ error: 'Give the partner a name.' }, 400);
+      const { partner, key } = await createPartner(b.name);
+      return json({ ok: true, id: partner.id, key }); // shown once, never stored in plain text
     }
     if (route === 'enrichment/skip' && m === 'POST') {
       const b = await body(req);
@@ -314,7 +327,7 @@ export default async (req) => {
       const [pub, subs, marks, custs] = await Promise.all([store.get('leads:public'), getAll('sub:'), getAll('leadmark:'), getAll('cust:')]);
       return json({
         public: pub || { items: [], sources: {}, fetchedAt: null },
-        quotes: subs.filter((s) => s.kind === 'quote-request').sort((a, b) => b.created.localeCompare(a.created)),
+        quotes: subs.filter((s) => s.kind === 'quote-request').sort((a, b) => b.created.localeCompare(a.created)).map((q) => ({ ...q, photoLinks: (q.photos || []).map((k) => photoUrl((process.env.SITE_URL || url.origin).replace(/\/$/, ''), k)) })),
         marks: Object.fromEntries(marks.map((x) => [x.id, x])),
         customers: custs.map((c) => ({ email: c.email, name: c.profile?.business_name || c.email, industry: c.profile?.industry || '', services: c.profile?.services || '', status: c.status || '' })),
       });

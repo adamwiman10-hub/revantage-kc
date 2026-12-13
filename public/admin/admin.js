@@ -600,7 +600,9 @@ async function leads(pick) {
   <section class="panel"><h2>Quote requests (${qs.length})</h2>
   ${qs.length ? `<ul class="list">${qs.map((q) => { const f = q.fields; const who = fits(quoteTrades(q)); return `<li class="${mk(q.id) ? 'done' : ''}">
     <h3>${esc(TRADE[f.trade] || f.trade)}: ${esc(f.address)}</h3>
-    <p class="meta">${esc(fmt(q.created, true))} · ${esc(f.name)} · <a href="tel:${esc(f.phone)}">${esc(f.phone)}</a> · <a href="mailto:${esc(f.email)}">${esc(f.email)}</a></p>
+    <p class="meta">${esc(fmt(q.created, true))} · ${esc(f.name)} · <a href="tel:${esc(f.phone)}">${esc(f.phone)}</a>${f.email ? ` · <a href="mailto:${esc(f.email)}">${esc(f.email)}</a>` : ''}${q.source && q.source !== 'Website' ? ` · <span class="chip chip-info">${esc(q.source)}</span>` : ''}${q.status === 'unverified' ? ' · <span class="chip chip-warn">Phone not confirmed yet</span>' : ''}</p>
+    ${f.budget || f.start_date || f.contact_method || q.photoLinks?.length ? `<p class="small">${[f.budget && `Budget: ${esc({ u1k: 'Under $1,000', '1to5k': '$1,000–$5,000', '5to15k': '$5,000–$15,000', '15to50k': '$15,000–$50,000', o50k: 'Over $50,000', unsure: 'Not sure' }[f.budget] || f.budget)}`, f.start_date && `Start: ${esc(f.start_date)}`, f.contact_method && `Prefers: ${esc(f.contact_method)}`].filter(Boolean).join(' · ')}${(q.photoLinks || []).map((u, i) => ` · <a href="${esc(u)}" target="_blank" rel="noopener">Photo ${i + 1}</a>`).join('')}</p>` : ''}
+    ${q.consent ? `<p class="small muted">Consent: “${esc(q.consent.text)}” ${esc(fmt(q.consent.at, true))}${q.consent.ip ? ` · IP ${esc(q.consent.ip)}` : ''}</p>` : ''}
     <p>${esc(f.details)}</p>
     <p class="small muted">For ${esc({ home: 'their home', business: 'their business', property: 'a property they manage' }[f.who] || f.who || '—')} · ${esc({ soon: 'as soon as possible', month: 'within a month', later: 'next few months', pricing: 'just getting prices' }[f.timeline] || f.timeline || '')}</p>
     <p class="small">${who.length ? `Customers who fit: ${who.map((c) => `<a href="#customer:${encodeURIComponent(c.email)}">${esc(c.name)}</a>`).join(', ')}` : '<span class="muted">No customer in this trade yet. Good reason to sign one up.</span>'}</p>
@@ -736,6 +738,33 @@ async function enrichment() {
     f.querySelector('[data-skip]').addEventListener('click', async () => { try { await api('enrichment/skip', { method: 'POST', body: { kind, id } }); f.closest('li').remove(); } catch (err) { toast(err.message, true); } });
   });
   if (job?.running) enrichPoll = setTimeout(() => { if (location.hash === '#enrichment') enrichment(); }, 5000);
+  partnersPanel();
+}
+async function partnersPanel() {
+  const d = await api('partners');
+  const box = document.createElement('section'); box.className = 'panel'; box.id = 'partners';
+  box.innerHTML = `<h2>Lead partners (inbound API)</h2>
+    <p class="hint">Approved lead companies can send homeowner quote requests straight in. Each partner gets its own key. Every lead must include the person's consent (the exact words they agreed to and when), a lead id from the partner, and a 10-digit phone. Repeats are refused. Leads go to up to 3 matching customers, like your own form.</p>
+    <details class="small"><summary>How partners send leads</summary><pre style="white-space:pre-wrap;font-size:12px">POST ${esc(d.endpoint)}
+Authorization: Bearer THEIR_KEY
+Content-Type: application/json
+
+{ "lead_id": "abc123", "name": "Pat Example", "phone": "816-000-0000", "email": "pat@example.com",
+  "city": "Olathe", "zip": "66061", "category": "fence", "description": "Replace 60 ft of wood fence",
+  "budget": "1to5k", "start_date": "2027-03-01", "contact_method": "call",
+  "consent": { "given": true, "text": "the exact words the person agreed to", "at": "2027-01-05T15:04:00Z", "ip": "...", "url": "page where they agreed" } }
+
+Answers: 201 {id, sent_to} · 200 {duplicate: true} · 401 wrong key · 422 {error}</pre></details>
+    <form class="row" id="pt-new" style="margin:10px 0"><input name="name" placeholder="Partner name" maxlength="100" style="max-width:260px" required><button class="btn btn-secondary">Create key</button></form>
+    <div id="pt-key"></div>
+    ${d.rows.length ? `<table><thead><tr><th>Partner</th><th>Key ends</th><th>Leads sent in</th><th>Status</th><th></th></tr></thead><tbody>${d.rows.map((p) => `<tr><td>${esc(p.name)}<br><span class="small muted">since ${esc(fmt(p.created))}</span></td><td><code>…${esc(p.keyHint)}</code></td><td>${esc(p.count || 0)}${p.lastAt ? ` · last ${esc(ago(p.lastAt))}` : ''}</td><td>${p.active ? '<span class="chip chip-good">On</span>' : '<span class="chip chip-neutral">Off</span>'}</td><td><button class="btn btn-secondary btn-sm" data-pt="${esc(p.id)}" data-on="${p.active ? '0' : '1'}">${p.active ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted small">No partners yet.</p>'}`;
+  main.appendChild(box);
+  box.querySelector('#pt-new').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { const r = await api('partners', { method: 'POST', body: { name: e.target.name.value } }); box.querySelector('#pt-key').innerHTML = `<div class="flash">Key for ${esc(e.target.name.value)} (copy it now, it is shown only once): <code style="user-select:all">${esc(r.key)}</code></div>`; e.target.reset(); }
+    catch (err) { toast(err.message, true); }
+  });
+  box.querySelectorAll('[data-pt]').forEach((b) => b.addEventListener('click', async () => { try { await api('partners', { method: 'POST', body: { id: b.dataset.pt, active: b.dataset.on === '1' } }); box.remove(); partnersPanel(); } catch (err) { toast(err.message, true); } }));
 }
 
 /* ---------- weekly jobs email and lead alerts ---------- */

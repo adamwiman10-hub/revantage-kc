@@ -16,6 +16,9 @@ const routes = {
   '/api/jobs': (await import('../netlify/functions/jobs.mjs')).default,
   '/api/unsubscribe': (await import('../netlify/functions/unsubscribe.mjs')).default,
   '/api/stripe-webhook': (await import('../netlify/functions/stripe-webhook.mjs')).default,
+  '/api/photo': (await import('../netlify/functions/photo.mjs')).default,
+  '/api/verify-phone': (await import('../netlify/functions/verify-phone.mjs')).default,
+  '/api/partner/leads': (await import('../netlify/functions/partner.mjs')).default,
   '/.netlify/functions/enrich-background': (await import('../netlify/functions/enrich-background.mjs')).default,
 };
 const admin = (await import('../netlify/functions/admin.mjs')).default;

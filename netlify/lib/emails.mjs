@@ -2,6 +2,7 @@
 // week" list and the private lead alerts for paying customers. Every message
 // carries a one-click unsubscribe link and, when MAILING_ADDRESS is set, the
 // business postal address (US CAN-SPAM rules ask for both in marketing email).
+import { photoUrl } from './intake.mjs';
 import crypto from 'node:crypto';
 import { esc } from './core.mjs';
 import { INDUSTRY_LABELS } from './match.mjs';
@@ -119,14 +120,19 @@ export function buildQuoteLead({ customer, quote, tradeLabel = '' }) {
   const biz = customer.profile?.business_name || 'your business';
   const first = String(f.name || '').trim().split(/\s+/)[0] || 'them';
   const telNum = String(f.phone || '').replace(/[^\d+]/g, '');
-  const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Needs', tradeLabel || f.trade], ['Job', f.details], ['Where', f.address], ['For', WHO[f.who] || f.who], ['When', WHEN[f.timeline] || f.timeline]].filter(([, v]) => v);
+  const site = (process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, '');
+  const BUDGET = { u1k: 'Under $1,000', '1to5k': '$1,000 to $5,000', '5to15k': '$5,000 to $15,000', '15to50k': '$15,000 to $50,000', o50k: 'Over $50,000', unsure: 'Not sure yet' };
+  const start = f.start_date ? new Date(`${f.start_date}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '';
+  const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Best way to reach', { call: 'Phone call', text: 'Text message', email: 'Email' }[f.contact_method]], ['Needs', tradeLabel || f.trade], ['Job', f.details], ['Where', f.address], ['Budget', BUDGET[f.budget]], ['Start', start], ['For', WHO[f.who] || f.who], ['When', WHEN[f.timeline] || f.timeline], ['Source', quote.source && quote.source !== 'Website' ? quote.source : '']].filter(([, v]) => v);
+  const photos = (quote.photos || []).map((k) => photoUrl(site, k));
   const subject = `New customer for ${biz}: ${tradeLabel || 'quote request'} in ${f.address || 'the KC area'}`.slice(0, 150);
   const html = shell(`Someone wants a quote`, `${telNum ? `<p style="margin:0 0 4px;font-size:26px;font-weight:800"><a href="tel:${esc(telNum.length === 10 ? '+1' + telNum : telNum)}" style="color:${C.accent};text-decoration:none">&#128222; ${esc(f.phone)}</a></p>` : ''}${f.email ? `<p style="margin:0 0 12px;font-size:15px"><a href="mailto:${esc(f.email)}" style="color:${C.accent}">${esc(f.email)}</a></p>` : ''}<p style="margin:0 0 10px;line-height:1.5">This person asked on our website for quotes from local contractors and agreed to be contacted. Call them soon: most people hire whoever gets back first.</p>
 <div style="border:2px solid #16a34a;border-radius:10px;padding:12px 14px">
 <table cellpadding="0" cellspacing="0" style="font-size:15px;border-collapse:collapse;width:100%">${rows.map(([k, v]) => `<tr><td style="padding:6px 12px 6px 0;color:${C.muted};vertical-align:top;width:90px">${esc(k)}</td><td style="padding:6px 0">${k === 'Phone' ? `<a href="tel:${esc(telNum)}" style="color:${C.accent};font-weight:bold">${esc(v)}</a>` : k === 'Email' ? `<a href="mailto:${esc(v)}" style="color:${C.accent}">${esc(v)}</a>` : esc(v)}</td></tr>`).join('')}</table>
 <p style="margin:12px 0 0">${telNum ? `<a href="tel:${esc(telNum)}" style="display:inline-block;margin:0 6px 6px 0;padding:9px 14px;border-radius:8px;background:${C.accent};color:#ffffff;text-decoration:none;font-weight:bold">Call ${esc(first)}</a>` : ''}${f.email ? `<a href="mailto:${esc(f.email)}" style="display:inline-block;margin:0 6px 6px 0;padding:9px 14px;border-radius:8px;border:1px solid ${C.accent};color:${C.accent};text-decoration:none;font-weight:bold">Email ${esc(first)}</a>` : ''}</p></div>
+${photos.length ? `<p style="margin:12px 0 0;font-size:14px"><strong>Photos of the job:</strong> ${photos.map((u, i) => `<a href="${esc(u)}" style="color:${C.accent}">Photo ${i + 1}</a>`).join(' · ')}</p>` : ''}
 <p style="margin:14px 0 0;font-size:14px">Let me know how it goes. – ${esc(process.env.SENDER_NAME || 'Adam')}, Revantage KC</p>`, '');
-  const text = [`Someone wants a quote`, ...(f.phone ? [`CALL: ${f.phone}`] : []), ...(f.email ? [`EMAIL: ${f.email}`] : []), '', 'This person asked on our website for quotes from local contractors and agreed to be contacted. Call them soon.', '', ...rows.map(([k, v]) => `${k}: ${v}`), '', `– ${process.env.SENDER_NAME || 'Adam'}, Revantage KC`].join('\n');
+  const text = [`Someone wants a quote`, ...(f.phone ? [`CALL: ${f.phone}`] : []), ...(f.email ? [`EMAIL: ${f.email}`] : []), '', 'This person asked on our website for quotes from local contractors and agreed to be contacted. Call them soon.', '', ...rows.map(([k, v]) => `${k}: ${v}`), ...photos.map((u, i) => `Photo ${i + 1}: ${u}`), '', `– ${process.env.SENDER_NAME || 'Adam'}, Revantage KC`].join('\n');
   return { subject, html, text };
 }
 

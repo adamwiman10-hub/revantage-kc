@@ -337,7 +337,7 @@ test('turns KCMO permits and 311 reports into trade leads', () => {
   assert.equal(i[0].address, '3240 Broadway Blvd, Kansas City, MO 64111'); assert.deepEqual(i[0].trades, ['hvac']);
 });
 test('quote requests are saved without creating a customer, and leads can be marked sent', async () => {
-  const QR = { 'form-name': 'quote-request', trade: 'concrete', details: 'Replace cracked driveway', who: 'home', timeline: 'month', address: 'Raytown, MO', name: 'Pat Lee', phone: '816-555-0100', email: 'pat@example.com', consent: '1' };
+  const QR = { 'form-name': 'quote-request', trade: 'concrete', details: 'Replace cracked driveway', who: 'home', timeline: 'month', address: 'Raytown, MO', name: 'Pat Lee', phone: '816-204-0100', email: 'pat@example.com', consent: '1' };
   const missing = await submit(form({ ...QR, consent: '' }));
   assert.equal(missing.status, 422); assert.match(await missing.text(), /Permission to share/);
   const r = await submit(form(QR));
@@ -1159,4 +1159,43 @@ test('homeowner quote requests go to up to 3 paying customers in that trade, nea
   assert.equal(r.status, 200);
   assert.equal((await db().get('quotelead:near@x.com:q-route-1')).status, 'called');
   for (const c of list) await db().del(`cust:${c.email}`);
+});
+
+test('quote intake: phone required, duplicates stopped, consent recorded, photos private; partner API keys', async () => {
+  const intake = await import('../netlify/lib/intake.mjs');
+  const partner = (await import('../netlify/functions/partner.mjs')).default;
+  const photo = (await import('../netlify/functions/photo.mjs')).default;
+  const base = { 'form-name': 'quote-request', name: 'Robin Field', phone: '(913) 204-8800', email: 'robin@example.com', city: 'Lenexa', zip: '66215', trade: 'fence', details: 'Replace 60 ft of wood fence', budget: '1to5k', start_date: '2027-03-01', contact_method: 'text', consent: '1' };
+  const bad = await submit(form({ ...base, phone: '12345' }));
+  assert.equal(bad.status, 422); assert.match(await bad.text(), /10-digit phone/);
+  const fd = new FormData(); for (const [k, v] of Object.entries(base)) fd.append(k, v);
+  fd.append('photos', new File([new Uint8Array([255, 216, 255, 0, 1, 2])], 'fence.jpg', { type: 'image/jpeg' }));
+  const r = await submit(new Request('https://x.test/api/submit', { method: 'POST', body: fd, headers: { 'x-nf-client-connection-ip': '203.0.113.9', 'user-agent': 'TestBrowser' } }));
+  assert.equal(r.headers.get('location'), '/quote-thanks.html');
+  const sub = (await (await import('../netlify/lib/core.mjs')).getAll('sub:')).find((s) => s.fields?.name === 'Robin Field');
+  assert.equal(sub.fields.phone, '(913) 204-8800'); assert.equal(sub.fields.address, 'Lenexa 66215');
+  assert.equal(sub.consent.ip, '203.0.113.9'); assert.match(sub.consent.text, /up to 3 local contractors/);
+  assert.equal(sub.photos.length, 1);
+  // photo link only works when signed
+  const url = new URL(intake.photoUrl('https://x.test', sub.photos[0]));
+  assert.equal((await photo(new Request(url))).status, 200);
+  assert.equal((await photo(new Request(`https://x.test/api/photo?k=${sub.photos[0]}&s=wrong`))).status, 404);
+  // same phone, same work, same week: not sent again
+  const again = await submit(form(base));
+  assert.equal(again.headers.get('location'), '/quote-thanks.html?again=1');
+  // bots that submit instantly are dropped quietly
+  const fast = await submit(form({ ...base, phone: '913-204-8801', ts: String(Date.now()) }));
+  assert.equal(fast.headers.get('location'), '/quote-thanks.html');
+  // partner API
+  const { key } = await intake.createPartner('Test Lead Co');
+  const send = (body, k = key) => partner(new Request('https://x.test/api/partner/leads', { method: 'POST', headers: { authorization: `Bearer ${k}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+  const lead = { lead_id: 'tl-1', name: 'Casey Home', phone: '816-204-3311', city: 'Independence', zip: '64055', category: 'Roofing', description: 'Hail damage, need a roof inspection', consent: { given: true, text: 'I agree to be contacted by up to 3 roofers about my project.', at: '2026-12-10T15:00:00Z', ip: '198.51.100.4' } };
+  assert.equal((await send(lead, 'rkcp_wrongwrongwrongwrongwrong')).status, 401);
+  assert.equal((await send({ ...lead, consent: { given: false } })).status, 422);
+  const ok = await send(lead);
+  assert.equal(ok.status, 201);
+  const dup = await send(lead);
+  assert.equal(dup.status, 200); assert.equal((await dup.json()).duplicate, true);
+  const saved = (await (await import('../netlify/lib/core.mjs')).getAll('sub:')).find((s) => s.partnerLeadId === 'tl-1');
+  assert.equal(saved.fields.trade, 'roofing'); assert.equal(saved.source, 'Partner: Test Lead Co'); assert.equal(saved.consent.ip, '198.51.100.4');
 });

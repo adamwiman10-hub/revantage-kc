@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Get free quotes from KC contractors | Revantage KC</title>
+<title>Get free quotes from trusted Kansas City contractors | Revantage KC</title>
 <meta name="description" content="Tell us what you need done in the Kansas City area and we will connect you with a local contractor who does that work. Free, no obligation.">
 <meta name="theme-color" content="#0f172a">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -24,23 +24,52 @@
   </div>
 </header>
 <main id="main">
-<section class="band"><div class="wrap"><h1>Get free quotes from trusted KC contractors</h1><p>Tell us what you need done. We will pass your request to a local contractor who does that kind of work, and they will contact you with a quote. Free, with no obligation.</p></div></section>
+<section class="band"><div class="wrap"><h1>GET FREE QUOTES FROM TRUSTED KANSAS CITY CONTRACTORS</h1><p>Tell us about your project. We send it to up to 3 local contractors who do that kind of work, and they contact you with a quote. Free, with no obligation. Kansas and Missouri sides of the metro.</p></div></section>
 <section class="section"><div class="wrap detail">
-<form class="form" name="quote-request" method="POST" action="/api/submit">
-<input type="hidden" name="form-name" value="quote-request"><div class="hp" aria-hidden="true"><label>Leave this empty<input type="text" name="company_fax" tabindex="-1" autocomplete="off"></label></div>
-<div class="field"><label for="q-trade">What do you need done?</label><select id="q-trade" name="trade" required><option value="">Choose one</option><option value="concrete">Concrete, asphalt or paving</option><option value="construction">Remodel, repair or building work</option><option value="roofing">Roofing</option><option value="electrical">Electrical</option><option value="hvac">Plumbing, heating or cooling</option><option value="excavation">Excavation, grading or utility lines</option><option value="masonry">Masonry or brick</option><option value="landscaping">Landscaping, mowing or snow removal</option><option value="fence">Fencing or gates</option><option value="cleaning">Cleaning or janitorial</option><option value="pest">Pest control</option><option value="it">Computers, network or IT</option><option value="security">Security</option><option value="waste">Trash hauling or dumpster</option><option value="other">Something else</option></select></div>
-<div class="field"><label for="q-details">Describe the job</label><textarea id="q-details" name="details" required maxlength="4000" rows="5" placeholder="Example: Replace a 40 foot section of chain link fence behind our shop."></textarea></div>
+<form class="form" name="quote-request" method="POST" action="/api/submit" enctype="multipart/form-data" id="qform">
+<input type="hidden" name="form-name" value="quote-request"><input type="hidden" name="ts" id="q-ts"><div class="hp" aria-hidden="true"><label>Leave this empty<input type="text" name="company_fax" tabindex="-1" autocomplete="off"></label></div>
+<div class="grid-2"><div class="field"><label for="q-name">Full name</label><input id="q-name" name="name" required maxlength="100" type="text" autocomplete="name"></div>
+<div class="field"><label for="q-phone">Phone number (required)</label><input id="q-phone" name="phone" required maxlength="30" type="tel" autocomplete="tel" inputmode="tel" pattern="[^0-9]*([0-9][^0-9]*){10,11}" title="A 10-digit phone number" placeholder="(816) 000-0000"></div></div>
+<div class="field"><label for="q-email">Email address</label><input id="q-email" name="email" required maxlength="254" type="email" autocomplete="email"></div>
+<div class="grid-2"><div class="field"><label for="q-city">City</label><input id="q-city" name="city" required maxlength="80" type="text" autocomplete="address-level2" placeholder="Overland Park"></div>
+<div class="field"><label for="q-zip">ZIP code</label><input id="q-zip" name="zip" required maxlength="5" type="text" inputmode="numeric" pattern="[0-9]{5}" autocomplete="postal-code" placeholder="66212"></div></div>
+<div class="field"><label for="q-trade">Project category</label><select id="q-trade" name="trade" required><option value="">Choose one</option><option value="concrete">Concrete, asphalt or paving</option><option value="construction">Remodel, repair or building work</option><option value="roofing">Roofing</option><option value="electrical">Electrical</option><option value="hvac">Plumbing, heating or cooling</option><option value="excavation">Excavation, grading or utility lines</option><option value="masonry">Masonry or brick</option><option value="landscaping">Landscaping, mowing or snow removal</option><option value="fence">Fencing or gates</option><option value="cleaning">Cleaning or janitorial</option><option value="pest">Pest control</option><option value="it">Computers, network or IT</option><option value="security">Security</option><option value="waste">Trash hauling or dumpster</option><option value="other">Something else</option></select></div>
+<div class="field"><label for="q-details">Project description</label><textarea id="q-details" name="details" required maxlength="4000" rows="5" placeholder="Example: Replace a 40 foot section of wood fence in the backyard, about 6 feet tall."></textarea></div>
+<div class="grid-2"><div class="field"><label for="q-budget">Estimated budget</label><select id="q-budget" name="budget"><option value="unsure">Not sure yet</option><option value="u1k">Under $1,000</option><option value="1to5k">$1,000 to $5,000</option><option value="5to15k">$5,000 to $15,000</option><option value="15to50k">$15,000 to $50,000</option><option value="o50k">Over $50,000</option></select></div>
+<div class="field"><label for="q-start">Desired start date</label><input id="q-start" name="start_date" type="date"></div></div>
 <div class="grid-2"><div class="field"><label for="q-who">This is for</label><select id="q-who" name="who"><option value="home">My home</option><option value="business">My business</option><option value="property">A property I manage</option></select></div>
-<div class="field"><label for="q-when">When do you need it?</label><select id="q-when" name="timeline"><option value="soon">As soon as possible</option><option value="month">Within a month</option><option value="later">In the next few months</option><option value="pricing">Just getting prices</option></select></div></div>
-<div class="field"><label for="q-addr">Job address or city</label><input id="q-addr" name="address" required maxlength="200" type="text" autocomplete="street-address" placeholder="Street address, or just the city"></div>
-<div class="grid-2"><div class="field"><label for="q-name">Your name</label><input id="q-name" name="name" required maxlength="100" type="text" autocomplete="name"></div>
-<div class="field"><label for="q-phone">Phone</label><input id="q-phone" name="phone" required maxlength="30" type="tel" autocomplete="tel"></div></div>
-<div class="field"><label for="q-email">Email</label><input id="q-email" name="email" required maxlength="254" type="email" autocomplete="email"></div>
-<label class="check"><input type="checkbox" name="consent" value="1" required><span>I agree that Revantage KC may share this request with up to 3 local contractors who do this work, so they can call or email me about a quote.</span></label>
-<button class="btn btn-primary" type="submit">Get my free quote</button>
-<p class="hint">Revantage KC connects you with independent local contractors. We do not do the work ourselves, and the contractor you choose is responsible for the job. See our <a href="privacy.html">privacy policy</a>.</p>
+<div class="field"><label for="q-how">Preferred contact method</label><select id="q-how" name="contact_method"><option value="call">Phone call</option><option value="text">Text message</option><option value="email">Email</option></select></div></div>
+<div class="field"><label for="q-photos">Project photos (optional, up to 3)</label><input id="q-photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic" multiple><small class="hint" id="q-photo-note">Photos help contractors give a closer price. Only the contractors we send your request to can see them.</small></div>
+<label class="check"><input type="checkbox" name="consent" value="1" required><span>I agree that Revantage KC may share this request with up to 3 local contractors who do this work, so they can call, text or email me about a quote for this project.</span></label>
+<p class="err" id="q-err" role="alert"></p>
+<button class="btn btn-primary" type="submit">Get my free quotes</button>
+<p class="hint">Revantage KC connects you with independent local contractors. We do not do the work ourselves, and the contractor you choose is responsible for the job. We only share your request for this project, and never sell your information. See our <a href="privacy.html">privacy policy</a>.</p>
 </form>
-<aside class="panel"><h2>How it works</h2><ol><li>Tell us about the job.</li><li>We match it with a local contractor who does that work.</li><li>They contact you, usually within a business day, with a quote.</li></ol><p>Questions? <a href="mailto:revantagekc@gmail.com">revantagekc@gmail.com</a></p><p data-phone hidden><a></a></p></aside>
+<script>
+// Shrinks photos before sending so the request stays small, and marks when the form was opened (spam check).
+(() => {
+  const f = document.getElementById('qform'); document.getElementById('q-ts').value = Date.now();
+  const shrink = (file) => new Promise((ok) => {
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return ok(file);
+    const img = new Image(); const u = URL.createObjectURL(file);
+    img.onload = () => { const s = Math.min(1, 1600 / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); c.toBlob((b) => ok(b ? new File([b], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file), 'image/jpeg', 0.82); };
+    img.onerror = () => ok(file); img.src = u;
+  });
+  f.addEventListener('submit', async (e) => {
+    const files = [...document.getElementById('q-photos').files];
+    if (!files.length) return;
+    e.preventDefault();
+    const err = document.getElementById('q-err'); err.textContent = '';
+    if (files.length > 3) { err.textContent = 'Please choose up to 3 photos.'; return; }
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Sending…';
+    const fd = new FormData(f); fd.delete('photos');
+    for (const x of files) fd.append('photos', await shrink(x));
+    try { const r = await fetch(f.action, { method: 'POST', body: fd, redirect: 'follow' }); if (r.redirected) { location.href = r.url; return; } document.open(); document.write(await r.text()); document.close(); }
+    catch { err.textContent = 'Could not send. Check your connection and try again.'; btn.disabled = false; btn.textContent = 'Get my free quotes'; }
+  });
+})();
+</script>
+<aside class="panel"><h2>How it works</h2><ol><li>Tell us about the job.</li><li>We match it with up to 3 local contractors who do that work.</li><li>They contact you the way you prefer, usually within a business day, with a quote.</li><li>You choose who to hire. No obligation.</li></ol><p>Questions? <a href="mailto:revantagekc@gmail.com">revantagekc@gmail.com</a></p><p data-phone hidden><a></a></p></aside>
 </div></section>
 <section class="section" style="padding-top:0"><div class="wrap"><h2>Find a contractor by trade</h2><p><a href="concrete-contractors-kansas-city.html">Concrete and driveway contractors</a> · <a href="fence-companies-kansas-city.html">Fence companies</a> · <a href="roofing-contractors-kansas-city.html">Roofing contractors</a> · <a href="plumbers-kansas-city.html">Plumbers and HVAC contractors</a> · <a href="remodeling-contractors-kansas-city.html">Remodeling and repair contractors</a> · <a href="landscaping-kansas-city.html">Landscaping, lawn care and snow removal</a> · <a href="electricians-kansas-city.html">Electricians</a> · <a href="excavation-contractors-kansas-city.html">Excavation and grading contractors</a> · <a href="commercial-cleaning-kansas-city.html">Commercial cleaning services</a> · <a href="pest-control-kansas-city.html">Pest control</a> · <a href="it-services-kansas-city.html">IT services and network support</a></p></div></section></main>
 <footer class="site-foot">
