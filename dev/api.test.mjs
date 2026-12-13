@@ -11,6 +11,7 @@ process.env.ADMIN_PASSWORD = 'correct horse';
 process.env.SESSION_SECRET = 'test-secret';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
 process.env.RKC_SAM_FIXTURE = new URL('./sam-fixture.json', import.meta.url).pathname;
+process.env.CONTACT_RULES = 'strict'; // most tests check the strict mode; the last test checks rules off
 
 const { score } = await import('../netlify/lib/match.mjs');
 const { fromSam } = await import('../netlify/lib/opps.mjs');
@@ -1376,4 +1377,16 @@ test('admin summary: MRR, leads in the last 7 and 30 days, and Low Lead Alert fo
   assert.deepEqual(r.lowLeads.map((c) => c.name), ['Quiet Co'], 'only paying 14+ days with zero leads in 14 days');
   assert.equal(r.lowLeads[0].lastLeadAt, ago(20));
   for (const k of [...await s.keys('cust:'), ...await s.keys('clientlead:busy'), ...await s.keys('sub:')]) await s.del(k);
+});
+
+test('contact rules off (the default): every lead and contract shows, with whatever contact we have', async () => {
+  const en = await import('../netlify/lib/enrich.mjs');
+  const bare = { id: 'z1', type: 'New home being built', title: 'New home', address: '1 Elm St, Olathe, KS' };
+  const opp = { id: 'o1', title: 'Sidewalks', contact: { email: 'buyer@city.gov' } };
+  assert.equal(en.leadPublishable(bare), false); assert.equal(en.contractPublishable(opp), false);
+  delete process.env.CONTACT_RULES;
+  try {
+    assert.equal(en.leadPublishable(bare), true); assert.equal(en.contractPublishable(opp), true);
+    assert.equal(en.hasContact(bare), false, 'the research queue still knows it has no contact');
+  } finally { process.env.CONTACT_RULES = 'strict'; }
 });

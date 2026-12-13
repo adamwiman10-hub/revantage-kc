@@ -18,6 +18,7 @@ import { fetchProspects, withStatus, markProspect, PROSPECT_TYPES } from '../lib
 import { twilioOn, ringSeconds } from '../lib/twilio.mjs';
 import { summary, lowLeadFlags, loadLeadData } from '../lib/metrics.mjs';
 import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
+import { hasContact, contractHasContact } from '../lib/enrich.mjs';
 import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite } from '../lib/enrich.mjs';
 import { createPartner, photoUrl } from '../lib/intake.mjs';
 import { companiesToCheck, TASKS as ENRICH_TASKS } from '../lib/enrichjob.mjs';
@@ -67,10 +68,10 @@ export default async (req) => {
       const withC = items.filter((l) => l.contact);
       const ph = withC.filter((l) => bizPhone(l.contact.phone)).length, em = withC.filter((l) => validBizEmail(l.contact.email)).length;
       const both = withC.filter((l) => bizPhone(l.contact.phone) && validBizEmail(l.contact.email)).length;
-      const publishable = items.filter(leadPublishable);
+      const publishable = items.filter(hasContact);
       const queueLeads = items.filter((l) => researchable(l) && !skip.has(l.id));
       const openOpps = opps.filter((o) => !o.deadline || new Date(o.deadline) > new Date());
-      const queueOpps = openOpps.filter((o) => !contractPublishable(o) && !skip.has(`opp:${o.id}`));
+      const queueOpps = openOpps.filter((o) => !contractHasContact(o) && !skip.has(`opp:${o.id}`));
       const cost = costOf(stats);
       const failed = Object.values(stats).reduce((n, s) => n + (s.fail || 0), 0);
       // Hunter tells us how many searches are left

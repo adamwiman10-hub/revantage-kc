@@ -357,7 +357,13 @@ export function attachContacts(items, { byKey, byLead }, now = Date.now()) {
 /* ---------- strict contact rules ---------- */
 const COMMERCIAL = /commercial|business|office|retail|apartment|multi|development|subdivision/i;
 // A private lead may be shown to a paying customer only when someone who can hire can be reached.
-export function leadPublishable(l) {
+// Contact rules are OFF unless CONTACT_RULES=strict is set in Netlify.
+// Off: every lead and contract is shown, with whatever contact details we have.
+// Strict: a lead needs a phone (builders) or phone/email (commercial), a contract needs name, phone and email.
+export const strictRules = () => /^strict$/i.test(process.env.CONTACT_RULES || '');
+export const leadPublishable = (l) => !strictRules() || hasContact(l);
+export const contractPublishable = (o) => !strictRules() || contractHasContact(o);
+export function hasContact(l) {
   const c = l.contact;
   if (!c) return false;
   const phone = !!normPhone(c.phone); const email = validBizEmail(c.email);
@@ -366,12 +372,12 @@ export function leadPublishable(l) {
   return phone; // builders and developers need a phone
 }
 // Government contracts need the buyer's name, phone and email.
-export const contractPublishable = (o) => o?.private ? !!(normPhone(o.contact?.phone) || validBizEmail(o.contact?.email)) : !!(o?.contact?.name && normPhone(o.contact.phone) && validBizEmail(o.contact.email));
+export const contractHasContact = (o) => o?.private ? !!(normPhone(o.contact?.phone) || validBizEmail(o.contact?.email)) : !!(o?.contact?.name && normPhone(o.contact.phone) && validBizEmail(o.contact.email));
 export const hiringStatus = (l) => (l.hiring === 'confirmed' || /bid|rfp|rfq|invitation|quote request/i.test(`${l.kind || ''} ${l.type || ''}`))
   ? { status: 'confirmed', label: 'Accepting bids' } : { status: 'potential', label: 'Possible work, based on a building or planning record' };
 
 // Leads worth a person's time in the research queue: a named business with no contact, or a development project whose developer is unknown.
-export const researchable = (l) => !leadPublishable(l) && (!!companyOf(l) || /development|subdivision|commercial/i.test(`${l.type} ${l.title} ${l.source}`));
+export const researchable = (l) => !hasContact(l) && (!!companyOf(l) || /development|subdivision|commercial/i.test(`${l.type} ${l.title} ${l.source}`));
 
 // Leads ready for paying customers: contacts attached, incomplete ones removed.
 export async function publishableLeads(items) { return attachContacts(items || [], await loadContacts()).filter(leadPublishable); }

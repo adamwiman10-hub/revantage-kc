@@ -691,7 +691,7 @@ async function enrichment() {
   <p class="hint">Finds a business phone and email for every private lead that names a builder, developer or contractor. Order: project documents, the company's own website and contact pages, the Google business listing, then any licensed contact API you switch on. If nothing is found, the lead waits below for you to research. <strong>No contact = not shown to customers.</strong> Runs by itself every morning at about 6 a.m.</p>
   <section class="panel"><div class="stats">
     ${stat(t.leads, 'Leads discovered')}${stat(t.withPhone, 'With phone')}${stat(t.withEmail, 'With email')}${stat(t.withBoth, 'With both')}
-    ${stat(t.publishable, 'Shown to customers', 'good')}${stat(t.missing, 'Missing contact (worth researching)', t.missing ? 'warn' : '')}${stat(t.success + '%', 'Contact success')}
+    ${stat(t.publishable, 'Leads with contact info', 'good')}${stat(t.missing, 'Missing contact (worth researching)', t.missing ? 'warn' : '')}${stat(t.success + '%', 'Contact success')}
     ${stat(t.failed, 'Failed API requests this month', t.failed ? 'bad' : '')}${stat(money(t.cost) + ' / ' + money(t.budget), 'API cost this month / limit')}${stat(t.awaiting, 'Awaiting research')}
     ${stat(`${t.contractsReady} of ${t.contracts}`, 'Open contracts with buyer name, phone and email')}${stat(`${t.companiesFound} of ${t.companies}`, 'Companies with a contact')}
   </div></section>
