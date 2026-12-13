@@ -12,5 +12,5 @@ export default async () => new Response(JSON.stringify({
   // Plans that use our own Stripe Checkout (sends people to /portal when they finish).
   checkout: Object.fromEntries(PLAN_KEYS.map((k) => [k, stripeOn() && !!priceFor(k)])),
   phone: process.env.CONTACT_PHONE || '',
-}), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' } });
+}), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300', 'netlify-cdn-cache-control': 'public, durable, s-maxage=300, stale-while-revalidate=1800', 'netlify-vary': 'query' } });
 export const config = { path: '/api/config' };
