@@ -39,7 +39,7 @@ http.createServer(async (req, res) => {
     const headers = Object.fromEntries(r.headers);
     res.writeHead(r.status, headers); res.end(Buffer.from(await r.arrayBuffer())); return;
   }
-  let p = path.join(root, 'public', decodeURIComponent(url.pathname));
+  let p = path.join(root, 'public', decodeURIComponent({ '/privacy': '/privacy.html', '/terms': '/terms.html' }[url.pathname] || url.pathname));
   if (!p.startsWith(path.join(root, 'public'))) { res.writeHead(403); res.end(); return; }
   try { if ((await fs.stat(p)).isDirectory()) p = path.join(p, 'index.html'); const data = await fs.readFile(p); res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' }); res.end(data); }
   catch { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); }

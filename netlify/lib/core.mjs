@@ -45,8 +45,10 @@ export const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 export const redirect = (to) => new Response(null, { status: 303, headers: { location: to } });
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Small footer with the legal links, for pages without the full site footer.
+export const LEGAL_FOOT = '<footer style="text-align:center;font-size:.85rem;color:#64748b;padding:20px 12px 28px"><a href="/" style="color:inherit">Revantage KC</a> · <a href="/privacy" style="color:inherit">Privacy Policy</a> · <a href="/terms" style="color:inherit">Terms of Service</a></footer>';
 export function htmlPage(title, body, status = 200) {
-  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} | Revantage KC</title><link rel="stylesheet" href="/app.css"></head><body><main id="main" class="section"><div class="mid panel">${body}</div></main></body></html>`,
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} | Revantage KC</title><link rel="stylesheet" href="/app.css"></head><body><main id="main" class="section"><div class="mid panel">${body}</div></main>${LEGAL_FOOT}</body></html>`,
     { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
 }
 export const id = () => Date.now().toString(36) + '-' + crypto.randomBytes(4).toString('hex');

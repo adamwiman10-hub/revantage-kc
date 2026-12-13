@@ -4,7 +4,7 @@ import { safeEqual, isAdmin } from '../lib/core.mjs';
 import { getClient, countView, renderClientPage, renderThanks, renderDashboard, statsFor, leadsFor, renderUnavailable } from '../lib/clients.mjs';
 
 const html = (body, status = 200, extra = {}) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...extra } });
-const notFound = () => html('<!doctype html><meta charset="utf-8"><title>Not found</title><p>This page does not exist. <a href="/">Revantage KC</a></p>', 404);
+const notFound = () => html('<!doctype html><meta charset="utf-8"><title>Not found</title><p>This page does not exist. <a href="/">Revantage KC</a></p><footer style="text-align:center;font-size:.85rem;color:#64748b;padding:20px 12px 28px"><a href="/" style="color:inherit">Revantage KC</a> · <a href="/privacy" style="color:inherit">Privacy Policy</a> · <a href="/terms" style="color:inherit">Terms of Service</a></footer>', 404);
 
 export default async (req) => {
   const url = new URL(req.url);

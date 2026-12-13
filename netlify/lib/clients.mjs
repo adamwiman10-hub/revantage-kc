@@ -6,7 +6,7 @@
 //   clientstat:{slug}:{YYYY-MM-DD} daily numbers: views, leads, calls, CRM ok/failed, response time
 //   clientrate:{slug}:{YYYY-MM-DDTHH} leads in that hour (spam limit)
 import crypto from 'node:crypto';
-import { db, getAll, esc, id, validEmail, normEmail } from './core.mjs';
+import { db, getAll, esc, id, validEmail, normEmail, LEGAL_FOOT } from './core.mjs';
 import { canSendGmail, sendGmail } from './mailer.mjs';
 import { twilioOn, ringSeconds } from './twilio.mjs';
 
@@ -96,7 +96,7 @@ export async function setBillingHold(email, reason) {
 }
 export function renderUnavailable(c) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Currently unavailable</title><link rel="stylesheet" href="/app.css"></head>
-<body><main id="main" class="section"><div class="mid panel" style="max-width:520px;margin:40px auto;text-align:center"><h1>This page is currently unavailable</h1><p>${esc(c.name)} is not taking requests through this page right now.</p><p>Need this kind of work done? We can connect you with other local contractors.</p><p><a class="btn btn-primary" href="/get-quotes.html">Get free quotes</a></p></div></main></body></html>`;
+<body><main id="main" class="section"><div class="mid panel" style="max-width:520px;margin:40px auto;text-align:center"><h1>This page is currently unavailable</h1><p>${esc(c.name)} is not taking requests through this page right now.</p><p>Need this kind of work done? We can connect you with other local contractors.</p><p><a class="btn btn-primary" href="/get-quotes.html">Get free quotes</a></p></div></main>${LEGAL_FOOT}</body></html>`;
 }
 
 export async function leadPageInfo(c, site) {
@@ -351,10 +351,10 @@ ${TIMELINES.map((o) => `<label class="cl-opt"><input type="radio" name="timeline
 <div class="field"><label for="cl-email">Email <span class="opt">optional</span></label><input id="cl-email" name="email" maxlength="254" type="email" autocomplete="email"></div>
 <label class="check"><input type="checkbox" name="tcpa_consent" value="1" required><span>${esc(tcpaText(c))}</span></label></fieldset>
 <div class="cl-nav" data-nav><button class="cl-back" type="button" data-back hidden>Back</button><button class="btn btn-primary" type="button" data-next hidden>Next</button><button class="btn btn-primary" type="submit" data-submit>Get my free quote</button></div>
-<p class="hint" style="margin:10px 0 0">We never sell your information. <a href="/privacy.html">Privacy policy</a></p></form>
+<p class="hint" style="margin:10px 0 0">We never sell your information. <a href="/privacy">Privacy policy</a></p></form>
 </div></section>
 ${c.areas.length ? `<section class="section"><div class="wrap"><h2>Areas we serve</h2><p>${c.areas.map(esc).join(' · ')}</p></div></section>` : ''}</main>
-<footer class="cl-foot"><div class="wrap">${esc(c.name)} · ${esc(where)}${c.phone ? ` · ${esc(c.phone)}` : ''}<br>Website by <a href="/">Revantage KC</a> · <a href="/privacy.html">Privacy policy</a></div></footer>
+<footer class="cl-foot"><div class="wrap">${esc(c.name)} · ${esc(where)}${c.phone ? ` · ${esc(c.phone)}` : ''}<br>Website by <a href="/">Revantage KC</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></div></footer>
 <script>(function(){var q=new URLSearchParams(location.search),s=q.get('utm_source')||q.get('source')||(document.referrer&&!document.referrer.startsWith(location.origin)?(new URL(document.referrer)).hostname.replace(/^www\\./,''):'');document.querySelectorAll('[data-source]').forEach(function(i){if(s)i.value=s.slice(0,60)});
 var F=document.querySelector('[data-steps]');if(F){var steps=[].slice.call(F.querySelectorAll('[data-step]')),cur=0,err=F.querySelector('[data-err]'),bar=F.querySelector('[data-bar]'),pb=F.querySelector('[role=progressbar]'),lab=F.querySelector('[data-step-label]'),hint=F.querySelector('[data-step-hint]'),back=F.querySelector('[data-back]'),next=F.querySelector('[data-next]'),sub=F.querySelector('[data-submit]'),hints=['About 30 seconds','Almost there','Last step'];
 F.classList.add('js-steps');F.noValidate=true;addEventListener('pageshow',function(){sub.disabled=false;sub.textContent='Get my free quote'});
@@ -386,5 +386,5 @@ export function renderDashboard(c, s, leads) {
 <main id="main" class="section"><div class="wrap"><p class="muted">Last ${s.days} days. Updates every time someone fills in your form or taps your call button.</p>
 <div class="grid-3" style="gap:12px;margin:0 0 20px">${[['Page visits', n(s.views)], ['Quote requests', n(s.leads)], ['Call button taps', n(s.calls)], ['Visitors who reached out', s.rate == null ? '–' : `${s.rate}%`], ['Sent to your CRM', `${n(s.crmOk)}${s.crmFail ? ` (${n(s.crmFail)} waiting)` : ''}`], ['Time to reach your CRM', s.avgMs == null ? '–' : `${(s.avgMs / 1000).toFixed(1)} sec`]].map(([k, v]) => `<div class="panel"><p class="muted" style="margin:0">${esc(k)}</p><p style="font-size:1.8rem;font-weight:800;margin:4px 0 0">${esc(v)}</p></div>`).join('')}</div>
 <h2>Recent requests</h2>${leads.length ? `<div style="overflow-x:auto"><table class="table" style="width:100%"><thead><tr><th>When</th><th>What</th><th>Name</th><th>Phone</th><th>Email</th><th>Source</th></tr></thead><tbody>${leads.map((l) => `<tr><td>${esc(fmt(l.at))}</td><td>${l.event === 'call' ? 'Tapped call' : esc(l.fields.service || 'Quote request')}</td><td>${esc(l.fields.name || '')}</td><td>${l.fields.phone ? `<a href="tel:${esc(tel(l.fields.phone))}">${esc(l.fields.phone)}</a>` : ''}</td><td>${esc(l.fields.email || '')}</td><td>${esc(l.source)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No requests yet.</p>'}
-<p class="small muted" style="margin-top:24px">Keep this link private: anyone with it can see your leads. Questions? Contact Revantage KC.</p></div></main>`, { noindex: true });
+<p class="small muted" style="margin-top:24px">Keep this link private: anyone with it can see your leads. Questions? Contact Revantage KC.</p></div></main>${LEGAL_FOOT}`, { noindex: true });
 }
