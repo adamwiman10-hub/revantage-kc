@@ -7,9 +7,12 @@ import { enrichCompany, companyKey, loadStats, getCfg, costOf, usable, month, bu
 import { skipOn, skipDailyMax, ownerAuto, lookupOwner, addrKey, parseAddress, saveOwner } from './skiptrace.mjs';
 import { leadsFor } from './emails.mjs';
 import { applySettings } from './settings.mjs';
+import { runResearch, researchCompanies } from './research.mjs';
 
 export const TASKS = {
-  daily: 'Daily run: new companies, missing contacts, refresh listings',
+  daily: 'Daily run: research new leads, new companies, missing contacts, refresh listings',
+  missing: 'Find missing contacts (research new leads, then phones and emails)',
+  research: 'Research all existing leads (permit records, planning agendas, business licenses), then find phones and emails',
   'missing-phones': 'Find missing phone numbers',
   'missing-emails': 'Find missing emails',
   all: 'Enrich all existing leads',
@@ -63,7 +66,7 @@ export async function ownersToCheck(now = Date.now()) {
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 }
 
-// Every company named on a lead or as a contract winner, newest first.
+// Every company named on a lead, found by contact research, or a contract winner.
 export async function companiesToCheck() {
   const items = (await db().get('leads:public'))?.items || [];
   const out = new Map();
@@ -72,6 +75,11 @@ export async function companiesToCheck() {
     const k = companyKey(co.name); if (!k) continue;
     const e = out.get(k) || { ...co, leads: 0 };
     e.leads++; out.set(k, e);
+  }
+  const recs = new Map((await getAll('research:').catch(() => [])).map((r) => [r.leadId, r]));
+  for (const c of researchCompanies(items, recs)) {
+    const k = companyKey(c.name); const e = out.get(k);
+    if (e) { e.leads += c.leads; if (!e.phone && c.phone) e.phone = c.phone; } else out.set(k, c);
   }
   for (const a of await getAll('award:').catch(() => [])) {
     if (!a.winner || a.skipped) continue;
@@ -88,6 +96,7 @@ export function pick(task, companies, recs, now = Date.now()) {
   const hasEmail = (c) => !!usable(rec(c), now)?.email;
   let list;
   if (task === 'missing-phones') list = companies.filter((c) => !hasPhone(c) && !rec(c)?.adminAt);
+  else if (task === 'missing' || task === 'research') list = companies.filter((c) => !rec(c)?.adminAt && (!rec(c) || ((!hasPhone(c) || !hasEmail(c)) && age(rec(c), 'lastTry') > DAY)));
   else if (task === 'missing-emails') list = companies.filter((c) => !hasEmail(c) && !rec(c)?.adminAt);
   else if (task === 'all') list = companies.filter((c) => !rec(c)?.adminAt);
   else if (task === 'verify') list = companies.filter((c) => rec(c)?.status === 'found' && !rec(c)?.adminAt);
@@ -102,6 +111,10 @@ export function pick(task, companies, recs, now = Date.now()) {
   return list.sort((a, b) => (rec(a) ? 1 : 0) - (rec(b) ? 1 : 0) || b.leads - a.leads);
 }
 
+// Research mode per task: new = never-researched leads (newest first) and errors after a day;
+// retry = also records that found nothing; verify = re-read every record older than a day.
+const RESEARCH_MODE = { daily: 'new', search: 'new', missing: 'new', research: 'new', 'missing-phones': 'new', 'missing-emails': 'new', all: 'new', retry: 'retry', verify: 'verify' };
+
 export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e3, fetchFn = fetch, onBefore } = {}) {
   await applySettings({ force: true });
   const store = db();
@@ -111,6 +124,17 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
   await save();
   try {
     if (onBefore) { job.log.push('Looking for new leads…'); await save(); job.log.push(await onBefore()); }
+    // Contact research first: who to contact, from the permit and planning records.
+    const mode = RESEARCH_MODE[task];
+    if (mode) {
+      job.log.push('Contact research: reading permit records, planning agendas and business licenses…'); await save();
+      const share = task === 'research' ? timeMs * 0.65 : timeMs * 0.45;
+      const r = await runResearch({ mode, timeMs: share, max: task === 'research' ? 3000 : 600, fetchFn,
+        log: (line) => { if (job.log.length < 120) job.log.push(line); } });
+      job.research = { due: r.due, done: r.done, found: r.found, review: r.review, none: r.none, errors: r.errors, companies: r.companies?.size || 0, stopped: !!r.stopped };
+      job.log.push(r.due ? `Research: ${r.done} of ${r.due} leads checked; ${r.found} with a business to contact${r.review ? `, ${r.review} possible matches for your review` : ''}${r.stopped ? '. The rest continue on the next run.' : '.'}` : 'Research: every lead is up to date.');
+      await save();
+    }
     const [companies, recs, cfg] = await Promise.all([companiesToCheck(), getAll('contact:').then((r) => new Map(r.map((x) => [x.key, x]))), getCfg()]);
     const google = providers().find((p) => p.id === 'google');
     const googleOn = !!google?.configured && !cfg.off?.google;
@@ -145,7 +169,7 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
       if (job.done % 5 === 0) { await store.set(`enrich:stats:${m}`, stats); await save(); }
     }
     // Street-address leads with no company: is a business listed at that address?
-    if (['daily', 'search', 'missing-phones', 'all', 'retry', 'addresses'].includes(task) && googleOn) {
+    if (['daily', 'search', 'missing', 'missing-phones', 'all', 'retry', 'addresses'].includes(task) && googleOn) {
       const due = await addressesToCheck(task);
       const addrs = [...due.filter((l) => l.refresh).slice(0, REFRESH_MAX), ...due.filter((l) => !l.refresh).slice(0, task === 'addresses' ? 200 : max)];
       if (addrs.length) job.log.push(`Street addresses: ${addrs.length} to check for a business listing`);

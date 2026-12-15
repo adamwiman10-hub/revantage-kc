@@ -182,3 +182,12 @@ dialog.ld{width:min(520px,calc(100% - 20px))}
 @media(prefers-reduced-motion:reduce){.dm-alert,.dm-toast{transition:none}.feed tr.dm-flash td{animation:none;background:#fef3c7}}
 /* A long lead page address shortens with "…" instead of making the page wider on phones. */
 .lp code{min-width:0}.quick .q3>*{min-width:0}
+
+/* Who to contact: relationship, confidence and filters */
+.lead .who .wh{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.lead .who .rel{font-size:12.5px;color:var(--ink)}
+.lead .conf{font-size:11.5px;font-weight:600;border-radius:6px;padding:2px 6px;align-self:flex-start}
+.lead .conf-high{background:#dcfce7;color:#166534}.lead .conf-medium{background:#e0f2fe;color:#075985}.lead .conf-low{background:#fef3c7;color:#92400e}
+.lf{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 12px;font-size:13px}
+.lf label{display:flex;gap:6px;align-items:center}.lf select{font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:8px}
+.lf .lf-c input{width:16px;height:16px}

@@ -18,10 +18,12 @@ export default async (req) => {
   const cur = await db().get('enrich:job');
   if (cur?.running && Date.now() - new Date(cur.startedAt).getTime() < 16 * 60e3) return new Response('Already running', { status: 409 });
   const max = Math.min(Number(u.searchParams.get('max')) || 80, 200);
+  // A background function may run 15 minutes; the full research run uses most of it.
+  const timeMs = task === 'research' ? 12 * 60e3 : 6 * 60e3;
   const onBefore = task === 'search' ? async () => {
     const [a, b] = await Promise.allSettled([refreshLeads(), refreshLocal()]);
     return `Leads: ${a.status === 'fulfilled' ? a.value.count : 'failed'}; local bids: ${b.status === 'fulfilled' ? b.value.count : 'failed'}`;
   } : null;
-  await runEnrichment(task, { max, onBefore });
+  await runEnrichment(task, { max, timeMs, onBefore });
   return new Response('Done', { status: 202 });
 };

@@ -713,7 +713,14 @@ async function enrichment() {
   const job = d.job;
   const money = (n) => `$${Number(n || 0).toFixed(2)}`;
   const stat = (n, label, cls = '') => `<div class="stat ${cls}"><b>${esc(n)}</b><span>${esc(label)}</span></div>`;
-  const BTN = [['missing-phones', 'FIND MISSING PHONE NUMBERS'], ['addresses', 'CHECK ADDRESSES FOR BUSINESSES'], ['owners', 'LOOK UP PROPERTY OWNERS'], ['missing-emails', 'FIND MISSING EMAILS'], ['all', 'ENRICH ALL EXISTING LEADS'], ['verify', 'VERIFY CONTACT INFORMATION'], ['retry', 'RETRY FAILED SEARCHES'], ['search', 'SEARCH FOR NEW PRIVATE LEADS']];
+  const BTN = [['missing', 'FIND MISSING CONTACTS'], ['research', 'RESEARCH ALL EXISTING LEADS'], ['verify', 'VERIFY EXISTING CONTACTS'], ['retry', 'RETRY FAILED SEARCHES']];
+  const MORE = [['missing-phones', 'Find missing phone numbers'], ['missing-emails', 'Find missing emails'], ['addresses', 'Check addresses for businesses'], ['owners', 'Look up property owners'], ['all', 'Enrich all existing leads'], ['search', 'Search for new private leads']];
+  const A = d.analytics || null;
+  const at = A?.totals || {};
+  const osc = A?.outscraper || null;
+  const bar = (n, total) => `<span style="display:inline-block;height:8px;width:${Math.max(2, Math.round(120 * (total ? n / total : 0)))}px;background:#2563eb;border-radius:4px;vertical-align:middle"></span>`;
+  const maxM = Math.max(1, ...(A?.byMethod || []).map((x) => x.n));
+  const maxP = Math.max(1, ...(A?.phoneFrom || []).map((x) => x.n));
   main.innerHTML = `
   <div class="page-head"><h1>Contact enrichment</h1></div>
   <p class="hint">Finds a way to reach every private lead. <strong>Leads that name a company:</strong> project documents, the company's website, the Google business listing, then any licensed contact API you switch on. <strong>Street address only:</strong> a business Google lists at that exact address; otherwise customers click <em>Get owner's phone</em> (one paid property-owner lookup per click). Runs by itself every morning at about 6 a.m. Anything not found waits below for you to research.</p>
@@ -723,9 +730,24 @@ async function enrichment() {
     ${stat(t.failed, 'Failed API requests this month', t.failed ? 'bad' : '')}${stat(money(t.cost) + ' / ' + money(t.budget), 'API cost this month / limit')}${stat(t.awaiting, 'Awaiting research')}
     ${stat(`${t.contractsReady} of ${t.contracts}`, 'Open contracts with buyer name, phone and email')}${stat(`${t.companiesFound} of ${t.companies}`, 'Companies with a contact')}
   </div></section>
+  ${A ? `<section class="panel"><h2>Contact coverage</h2>
+    <div class="stats">
+      ${stat(at.leads, 'Total leads')}${stat(at.withPhone, 'Leads with a phone', 'good')}${stat(at.withEmail, 'Leads with an email')}${stat(at.withBoth, 'Leads with both')}${stat(at.missing, 'Missing contact', at.missing ? 'warn' : '')}
+      ${stat(at.uniqueBusinessPhones, 'Unique business phones')}${stat(at.uniqueEmails, 'Unique emails')}${stat(at.duplicateContacts, 'Duplicate contacts (one number, 2+ names)', at.duplicateContacts ? 'warn' : '')}
+      ${stat(at.coverage + '%', 'Coverage (phone or email)')}${stat(at.inScopeCoverage + '%', `Coverage of ${at.inScope} business leads`)}${stat(at.businessIdentified, 'Leads with a business identified')}${stat(at.decisionMakers, 'Decision-makers reachable')}
+      ${stat(money(at.spend), 'API spend this month')}${stat(at.costPerVerified ? money(at.costPerVerified) : '—', 'Cost per verified contact')}${stat(A.reviewQueue.length, 'Possible matches to review', A.reviewQueue.length ? 'warn' : '')}
+    </div>
+    <div class="row" style="gap:24px;flex-wrap:wrap;margin-top:10px">
+      <div class="small"><strong>Who to contact, found by</strong>${(A.byMethod || []).map((x) => `<div>${bar(x.n, maxM)} ${esc(x.n)} · ${esc(x.label)}</div>`).join('') || '<div class="muted">Nothing yet</div>'}</div>
+      <div class="small"><strong>Phone numbers came from</strong>${(A.phoneFrom || []).map((x) => `<div>${bar(x.n, maxP)} ${esc(x.n)} · ${esc(x.label)}</div>`).join('') || '<div class="muted">Nothing yet</div>'}</div>
+      <div class="small"><strong>Research</strong><div>${esc(A.research.status.found || 0)} found · ${esc(A.research.status.review || 0)} to review · ${esc(A.research.status.none || 0)} nothing named · ${esc(A.research.status.error || 0)} errors · ${esc(A.research.status.notYet || 0)} not researched yet</div>
+        <div>Confidence: ${esc(A.confidence.high || 0)} high · ${esc(A.confidence.medium || 0)} medium · ${esc(A.confidence.low || 0)} low</div>
+        <details><summary>Leads not researched, and why (${esc((A.research.skipped || []).reduce((n, x) => n + x.n, 0))})</summary>${(A.research.skipped || []).map((x) => `<div>${esc(x.n)} · ${esc(x.why)}</div>`).join('')}</details></div>
+    </div></section>` : ''}
   <section class="panel"><h2>Run now</h2>
-    <div class="row" style="flex-wrap:wrap;gap:8px">${BTN.map(([k, l]) => `<button class="btn ${k === 'missing-phones' ? 'btn-primary' : 'btn-secondary'}" data-run="${k}">${l}</button>`).join('')}<button class="btn btn-secondary" data-test-all>TEST API CONNECTIONS</button></div>
-    <div id="job" style="margin-top:12px">${job ? `<p class="small">${job.running ? '<span class="chip chip-info">Running</span>' : job.error ? '<span class="chip chip-bad">Stopped</span>' : '<span class="chip chip-good">Finished</span>'} <strong>${esc(job.label)}</strong>: ${esc(job.done)} of ${esc(job.total)} companies checked, ${esc(job.found)} with a contact. Started ${esc(fmt(job.startedAt, true))}${job.finishedAt ? `, finished ${esc(fmt(job.finishedAt, true))}` : ''}.${job.error ? ` <span class="err">${esc(job.error)}</span>` : ''}</p>${job.log?.length ? `<details><summary class="small">What it found</summary><ul class="small">${job.log.slice(-60).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}` : '<p class="small muted">Nothing has run yet.</p>'}</div>
+    <div class="row" style="flex-wrap:wrap;gap:8px">${BTN.map(([k, l]) => `<button class="btn ${k === 'missing' ? 'btn-primary' : 'btn-secondary'}" data-run="${k}">${l}</button>`).join('')}<a class="btn btn-secondary" href="#review">REVIEW POSSIBLE MATCHES${A?.reviewQueue?.length ? ` (${A.reviewQueue.length})` : ''}</a><button class="btn btn-secondary" data-test-all>TEST API CONNECTIONS</button></div>
+    <details style="margin-top:8px"><summary class="small">More runs</summary><div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">${MORE.map(([k, l]) => `<button class="btn btn-secondary btn-sm" data-run="${k}">${l}</button>`).join('')} <a class="btn btn-secondary btn-sm" href="/api/admin/backup" download>Download a backup of all data</a></div></details>
+    <div id="job" style="margin-top:12px">${job ? `<p class="small">${job.running ? '<span class="chip chip-info">Running</span>' : job.error ? '<span class="chip chip-bad">Stopped</span>' : '<span class="chip chip-good">Finished</span>'} <strong>${esc(job.label)}</strong>: ${esc(job.done)} of ${esc(job.total)} companies checked, ${esc(job.found)} with a contact.${job.research ? ` Research: ${esc(job.research.done)} of ${esc(job.research.due)} leads, ${esc(job.research.found)} with a business to contact${job.research.review ? `, ${esc(job.research.review)} to review` : ''}.` : ''} Started ${esc(fmt(job.startedAt, true))}${job.finishedAt ? `, finished ${esc(fmt(job.finishedAt, true))}` : ''}.${job.error ? ` <span class="err">${esc(job.error)}</span>` : ''}</p>${job.log?.length ? `<details><summary class="small">What it found</summary><ul class="small">${job.log.slice(-60).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}` : '<p class="small muted">Nothing has run yet.</p>'}</div>
   </section>
   ${sv.settings.length ? `<section class="panel"><h2>Settings</h2><p class="hint">Changes here work right away, with no Netlify deploy (saves credits). Leave a box empty to use the value set in Netlify.</p>
     <form id="settings" class="stack" style="display:grid;gap:8px;max-width:640px">${sv.settings.map((s) => s.type === 'bool'
@@ -744,6 +766,15 @@ async function enrichment() {
       <td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" data-test="${esc(p.id)}">Test</button> <button class="btn btn-secondary btn-sm" data-toggle="${esc(p.id)}" data-on="${p.enabled ? '0' : '1'}">${p.enabled ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}
     </tbody></table></div>
     <p class="hint">Add another licensed contact provider without changing code: in Netlify set <code>CONTACT_API_1_NAME</code>, <code>CONTACT_API_1_URL</code> (use {name}, {city} and {domain} in it), <code>CONTACT_API_1_KEY</code>, <code>CONTACT_API_1_COST</code> and, once their license allows showing contacts to your customers, <code>CONTACT_API_1_TERMS_OK=yes</code>. Monthly spending limit: <code>ENRICH_MONTHLY_BUDGET</code> (now ${money(t.budget)}).</p>
+  </section>
+  ${osc ? `<section class="panel"><h2>Outscraper Emails &amp; Contacts</h2>
+    <p class="hint">Finds emails and phones on a company's own website domain, only when the free methods left one missing. ${osc.keySet ? '' : '<strong>Not connected:</strong> add <code>OUTSCRAPER_API_KEY</code> in Netlify → Site configuration → Environment variables (mark it secret), then deploy once. '}Before switching it on, confirm with Outscraper that you may show its results to paying customers, then tick <em>Outscraper license confirmed</em> in Settings above.</p>
+    <div class="stats">${stat(osc.domains || 0, 'Domains looked up this month')}${stat(osc.found || 0, 'Domains with contacts')}${stat(osc.cached || 0, 'Repeat lookups saved (cache)')}${stat(`${money(osc.spent)} / ${money(osc.limit)}`, 'Spent / monthly limit')}${stat(`${Math.max(0, osc.free - (osc.found || 0))}`, 'Free domains left this month')}</div>
+    <p class="small">${osc.gate?.ok ? '<span class="chip chip-good">On</span> Lookups run when needed.' : `<span class="chip chip-warn">Paused</span> ${esc(osc.gate?.why || '')}`}${osc.lastError ? ` · <span class="err">Last error: ${esc(osc.lastError)}</span>` : ''}</p></section>` : ''}
+  <section class="panel" id="review"><h2>Review possible matches (${A?.reviewQueue?.length || 0})</h2>
+    <p class="hint">Businesses that <em>might</em> be the one to contact (for example, several businesses are licensed at the same address). They are hidden from customers until you approve them. Reject anything that is not right.</p>
+    ${A?.reviewQueue?.length ? `<ul class="list">${A.reviewQueue.map((k) => `<li data-review="${esc(k.leadId)}" data-i="${esc(k.i)}"><h3>${esc(k.company)}</h3><p class="meta">${esc(k.relationship)} · for <strong>${esc(k.lead?.title || k.leadId)}</strong>${k.lead?.address ? `, ${esc(k.lead.address)}` : ''}${k.lead?.url ? ` · <a href="${esc(k.lead.url)}" target="_blank" rel="noopener">Open the lead record</a>` : ''}${k.sourceUrl ? ` · <a href="${esc(k.sourceUrl)}" target="_blank" rel="noopener">${esc(k.sourceLabel || 'Source')}</a>` : ''}</p>
+      <div class="row" style="gap:6px"><button class="btn btn-primary btn-sm" data-decide="approved">Approve</button><button class="btn btn-secondary btn-sm" data-decide="rejected">Reject</button></div></li>`).join('')}</ul>` : '<p class="muted">Nothing to review.</p>'}
   </section>
   <section class="panel"><h2>People asking for bids</h2><p class="hint">Confirmed hiring opportunities come from: government bids (SAM.gov and local), homeowners on your <a href="/get-quotes.html" target="_blank" rel="noopener">Get free quotes</a> page, approved lead partners (below), and <strong>private invitations to bid</strong> from builders. For those, ask builders to add your email to their bid lists, then label the emails <strong>Private bids</strong> in Gmail. They are read every 2 hours and shown only to paying customers.</p></section>
   <section class="panel"><h2>Research queue (${d.queue.length})</h2>
@@ -777,6 +808,10 @@ async function enrichment() {
     else if (r.status >= 400) toast(`Could not start (${r.status}).`, true);
     else toast('Started. This page updates as it works.');
     setTimeout(enrichment, 2500);
+  }));
+  main.querySelectorAll('[data-decide]').forEach((b) => b.addEventListener('click', async () => {
+    const li = b.closest('[data-review]');
+    try { await api('research/review', { method: 'POST', body: { leadId: li.dataset.review, i: Number(li.dataset.i), decision: b.dataset.decide } }); li.remove(); toast(b.dataset.decide === 'approved' ? 'Approved: customers now see this business.' : 'Rejected: hidden for good.'); } catch (err) { toast(err.message, true); }
   }));
   const test = async (id, real) => { const out = main.querySelector(`[data-test-out="${id}"]`); out.textContent = 'Testing…'; try { const r = await api('enrichment/test', { method: 'POST', body: { id, real: !!real } }); out.innerHTML = `<span class="${r.ok ? '' : 'err'}">${r.ok ? '✔ ' : '✖ '}${esc(r.message)}</span>`; } catch (err) { out.innerHTML = `<span class="err">${esc(err.message)}</span>`; } };
   main.querySelectorAll('[data-test]').forEach((b) => b.addEventListener('click', () => { const id = b.dataset.test; if (id === 'skiptrace' && !confirm('This runs one real property owner lookup, which your provider charges for. Go ahead?')) return; test(id, true); }));

@@ -7,9 +7,15 @@
 //   2. the company's official website, when we already know it
 //   3. Google Places (New): finds the business listing, its phone and website
 //   4. the company's official website and its contact / team pages
-//   5. licensed contact APIs that are switched on (Hunter, or any provider
+//   5. Outscraper Emails & Contacts for the company's website domain, when its
+//      key is set and the owner switched it on in Admin (outscraper.mjs)
+//   6. licensed contact APIs that are switched on (Hunter, or any provider
 //      added through CONTACT_API_n_* environment variables)
-//   6. the admin research queue (a person checks it by hand)
+//   7. the admin research queue (a person checks it by hand)
+//
+// Which company to contact for a lead comes from the lead itself (builder on
+// the permit) or from contact research (research.mjs: permit contacts, planning
+// agendas, business licenses at the address).
 //
 // Leads with no company name (street address only):
 //   1. Google Places Text Search for the exact address. If Google lists an
@@ -28,8 +34,9 @@
 //   enrich:stats:{YYYY-MM} calls, hits, misses, errors and estimated cost per provider
 //   enrich:cfg             providers the admin switched off
 import { db, getAll } from './core.mjs';
-import { companyOf } from './reach.mjs';
+import { companyOf, cityOf, stateOf } from './reach.mjs';
 import { applySettings } from './settings.mjs';
+import { oscLookup, oscKey, oscTermsOk, oscCost, oscFree, oscLimit } from './outscraper.mjs';
 
 const UA = 'RevantageKC/1.0 (business contact finder; +https://revantagekc.netlify.app)';
 const env = (k) => process.env[k] || '';
@@ -69,6 +76,10 @@ export function providers() {
       configured: !!env('HUNTER_API_KEY') && env('HUNTER_TERMS_OK') === 'yes',
       terms: 'Only switch on after Hunter confirms in writing that you may show its data to your paying customers. Then set HUNTER_TERMS_OK=yes.',
       signup: 'https://hunter.io/users/sign_up' },
+    { id: 'outscraper', name: 'Outscraper Emails & Contacts (emails and phones from company website domains)', kind: 'api', cost: oscCost(), free: oscFree(),
+      needs: 'OUTSCRAPER_API_KEY in Netlify, then "Outscraper license confirmed" in Admin settings', configured: !!oscKey() && oscTermsOk(),
+      terms: `Used only for companies whose website is known and still missing a phone or email. Each domain is looked up once every 90 days. ${oscFree()} domains free a month, then about $${oscCost()} a domain, only with "Allow paid Outscraper use" on, never past $${oscLimit()} a month. Confirm with Outscraper (legal@outscraper.com) that you may show its results to paying customers before switching it on.`,
+      signup: 'https://app.outscraper.com/signup' },
   ];
   list.push({ id: 'skiptrace', name: `Property owner lookup (${skipProvider() === 'batchdata' ? 'BatchData' : skipProvider()}), for street addresses with no company`, kind: 'residential', cost: skipCost(), free: 0,
     needs: 'SKIPTRACE_API_KEY', configured: skipOn(),
@@ -328,7 +339,7 @@ export function usable(rec, now = Date.now()) {
 // A Google phone is refreshed once it is half its allowed time old, so the daily job renews it
 // before it would be hidden (a phone fetched at 12:14 would otherwise be gone at 12:14 the next day).
 export const googleDue = (rec, now = Date.now()) => !rec?.googleAt || now - new Date(rec.googleAt).getTime() > googleKeepMs() / 2;
-const emailVerified = (rec) => ({ website: "From the company's website", hunter: 'From Hunter.io', docs: 'From the project documents' }[rec.emailSrc] || 'Found by a contact provider');
+const emailVerified = (rec) => ({ website: "From the company's website", hunter: 'From Hunter.io', docs: 'From the project documents', outscraper: "From the company's website (Outscraper)" }[rec.emailSrc] || 'Found by a contact provider');
 
 // Renews a company's Google listing phone: one Place Details call by place ID, no website visits.
 // A Google error keeps the saved number (it is still hidden once it is too old).
@@ -345,7 +356,7 @@ export async function refreshListing(rec, { stats = {}, fetchFn = fetch } = {}) 
   return rec;
 }
 
-export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force = false, fetchFn = fetch, want = 'both', spent = 0 } = {}) {
+export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force = false, fetchFn = fetch, want = 'both', spent = 0, oscWaitMs = 45000 } = {}) {
   const store = db();
   const key = companyKey(co.name);
   if (!key) return null;
@@ -400,8 +411,25 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
   }
   // 4. official website found through the listing
   await scrape();
-  // 5. licensed APIs
   const domain = hostOf(site);
+  // 5. Outscraper, for the company's own website domain (gated by key, license, approval and monthly limit)
+  if (need() && on('outscraper') && domain) {
+    tried.add('outscraper');
+    try {
+      const o = await oscLookup(site, { fetchFn, normPhone, validBizEmail, waitMs: oscWaitMs });
+      if (o.skipped) rec.oscNote = o.why;
+      else if (o.pending) rec.oscNote = 'Outscraper is still working; picked up on the next run';
+      else {
+        rec.oscNote = '';
+        const own = (e) => baseDomain(e.email.split('@')[1] || '') === baseDomain(domain);
+        const list = [...o.emails.filter(own), ...o.emails.filter((e) => !own(e))].sort((a, b) => (TITLE_RE.test(b.title) ? 1 : 0) - (TITLE_RE.test(a.title) ? 1 : 0) || RANK_EMAIL(a.email) - RANK_EMAIL(b.email));
+        for (const e of list.slice(0, 3)) emails.push({ email: e.email, person: e.person || '', title: e.title || '', src: 'outscraper' });
+        for (const p of o.phones.slice(0, 3)) phones.push({ v: p.phone, src: 'outscraper' });
+        if (!o.cached) bump(stats, 'outscraper', o.emails.length || o.phones.length ? 'ok' : 'miss');
+      }
+    } catch (e) { bump(stats, 'outscraper', 'fail', e.message); }
+  }
+  // 6. licensed APIs
   if (need() && on('hunter') && paidOk()) {
     tried.add('hunter');
     try {
@@ -423,14 +451,14 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
 
   // choose: a phone two sources agree on beats one source; the company's own site beats a listing
   const count = new Map(); for (const p of phones) count.set(p.v, new Set([...(count.get(p.v) || []), p.src]));
-  const order = { docs: 0, website: 1, hunter: 2, google: 3 };
+  const order = { docs: 0, website: 1, outscraper: 2, hunter: 2, google: 3 };
   const best = [...count.entries()].sort((a, b) => b[1].size - a[1].size || Math.min(...[...a[1]].map((s) => order[s] ?? 2)) - Math.min(...[...b[1]].map((s) => order[s] ?? 2)))[0];
   const em = emails[0];
   if (best) {
     const srcs = [...best[1]];
     rec.phone = best[0];
     rec.phoneSrc = srcs.includes('docs') ? 'docs' : srcs.includes('website') ? 'website' : srcs[0];
-    rec.verified = srcs.length > 1 ? 'Verified by 2 sources' : { docs: 'From the project documents', website: "From the company's website", google: 'From their Google business listing', hunter: 'From Hunter.io' }[srcs[0]] || `From ${providers().find((p) => p.id === srcs[0])?.name || srcs[0]}`;
+    rec.verified = srcs.length > 1 ? 'Verified by 2 sources' : { docs: 'From the project documents', website: "From the company's website", google: 'From their Google business listing', hunter: 'From Hunter.io', outscraper: "From the company's website (Outscraper)" }[srcs[0]] || `From ${providers().find((p) => p.id === srcs[0])?.name || srcs[0]}`;
   } else if (rec.phoneSrc === 'google' && googleAnswered) { rec.phone = ''; rec.phoneSrc = ''; } // Google says the listing has no phone now; an error (bad key, outage) keeps the saved number
   if (em && (!rec.email || rec.emailSrc !== 'admin')) { rec.email = em.email; rec.emailSrc = em.src; rec.person = em.person || rec.person || ''; rec.title = em.title || rec.title || ''; }
   if (site && /^https?:\/\//i.test(site)) rec.website = site;
@@ -448,9 +476,15 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
 /* ---------- applying contacts to leads ---------- */
 export async function loadContacts() {
   await applySettings();
-  const [recs, manual, addrs, owners] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:'), getAll('owner:')]);
-  return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byAddr: new Map(addrs.map((r) => [r.key, r])), byOwner: new Map(owners.map((o) => [o.key, o])) };
+  const [recs, manual, addrs, owners, research] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:'), getAll('owner:'), getAll('research:')]);
+  return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byAddr: new Map(addrs.map((r) => [r.key, r])), byOwner: new Map(owners.map((o) => [o.key, o])),
+    byResearch: new Map(research.filter((r) => r.leadId).map((r) => [r.leadId, r])) };
 }
+// A researched contact shown to customers: high or medium confidence, or a low one the admin approved. Never a rejected one.
+export const researchShown = (k) => !!k && !!k.company && k.review !== 'rejected' && (k.confidence !== 'low' || k.review === 'approved');
+// Who to contact for a lead, from research: the first shown link (decision-makers first).
+export const researchTop = (r) => (r?.links || []).find(researchShown) || null;
+const linkMeta = (k, r) => (k ? { relationship: k.relationship || '', confidence: k.confidence || '', decision: !!k.decision, sourceUrl: k.sourceUrl || '', sourceLabel: k.sourceLabel || '', method: k.method || '', checkedAt: r?.at || '' } : {});
 // Adds what we know to each lead: lead.contact = { name, company, title, phone, email, website, verified, verifiedAt, source },
 // and the number to call on the lead itself (lead.phone, lead.website), which /portal shows as a tap-to-call link.
 // This happens each time leads are read, never saved into leads:public, so a Google number is only shown while it is fresh.
@@ -458,15 +492,34 @@ const withPhone = (l) => (l.contact?.phone ? { ...l, phone: l.contact.phone, web
 export function attachContacts(items, book, now = Date.now()) {
   return attachEach(items, book, now).map(withPhone);
 }
-function attachEach(items, { byKey, byLead, byAddr = new Map(), byOwner = new Map() }, now) {
+function attachEach(items, { byKey, byLead, byAddr = new Map(), byOwner = new Map(), byResearch = new Map() }, now) {
   return items.map((l) => {
     const m = byLead.get(l.id);
-    if (m) return { ...l, contact: { company: m.company || companyOf(l)?.name || '', name: m.name || '', title: m.title || '', phone: m.phone || '', email: m.email || '', website: m.website || '', verified: m.verified || 'Checked by Revantage KC', verifiedAt: m.at, source: 'admin' } };
-    const co = companyOf(l);
-    if (!co) {
+    if (m) return { ...l, contact: { company: m.company || companyOf(l)?.name || '', name: m.name || '', title: m.title || '', phone: m.phone || '', email: m.email || '', website: m.website || '', verified: m.verified || 'Checked by Revantage KC', verifiedAt: m.at, source: 'admin',
+      relationship: m.relationship || 'Checked by Revantage KC', confidence: 'high', decision: m.decision !== false, sourceUrl: m.sourceUrl || '', sourceLabel: m.sourceUrl ? 'Source' : '', method: 'admin', checkedAt: m.at } };
+    const r = byResearch.get(l.id);
+    const top = researchTop(r);
+    let co = companyOf(l);
+    // research named the business to contact (permit contractor, developer on the agenda, licensed business at the address)
+    if (!co && top) co = { name: top.company, role: top.relationship, area: [cityOf(l.address), stateOf(l.address)].filter(Boolean).join(', '), research: true, ...(top.phone ? { phone: top.phone } : {}), ...(top.email ? { email: top.email } : {}) };
+    const meta = co && top && companyKey(top.company) === companyKey(co.name) ? linkMeta(top, r)
+      : co ? { relationship: co.role ? `${co.role.charAt(0).toUpperCase()}${co.role.slice(1)} on the record` : 'Named on the record', confidence: 'high', decision: true, sourceUrl: l.caseUrl || l.url || '', sourceLabel: l.source || '', method: 'record', checkedAt: '' } : {};
+    if (co) {
+      const u = usable(byKey.get(companyKey(co.name)), now);
+      const person = top && companyKey(top.company) === companyKey(co.name) ? top.person || '' : '';
+      const ptitle = person ? top.title || '' : '';
+      if (!u) {
+        // not looked up yet: show what the record itself says (a phone written on the permit)
+        const dp = normPhone(co.phone)?.pretty || ''; const de = validBizEmail(co.email) ? co.email.toLowerCase() : '';
+        return { ...l, company: co, contact: { company: co.name.replace(/\.$/, ''), name: person, title: ptitle, phone: dp, email: de, website: co.website || '', verified: dp || de ? 'From the project documents' : '', verifiedAt: '', source: dp || de ? 'docs' : meta.method || 'record', ...meta } };
+      }
+      return { ...l, company: { ...co, phone: u.phone, email: u.email, website: u.website }, contact: { company: co.name.replace(/\.$/, ''), name: u.person || person, title: u.person ? u.title : ptitle || u.title, phone: u.phone, email: u.email, website: u.website, verified: u.verified, verifiedAt: u.verifiedAt, source: u.phoneSrc || u.emailSrc, listing: u.listing, ...meta } };
+    }
+    {
       // No company named: first a business Google lists at this exact address.
       const b = usableAddr(byAddr.get(addrKey(l.address)), now);
-      if (b) return { ...l, contact: { company: b.name, name: '', title: 'Business at this address', phone: b.phone, email: '', website: b.website || '', verified: 'Business listed at this address on Google Maps', verifiedAt: b.googleAt, source: 'google', listing: true, atAddress: true } };
+      if (b) return { ...l, contact: { company: b.name, name: '', title: 'Business at this address', phone: b.phone, email: '', website: b.website || '', verified: 'Business listed at this address on Google Maps', verifiedAt: b.googleAt, source: 'google', listing: true, atAddress: true,
+        relationship: /rental/i.test(`${l.type} ${l.source}`) ? 'Leasing or property management office at this address (Google Maps)' : 'Business at this address (Google Maps)', confidence: 'medium', decision: true, sourceUrl: '', sourceLabel: 'Google Maps', method: 'address', checkedAt: b.googleAt } };
       // Then the property owner, from the owner lookup.
       const o = byOwner.get(addrKey(l.address));
       if (!o || o.removed || !o.found) return l;
@@ -474,11 +527,9 @@ function attachEach(items, { byKey, byLead, byAddr = new Map(), byOwner = new Ma
       const name = pick?.name || o.people?.[0]?.name || '';
       if (!pick && !name) return l;
       return { ...l, contact: { company: '', name, title: 'Property owner', phone: pick?.number || '', phoneType: pick?.type || '', dnc: !!pick?.dnc, email: '', website: '',
-        residential: true, hiddenNumbers: hidden, verified: `Property owner record (${o.provider === 'batchdata' ? 'BatchData' : o.provider})`, verifiedAt: o.at, source: 'skiptrace' } };
+        residential: true, hiddenNumbers: hidden, verified: `Property owner record (${o.provider === 'batchdata' ? 'BatchData' : o.provider})`, verifiedAt: o.at, source: 'skiptrace',
+        relationship: 'Property owner (property records)', confidence: 'medium', decision: true, sourceUrl: '', sourceLabel: o.provider === 'batchdata' ? 'BatchData' : o.provider, method: 'owner', checkedAt: o.at } };
     }
-    const u = usable(byKey.get(companyKey(co.name)), now);
-    if (!u) return { ...l, company: co };
-    return { ...l, company: { ...co, phone: u.phone, email: u.email, website: u.website }, contact: { company: co.name.replace(/\.$/, ''), name: u.person, title: u.title, phone: u.phone, email: u.email, website: u.website, verified: u.verified, verifiedAt: u.verifiedAt, source: u.phoneSrc || u.emailSrc, listing: u.listing } };
   });
 }
 
