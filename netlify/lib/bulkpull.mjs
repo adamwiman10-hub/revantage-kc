@@ -64,6 +64,11 @@ export const CATEGORIES = {
     tip: 'Large slabs, roofs and docks. Ask for the facilities manager.' },
 };
 
+// Lead types for any search (Apify): the categories plus a catch-all. Not part of the morning rotation.
+export const LEAD_TYPES = { ...CATEGORIES, other: { label: 'Other commercial', type: 'Commercial business',
+  trades: ['roofing', 'hvac', 'electrical', 'cleaning', 'landscaping', 'concrete', 'construction', 'pest'],
+  tip: 'Local business with its own building or lot. Ask for the owner or facilities manager.' } };
+
 // Kansas City metro cities. A ZIP code can be used too (zip-64081).
 export const AREAS = [
   ['kansas-city-mo', 'Kansas City, MO'], ['overland-park', 'Overland Park, KS'], ['lees-summit', "Lee's Summit, MO"],
@@ -82,8 +87,8 @@ export function areaFor(id) {
   return AREAS.find((a) => a.id === s) || null;
 }
 // Only addresses in the KC metro ZIP codes.
-const inMetro = (addr) => /\b(MO|KS)\s+(64[01]\d\d|660\d\d|661\d\d|662\d\d)\b/.test(String(addr || ''));
-const cityState = (addr) => { const m = String(addr || '').match(/,\s*([^,]+),\s*(MO|KS)\s+\d{5}/); return m ? `${m[1]}, ${m[2]}` : ''; };
+export const inMetro = (addr) => /\b(MO|KS)\s+(64[01]\d\d|660\d\d|661\d\d|662\d\d)\b/.test(String(addr || ''));
+export const cityState = (addr) => { const m = String(addr || '').match(/,\s*([^,]+),\s*(MO|KS)\s+\d{5}/); return m ? `${m[1]}, ${m[2]}` : ''; };
 const cleanAddr = (addr) => String(addr || '').replace(/,\s*USA$/, '');
 export const mapsUrl = (placeId) => `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(placeId)}`;
 
@@ -147,14 +152,59 @@ async function sameBusinessAs(k, p, phone, area, known) {
 }
 
 export function leadFor(p, cat, nowIso) {
-  const c = CATEGORIES[cat];
+  const c = LEAD_TYPES[cat] || LEAD_TYPES.other;
   return {
     id: `gp-${p.placeId}`, source: 'Google business listings', tag: TAGS.prospect, pulled: true,
-    title: p.name, type: c.type, tip: c.tip, trades: c.trades, strength: 'possible',
+    title: p.name, type: p.typeName || c.type, tip: c.tip, trades: c.trades, strength: 'possible',
     company: { name: p.company, role: 'business', area: p.area },
     address: p.address, date: nowIso, seen: nowIso, ref: 'Google business listing',
     detail: `${c.label} · ${p.area || p.searchArea}`, url: mapsUrl(p.placeId),
   };
+}
+
+/* ---------- saving businesses (Google pulls and Apify imports) ----------
+   rows: [{ placeId, name, phone (pretty), address (as listed), website, types, typeName }], already filtered
+   to open KC metro businesses with a phone. src: 'google' (Places API: the phone expires after
+   GOOGLE_KEEP_HOURS) or 'apify'. Each business is saved once by place ID; a business already in the
+   contact book is skipped. Answers { added: [...], dupes }. */
+export async function addBusinesses(rows, { cat = 'other', searchLabel = '', query = '', src = 'google', known = null, now = Date.now() } = {}) {
+  const store = db(); const nowIso = new Date(now).toISOString();
+  known ||= await knownBusinesses();
+  const out = { added: [], dupes: 0 }; const leads = [];
+  for (const p of rows) {
+    if (!p.placeId || known.ids.has(p.placeId)) { out.dupes++; continue; }
+    const name = String(p.name || '').trim(); const area = cityState(p.address);
+    // Two businesses can share a name (First Baptist Church): the second one gets its city.
+    let company = name;
+    if (known.companies.has(companyKey(company))) {
+      if (await sameBusinessAs(companyKey(company), { id: p.placeId }, p.phone, area, known)) { out.dupes++; continue; }
+      company = `${name} (${area.split(',')[0] || searchLabel})`;
+      if (known.companies.has(companyKey(company))) { out.dupes++; continue; }
+    }
+    const rec = { placeId: p.placeId, name, company, phone: p.phone, website: /^https?:\/\//i.test(p.website || '') ? p.website : '',
+      address: cleanAddr(p.address), area, types: (p.types || []).slice(0, 8), ...(p.typeName ? { typeName: p.typeName } : {}),
+      cat, searchArea: searchLabel, query, src, firstSeen: nowIso, ...(src === 'google' ? { googleAt: nowIso } : {}) };
+    known.ids.add(p.placeId); known.companies.add(companyKey(company)); known.areas?.set(companyKey(company), area);
+    const key = companyKey(company);
+    await Promise.all([
+      store.set(`gplace:${p.placeId}`, rec),
+      // A Places API phone is a Google phone (hidden after GOOGLE_KEEP_HOURS); an Apify phone is kept.
+      store.set(`contact:${key}`, { key, name: company, area, created: nowIso, tries: 1, sourcesTried: [src], lastTry: nowIso,
+        phone: p.phone, phoneSrc: src, placeId: p.placeId, ...(src === 'google' ? { googleAt: nowIso } : {}), website: rec.website, status: 'found',
+        verified: src === 'google' ? 'From their Google business listing' : 'From their Google Maps listing (Apify)', verifiedAt: nowIso, bulk: true }),
+    ]);
+    leads.push(leadFor(rec, cat, nowIso));
+    out.added.push({ placeId: p.placeId, name, phone: p.phone, address: rec.address, website: rec.website, category: p.typeName || (LEAD_TYPES[cat] || LEAD_TYPES.other).label });
+  }
+  if (leads.length) {
+    await updatePool((latest) => {
+      const have = new Set((latest.items || []).map((l) => l.id));
+      const all = [...leads.filter((l) => !have.has(l.id)), ...(latest.items || [])].sort((x, y) => String(y.date).localeCompare(String(x.date)));
+      const sources = { ...(latest.sources || {}), gplaces: { name: 'Google business listings', ok: true, count: all.filter((l) => l.pulled).length } };
+      return { ...latest, items: all, sources, changedAt: nowIso };
+    });
+  }
+  return out;
 }
 
 /* ---------- one page of one search ----------
@@ -185,49 +235,21 @@ export async function pullPage({ cat, area, v = 0, pageToken = '', force = false
   const nowIso = new Date(now).toISOString();
   known ||= await knownBusinesses();
   const out = { query, added: [], dupes: 0, noPhone: 0, outside: 0, closed: 0, next: res?.next || '' };
-  const leads = [];
+  const rows = [];
   for (const p of res?.places || []) {
     if (!p.id || known.ids.has(p.id)) { out.dupes++; continue; }
     if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') { out.closed++; continue; }
     if (!inMetro(p.formattedAddress)) { out.outside++; continue; }
-    const phone = placePhone(p);
-    if (!phone) { out.noPhone++; continue; }
-    const name = String(p.displayName?.text || '').trim();
-    if (!name) { out.noPhone++; continue; }
-    const area = cityState(p.formattedAddress);
-    // Two businesses can share a name (First Baptist Church): the second one gets its city.
-    let company = name;
-    if (known.companies.has(companyKey(company))) {
-      if (await sameBusinessAs(companyKey(company), p, phone, area, known)) { out.dupes++; continue; }
-      company = `${name} (${area.split(',')[0] || a.label})`;
-      if (known.companies.has(companyKey(company))) { out.dupes++; continue; }
-    }
-    const rec = { placeId: p.id, name, company, phone, website: /^https?:\/\//i.test(p.websiteUri || '') ? p.websiteUri : '',
-      address: cleanAddr(p.formattedAddress), area, types: (p.types || []).slice(0, 8), cat, searchArea: a.label, query, firstSeen: nowIso, googleAt: nowIso };
-    known.ids.add(p.id); known.companies.add(companyKey(company)); known.areas?.set(companyKey(company), area);
-    const key = companyKey(company);
-    await Promise.all([
-      store.set(`gplace:${p.id}`, rec),
-      // The phone goes in the contact book as a Google phone, so it is hidden after GOOGLE_KEEP_HOURS like the others.
-      store.set(`contact:${key}`, { key, name: company, area, created: nowIso, tries: 1, sourcesTried: ['google'], lastTry: nowIso,
-        phone, phoneSrc: 'google', placeId: p.id, googleAt: nowIso, website: rec.website, status: 'found',
-        verified: 'From their Google business listing', verifiedAt: nowIso, bulk: true }),
-    ]);
-    leads.push(leadFor(rec, cat, nowIso));
-    out.added.push({ placeId: p.id, name, phone, address: rec.address, website: rec.website, category: CATEGORIES[cat].label });
+    const phone = placePhone(p); const name = String(p.displayName?.text || '').trim();
+    if (!phone || !name) { out.noPhone++; continue; }
+    rows.push({ placeId: p.id, name, phone, address: p.formattedAddress, website: p.websiteUri, types: p.types });
   }
+  const saved = await addBusinesses(rows, { cat, searchLabel: a.label, query, src: 'google', known, now });
+  out.added = saved.added; out.dupes += saved.dupes;
   await count(1, out.added.length); // counted even when Google answered with an error: better to undercount what's left
   // A failed search is not marked as done, so it runs again later.
   await store.set(comboKey, error ? { ...(combo || {}), query, lastError: error, errorAt: nowIso }
     : { at: nowIso, query, pages: pageToken ? (combo?.pages || 0) + 1 : 1, added: (pageToken ? combo?.added || 0 : 0) + out.added.length });
-  if (leads.length) {
-    await updatePool((latest) => {
-      const have = new Set((latest.items || []).map((l) => l.id));
-      const all = [...leads.filter((l) => !have.has(l.id)), ...(latest.items || [])].sort((x, y) => String(y.date).localeCompare(String(x.date)));
-      const sources = { ...(latest.sources || {}), gplaces: { name: 'Google business listings', ok: true, count: all.filter((l) => l.pulled).length } };
-      return { ...latest, items: all, sources, changedAt: nowIso };
-    });
-  }
   if (error) { out.error = error; out.next = ''; }
   out.usage = await googleUsage();
   return out;

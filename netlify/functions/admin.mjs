@@ -273,6 +273,27 @@ export default async (req) => {
         return json(await B.pullPage({ cat: String(b.cat || ''), area: String(b.area || ''), v: Math.max(0, Math.min(5, Number(b.v) || 0)), pageToken: String(b.pageToken || '').slice(0, 2000), force: !!b.force }));
       } catch (e) { return json({ error: String(e.message || e) }, 400); }
     }
+    /* ---- Apify: any search, imported as leads (apify.mjs) ---- */
+    if (route === 'apify' && m === 'GET') {
+      const A = await import('../lib/apify.mjs'); const B = await import('../lib/bulkpull.mjs');
+      // Runs that finished while nobody was watching are imported now (a few at a time).
+      const pending = (await A.recentRuns(20)).filter((r) => !r.imported).slice(0, 3);
+      for (const r of pending) await A.checkRun(r.id).catch(() => null);
+      const runs = (await A.recentRuns(10)).map(({ businesses, ...r }) => r);
+      return json({ keySet: !!A.apifyKey(), usage: await A.apifyUsage(), runs, maxPerRun: A.MAX_PER_RUN,
+        leadTypes: Object.entries(B.LEAD_TYPES).map(([id, c]) => ({ id, label: c.label })), areas: B.AREAS.map(({ id, label }) => ({ id, label })) });
+    }
+    if (route === 'apify/start' && m === 'POST') {
+      const A = await import('../lib/apify.mjs');
+      const b = await body(req);
+      try { return json({ run: await A.startRun({ query: b.query, area: String(b.area || ''), max: b.max, cat: String(b.cat || 'other') }), usage: await A.apifyUsage() }); }
+      catch (e) { return json({ error: String(e.message || e) }, 400); }
+    }
+    if (route === 'apify/run' && m === 'GET') {
+      const A = await import('../lib/apify.mjs');
+      try { return json({ run: await A.checkRun(url.searchParams.get('id')), usage: await A.apifyUsage() }); }
+      catch (e) { return json({ error: String(e.message || e) }, 400); }
+    }
     if (route === 'places-test') {
       const key = process.env.GOOGLE_PLACES_API_KEY;
       if (!key) return json({ ok: false, problem: 'GOOGLE_PLACES_API_KEY is not set for Functions. Add it in Netlify, then redeploy.' });

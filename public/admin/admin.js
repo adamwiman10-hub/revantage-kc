@@ -596,7 +596,9 @@ async function bulk() {
     <div id="b-combos" class="small"></div>
     <div id="b-log" class="small" style="margin-top:10px"></div>
     <div id="b-results"></div>
-  </section>`;
+  </section>
+  <section class="panel" id="apify"><h2>Search anything (Apify)</h2><p class="muted">Loading…</p></section>`;
+  apifyPanel();
   const $cat = $('#b-cat'), $area = $('#b-area'), $zip = $('#b-zip');
   const areaVal = () => ($area.value === 'zip' ? `zip-${$zip.value.trim()}` : $area.value);
   const showUsage = (u) => { $('#gusage-wrap').innerHTML = usagePanel(u, d.daily); };
@@ -648,6 +650,63 @@ async function bulk() {
     } catch (err) { say(`<span class="err">${esc(err.message)}</span>`); }
     running = false; $('#b-go').disabled = false; $('#b-stop').hidden = true;
     combos();
+  });
+}
+
+/* Apify any-search import (inside Bulk Pull KC Leads) */
+const money2 = (n) => `$${Number(n || 0).toFixed(2)}`;
+async function apifyPanel() {
+  const box = $('#apify'); if (!box) return;
+  let d;
+  try { d = await api('apify'); } catch (e) { box.innerHTML = `<h2>Search anything (Apify)</h2><div class="flash flash-error">${esc(e.message)}</div>`; return; }
+  let u = d.usage;
+  function spendHtml(u) { return `<div class="gu"><div class="row between"><strong>Apify spending this month</strong><span><b>${esc(money2(u.spent))}</b> / ${esc(money2(u.limit))} limit</span></div>
+      <div class="gmeter"><span style="width:${Math.min(100, Math.round((100 * (u.spent + u.pending)) / (u.limit || 1)))}%" class="${u.left <= 0 ? 'bad' : (u.spent + u.pending) / (u.limit || 1) >= 0.75 ? 'warn' : ''}"></span></div>
+      <p class="small muted" style="margin:4px 0 0">${esc(money2(u.left))} left${u.pending ? ` (${esc(money2(u.pending))} held for a search still running)` : ''} · ${esc(u.runs)} search${u.runs === 1 ? '' : 'es'}, ${esc(u.places)} places found, ${esc(u.added)} added. Change the limit in Settings.</p></div>`; }
+  const runRow = (r) => `<li><strong>"${esc(r.query)}"</strong> in ${esc(r.areaLabel)} · ${r.imported ? `${esc(r.added || 0)} new of ${esc(r.found || 0)} found${r.dupes ? `, ${esc(r.dupes)} already had` : ''} · ${esc(money2(r.spent))}` : `<span class="chip chip-info">${esc(r.status === 'READY' ? 'starting' : String(r.status || '').toLowerCase())}</span>`}${r.status && !['SUCCEEDED', 'READY', 'RUNNING'].includes(r.status) ? ` <span class="err">(${esc(r.status.toLowerCase())})</span>` : ''} · ${esc(ago(r.startedAt))}</li>`;
+  box.innerHTML = `<h2>Search anything (Apify)</h2>
+    <p class="hint">Type any search and pick a city. Apify's Google Maps Scraper finds the businesses (usually 1 to 3 minutes), and every open KC business with a phone that you don't already have is imported as a lead. Apify phones are kept; they don't disappear after a day like the Google search phones above.</p>
+    ${d.keySet ? '' : '<div class="flash flash-error">Add APIFY_API_TOKEN in Netlify (Site configuration, Environment variables, mark it secret), then deploy.</div>'}
+    <div id="a-usage">${spendHtml(u)}</div>
+    <form id="a-form" class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end;margin-top:10px">
+      <div class="field" style="margin:0;flex:1 1 220px"><label for="a-q">Search for</label><input id="a-q" maxlength="80" placeholder="property management, auto body shop, dentist office…" required></div>
+      <div class="field" style="margin:0"><label for="a-area">City</label><select id="a-area">${d.areas.map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join('')}<option value="zip">ZIP code…</option></select></div>
+      <div class="field" style="margin:0" id="a-zip-f" hidden><label for="a-zip">ZIP code</label><input id="a-zip" inputmode="numeric" maxlength="5" placeholder="64081" style="width:90px"></div>
+      <div class="field" style="margin:0"><label for="a-max">How many</label><select id="a-max">${[100, 200, 300, d.maxPerRun].map((n) => `<option value="${n}"${n === 100 ? ' selected' : ''}>up to ${n}</option>`).join('')}</select></div>
+      <div class="field" style="margin:0"><label for="a-cat">Lead type (who gets it)</label><select id="a-cat">${d.leadTypes.map((c) => `<option value="${esc(c.id)}"${c.id === 'other' ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select></div>
+      <button class="btn btn-primary" id="a-go" type="submit"${d.keySet ? '' : ' disabled'}>IMPORT FROM APIFY</button>
+    </form>
+    <p class="small" id="a-est" style="margin:6px 0 0"></p>
+    <div id="a-status" class="small" style="margin-top:10px" aria-live="polite"></div>
+    <div id="a-results"></div>
+    ${d.runs.length ? `<h3 style="margin-top:14px">Recent Apify searches</h3><ul class="plain small">${d.runs.map(runRow).join('')}</ul>` : ''}`;
+  const est = () => { const n = Number($('#a-max').value); const cost = (n / 1000) * u.per1000 + 0.01; $('#a-est').textContent = `About ${money2(cost)} for up to ${n} places (${money2(u.per1000)} per 1,000). Apify stops at ${money2(Math.min(u.left, Math.max(cost, 0.05)))}, so it can't go past your limit.`; return cost; };
+  est(); $('#a-max').addEventListener('change', est);
+  $('#a-area').addEventListener('change', () => { $('#a-zip-f').hidden = $('#a-area').value !== 'zip'; });
+  $('#a-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const area = $('#a-area').value === 'zip' ? `zip-${$('#a-zip').value.trim()}` : $('#a-area').value;
+    if ($('#a-area').value === 'zip' && !/^\d{5}$/.test($('#a-zip').value.trim())) { toast('Type a 5-digit ZIP code.', true); return; }
+    const q = $('#a-q').value.trim(), where = $('#a-area').value === 'zip' ? `ZIP ${$('#a-zip').value.trim()}` : $('#a-area').selectedOptions[0].textContent;
+    if (!confirm(`Search Apify for "${q}" in ${where}?\n\nAbout ${money2(est())} of the ${money2(u.left)} left on your Apify limit this month.`)) return;
+    const go = $('#a-go'), st = $('#a-status'); go.disabled = true; $('#a-results').innerHTML = '';
+    try {
+      const { run, usage } = await api('apify/start', { method: 'POST', body: { query: q, area, max: Number($('#a-max').value), cat: $('#a-cat').value } });
+      if (usage) { u = usage; $('#a-usage').innerHTML = spendHtml(u); }
+      const t0 = Date.now();
+      let r = run;
+      while (!r.imported) {
+        st.innerHTML = `<span class="chip chip-info">Searching</span> Apify is looking up "${esc(q)}" in ${esc(where)} on Google Maps… ${Math.round((Date.now() - t0) / 1000)} s. You can leave this page: the results are imported when you come back.`;
+        await new Promise((ok) => setTimeout(ok, 5000));
+        if (!document.body.contains(st)) return; // the page changed: imported on the next visit
+        const res = await api(`apify/run?id=${encodeURIComponent(run.id)}`); r = res.run;
+        if (res.usage) { u = res.usage; $('#a-usage').innerHTML = spendHtml(u); }
+      }
+      const list = r.businesses || [];
+      st.innerHTML = `<strong>Done:</strong> ${esc(r.added)} new business${r.added === 1 ? '' : 'es'} imported from ${esc(r.found)} found${r.dupes ? ` · ${esc(r.dupes)} already had` : ''}${r.noPhone ? ` · ${esc(r.noPhone)} no phone` : ''}${r.outside ? ` · ${esc(r.outside)} outside KC` : ''}${r.closed ? ` · ${esc(r.closed)} closed` : ''} · cost ${esc(money2(r.spent))}.${r.status !== 'SUCCEEDED' ? ` <span class="err">Apify stopped early (${esc(r.status.toLowerCase())}); what it found was imported.</span>` : ''}`;
+      $('#a-results').innerHTML = list.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Business</th><th>Phone</th><th>Type</th><th>Address</th></tr></thead><tbody>${list.map((p) => `<tr><td>${p.website ? `<a href="${esc(p.website)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}</td><td><a href="tel:${esc(p.phone.replace(/\D/g, ''))}">${esc(p.phone)}</a></td><td>${esc(p.category)}</td><td>${esc(p.address)}</td></tr>`).join('')}</tbody></table></div>` : '';
+    } catch (err) { st.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+    go.disabled = false;
   });
 }
 
