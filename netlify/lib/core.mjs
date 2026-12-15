@@ -33,6 +33,14 @@ export function db() {
   if (!_db) _db = process.env.RKC_LOCAL_STORE ? localStore(process.env.RKC_LOCAL_STORE) : blobStore();
   return _db;
 }
+// One writer at a time for something several jobs update (a customer's lead list, the lead pool).
+// The second caller waits up to 6 seconds; a lock older than 20 seconds is ignored.
+export async function withLock(key, fn) {
+  const store = db();
+  for (let i = 0; i < 12; i++) { const l = await store.get(key); if (!l || Date.now() - l.at > 20e3) break; await new Promise((r) => setTimeout(r, 500)); }
+  await store.set(key, { at: Date.now() });
+  try { return await fn(); } finally { await store.del(key); }
+}
 export async function getAll(prefix) {
   const store = db();
   const keys = await store.keys(prefix);

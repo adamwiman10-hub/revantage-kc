@@ -430,7 +430,7 @@ export async function loadContacts() {
 export function attachContacts(items, { byKey, byLead, byAddr = new Map(), byOwner = new Map() }, now = Date.now()) {
   return items.map((l) => {
     const m = byLead.get(l.id);
-    if (m) return { ...l, contact: { company: m.company || companyOf(l)?.name || '', name: m.name || '', title: m.title || '', phone: m.phone || '', email: m.email || '', website: m.website || '', verified: 'Checked by Revantage KC', verifiedAt: m.at, source: 'admin' } };
+    if (m) return { ...l, contact: { company: m.company || companyOf(l)?.name || '', name: m.name || '', title: m.title || '', phone: m.phone || '', email: m.email || '', website: m.website || '', verified: m.verified || 'Checked by Revantage KC', verifiedAt: m.at, source: 'admin' } };
     const co = companyOf(l);
     if (!co) {
       // No company named: first a business Google lists at this exact address.

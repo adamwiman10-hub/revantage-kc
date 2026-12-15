@@ -14,7 +14,7 @@ import { normPhone } from '../lib/clients.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { stripeOn, stripeApi, priceFor, planOfSession } from '../lib/stripe.mjs';
 import { provisionCustomer } from '../lib/provision.mjs';
-import { syncCustomer, assignedFor, tradeKnown, ASSIGNED_ID } from '../lib/assign.mjs';
+import { syncCustomer, assignedFor, tradeKnown, ASSIGNED_ID, poolStamp } from '../lib/assign.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
 import { getClient, statsFor, leadsFor as pageLeads } from '../lib/clients.mjs';
@@ -155,7 +155,7 @@ export default async (req) => {
     const items = pool.filter((l) => leadPublishable(l) || ownerable(l));
     // Their lead list is kept up to date: a first batch on the first visit after checkout (usually the
     // webhook did it already), then new leads that fit them as they come in.
-    if (!as) await syncCustomer(email, { pool: { items: pool, fetchedAt: pub.fetchedAt || '' } }).catch((e) => console.error('assign', e.message));
+    if (!as) await syncCustomer(email, { pool: { items: pool, fetchedAt: poolStamp(pub) } }).catch((e) => console.error('assign', e.message));
     const ownerUsed = (await store.get(`ownerclicks:${email}:${statMonth()}`))?.n || 0;
     const states = new Map((await getAll(`leadstate:${email}:`)).map((x) => [x.id, x]));
     const mine = leadsFor(c.profile, items).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
@@ -173,11 +173,12 @@ export default async (req) => {
       page = {
         url: `${s}/c/${cl.slug}/`, live: cl.active !== false, hidden: !!cl.hidden, crm: !!cl.webhook, sendTo: cl.email || '',
         views: st.views, calls: st.calls, leads30: st.leads, thisWeek: wk(0, 7), lastWeek: wk(7, 14), series,
-        requests: all.map((l) => ({ id: l.id, at: l.at, name: l.event === 'missed_call' ? 'Missed call' : l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address || [l.missed?.city, l.missed?.state].filter(Boolean).join(', '), message: l.fields.message, source: l.event === 'missed_call' ? 'Missed call' : 'Your lead page', status: l.status || 'new', amount: l.amount || '' })),
+        requests: all.map((l) => ({ id: l.id, at: l.at, name: l.event === 'missed_call' ? 'Missed call' : l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address || [l.missed?.city, l.missed?.state].filter(Boolean).join(', '), message: l.fields.message, source: l.event === 'missed_call' ? 'Missed call' : 'Your lead page', tag: 'Inbound Quote', status: l.status || 'new', amount: l.amount || '' })),
       };
     }
+    // Every row is tagged: Inbound Quote (a person asked for a quote) or Local Prospect (a lead we found).
     // Homeowners who asked Revantage KC for quotes and were sent to this customer.
-    const homeowners = (await getAll(`quotelead:${email}:`)).map((q) => ({ id: q.id, at: q.at, name: q.fields?.name, phone: q.fields?.phone, email: q.fields?.email, service: q.trade || q.fields?.trade, address: q.fields?.address, message: q.fields?.details, source: 'Revantage KC', status: q.status || 'new', amount: q.amount || '' }));
+    const homeowners = (await getAll(`quotelead:${email}:`)).map((q) => ({ id: q.id, at: q.at, name: q.fields?.name, phone: q.fields?.phone, email: q.fields?.email, service: q.trade || q.fields?.trade, address: q.fields?.address, message: q.fields?.details, source: 'Revantage KC', tag: 'Inbound Quote', status: q.status || 'new', amount: q.amount || '' }));
     // Leads we matched to them automatically (assign.mjs). Phone and email are the latest we have.
     const poolById = new Map(pool.map((l) => [l.id, l]));
     const matched = (await assignedFor(email)).items.map((a) => {
@@ -185,7 +186,7 @@ export default async (req) => {
       const ct = l.contact || a.lead?.contact || {};
       const st = states.get(a.leadId) || {};
       return { id: a.id, leadId: a.leadId, kind: 'match', at: a.at, name: ct.company || ct.name || companyOf(l)?.name || l.title || l.type || 'Lead', phone: ct.phone || '', email: ct.email || '',
-        service: l.type || '', address: l.address || '', url: l.url || '', source: l.source || 'Revantage KC', status: st.status || (st.contacted ? 'called' : 'new'), amount: st.amount || '' };
+        service: l.type || '', address: l.address || '', url: l.url || '', source: l.source || 'Revantage KC', tag: 'Local Prospect', status: st.status || (st.contacted ? 'called' : 'new'), amount: st.amount || '' };
     });
     const routed = [...(page?.requests || []), ...homeowners, ...matched].sort((a, b) => b.at.localeCompare(a.at));
     const requests = routed.slice(0, 300);

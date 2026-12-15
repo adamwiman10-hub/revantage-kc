@@ -1813,3 +1813,165 @@ test('every plan gets matching leads in /portal right after checkout; new leads 
     for (const k of await store.keys('leadcontact:t77-')) await store.del(k);
   }
 });
+
+test('lead upload helpers: CSV with quotes and odd headers, trade words, tags, $49+ plans first for quote requests, Starter alerts daily', async () => {
+  const { parseCsv, normTrade, tagOf, readLead } = await import('../netlify/lib/ingest.mjs');
+  const { pickCustomers } = await import('../netlify/lib/quotes.mjs');
+  const { alertDue } = await import('../netlify/lib/alerts.mjs');
+  const csv = '﻿Tag,Business Name,Phone Number,Category,Description\r\n\r\nLocal Prospect,"Lee, Rentals",913-204-7002,Lawn care,"Says ""call after 5""\nthen email"\r\nInbound Quote,,816-204-7003,Plumber,Leak\r\n';
+  const { headers, rows } = parseCsv(csv);
+  assert.deepEqual(headers, ['tag', 'company', 'phone', 'trade', 'details']);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].company, 'Lee, Rentals'); assert.equal(rows[0].details, 'Says "call after 5"\nthen email'); assert.equal(rows[1].trade, 'Plumber');
+  assert.equal(parseCsv('tag\tname\nInbound Quote\tPat').rows[0].name, 'Pat', 'tab separated works too');
+  assert.equal(normTrade('Plumber'), 'hvac'); assert.equal(normTrade('Lawn care'), 'landscaping'); assert.equal(normTrade('kitchen remodel'), 'construction');
+  assert.equal(normTrade('Plumbing, heating or cooling'), 'hvac'); assert.equal(normTrade('Commercial cleaning'), 'cleaning'); assert.equal(normTrade('ROOFING'), 'roofing');
+  assert.equal(normTrade('underwater basket weaving'), ''); assert.equal(normTrade('Other'), '');
+  assert.equal(tagOf('Inbound Quote'), 'quote'); assert.equal(tagOf('local prospect'), 'prospect'); assert.equal(tagOf('', 'prospect'), 'prospect'); assert.equal(tagOf('???'), '');
+  assert.match(readLead({ tag: 'Inbound Quote', name: 'Pat', phone: '913-204-7001', city: 'Olathe', trade: 'roofing', details: 'Leak', consent: 'no' }).error, /consent/);
+  assert.match(readLead({ tag: 'Inbound Quote', name: 'Pat', phone: '913-204-7001', city: 'Olathe', trade: 'roofing', details: 'Leak', consent: { given: true, text: 'ok', at: '2026-12-01' } }, { strictConsent: true }).error, /exact words/);
+  assert.equal(readLead({ tag: 'Inbound Quote', name: 'Pat', phone: '913-204-7001', city: 'Olathe', trade: 'roofing', details: 'Leak', consent: 'Yes' }).error, undefined);
+  assert.match(readLead({ tag: 'Local Prospect', company: 'X', city: 'Olathe', trade: 'roofing' }).error, /phone number or email/);
+  assert.match(readLead({ company: 'X', phone: '913-204-7001', city: 'Olathe', trade: 'roofing' }).error, /Tag must be/);
+  assert.equal(readLead({ company: 'X', phone: '913-204-7001', city: 'Olathe', trade: 'roofing' }, { tag: 'Local Prospect' }).tag, 'prospect', 'the upload default tag fills blanks');
+  // Quote requests: Enterprise, then the other $49+ plans, then Leads only (3 at most).
+  const cust = (email, plan, city) => ({ email, plan, status: 'active', profile: { industry: 'roofing', city, state: 'KS' } });
+  const q = { fields: { trade: 'roofing', address: '1 Main St, Olathe, KS' } };
+  const order = pickCustomers([cust('lite@x', 'leads', 'Olathe'), cust('pro@x', 'professional', 'Lenexa'), cust('ent@x', 'enterprise', 'Lenexa'), cust('st@x', 'starter', 'Olathe')], q).map((c) => c.email);
+  assert.deepEqual(order, ['ent@x', 'st@x', 'pro@x']);
+  assert.deepEqual(pickCustomers([cust('lite@x', 'leads', 'Olathe'), cust('pro@x', 'professional', 'Lenexa')], q).map((c) => c.email), ['pro@x', 'lite@x'], 'Leads only still gets a spot when there is room');
+  // Lead alert emails: Starter and up every day, Leads only weekly.
+  const now = new Date('2026-12-04T13:00:00Z').getTime();
+  const sent = '2026-12-03T12:00:00Z';
+  assert.equal(alertDue({ plan: 'starter', status: 'active', lastLeadAlertAt: sent }, now), true);
+  assert.equal(alertDue({ plan: 'leads', status: 'active', lastLeadAlertAt: sent }, now), false);
+});
+
+test('lead upload and webhook: Inbound Quotes and Local Prospects reach matching /portal subscribers right away, and survive the daily pull', async () => {
+  const store = db();
+  const { codeHash } = await import('../netlify/functions/my.mjs');
+  const { poolStamp } = await import('../netlify/lib/assign.mjs');
+  const { refreshLeads } = await import('../netlify/lib/leads.mjs');
+  const ingest = (await import('../netlify/functions/leads-ingest.mjs')).default;
+  const intake = await import('../netlify/lib/intake.mjs');
+  const oldPool = await store.get('leads:public');
+  const now = new Date().toISOString();
+  const pool0 = { fetchedAt: now, sources: {}, items: [{ id: 't78-permit', title: 'New home being built', type: 'New home being built', address: '1 Permit Rd, Olathe, KS', date: now, source: 'Olathe permits', trades: ['roofing'], seen: now }] };
+  await store.set('leads:public', pool0);
+  const custs = [['t78-ent@example.com', 'enterprise', 'Ent Roofing', 'roofing', 'Olathe'], ['t78-pro@example.com', 'professional', 'Pro Roofing', 'roofing', 'Overland Park'],
+    ['t78-lite@example.com', 'leads', 'Lite Roofing', 'roofing', 'Olathe'], ['t78-land@example.com', 'starter', 'Land Co', 'landscaping', 'Olathe']];
+  for (const [email, plan, business_name, industry, city] of custs) {
+    await store.set(`cust:${email}`, { email, plan, status: 'active', profile: { business_name, industry, city, state: 'KS' }, history: [] });
+    await store.set(`assignidx:${email}`, { ids: [], months: {}, seed: { key: `${industry}|${city.toLowerCase()}`, at: now }, poolAt: poolStamp(pool0) });
+  }
+  const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const upload = async (body) => { const r = await admin(new Request('https://x.test/api/admin/leads-upload', { method: 'POST', headers: { cookie, 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })); return { status: r.status, d: await r.json() }; };
+  const signIn = async (email) => {
+    await store.set(`mycode:${email}`, { h: codeHash(email, '111222'), exp: Date.now() + 600e3, tries: 0 });
+    const r = await my(new Request('https://x.test/api/my/code', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ email, code: '111222' }) }));
+    return (await my(new Request('https://x.test/api/my', { headers: { cookie: r.headers.get('set-cookie').split(';')[0], 'x-rkc': '1' } }))).json();
+  };
+  const csv = [
+    'Tag,Name,Business Name,Phone Number,Email,Address,City,State,Zip,Category,Description,Consent,Consent Text,List',
+    'Inbound Quote,Ann Quote,,913-204-7001,ann@example.com,12 Hail Ct,Olathe,KS,66061,Roofer,"Hail damage, ""urgent""",yes,I agree that local contractors may contact me about a quote.,Spring flyer',
+    'Local Prospect,Jo Lee,Lee Rentals LLC,913-204-7002,,500 Oak Ave,Olathe,KS,66061,Roofing,Manages 12 rentals,,,Olathe landlord list',
+    'Local Prospect,Sam Yard,Yard Pros Inc,,sam@yardpros.com,1 Lawn Way,Olathe,KS,66062,lawn care,Needs a mowing contract,,,Olathe landlord list',
+    'Inbound Quote,No Consent,,913-204-7003,,,Lenexa,KS,,Roofing,Leak,no,,x',
+    'Local Prospect,Bad Trade,Bad Co,913-204-7004,,,Olathe,KS,,underwater basket weaving,,,,x',
+    'Local Prospect,Jo Lee again,Lee Rentals LLC,(913) 204-7002,,500 Oak Ave,Olathe,KS,66061,roofing,dup row,,,x',
+  ].join('\n');
+  const realFetch = globalThis.fetch;
+  try {
+    assert.equal((await upload({ csv: 'just one line' })).status, 400, 'a header line and at least one row');
+    // 1. Check the file: every row explained, nothing saved.
+    const { status, d } = await upload({ csv, dry: true });
+    assert.equal(status, 200); assert.equal(d.dry, true);
+    assert.deepEqual(d.counts.quote, { ok: 1, duplicate: 0, error: 1, waiting: 0 }); assert.deepEqual(d.counts.prospect, { ok: 2, duplicate: 1, error: 1, waiting: 0 });
+    const row = (name) => d.results.find((r) => r.name === name);
+    assert.equal(row('Ann Quote').row, 2); assert.equal(row('Ann Quote').tag, 'Inbound Quote'); assert.equal(row('Ann Quote').trade, 'Roofing');
+    assert.equal(row('Ann Quote').sentTo[0], 'Ent Roofing', 'Enterprise first'); assert.ok(!row('Ann Quote').sentTo.includes('Lite Roofing'), '$49+ plans before Leads only');
+    assert.ok(['Ent Roofing', 'Pro Roofing', 'Lite Roofing'].every((n) => row('Lee Rentals LLC').sentTo.includes(n))); assert.ok(!row('Lee Rentals LLC').sentTo.includes('Land Co'));
+    assert.ok(row('Yard Pros Inc').sentTo.includes('Land Co')); assert.ok(!row('Yard Pros Inc').sentTo.includes('Ent Roofing'));
+    assert.match(row('No Consent').error, /consent/); assert.match(row('Bad Co').error, /trade/);
+    assert.equal(d.results.find((r) => r.row === 7).status, 'duplicate');
+    assert.equal((await store.get('leads:public')).items.length, 1, 'pool unchanged'); assert.equal(await store.get('quotedupe:9132047001:roofing'), null, 'no request saved');
+
+    // 2. Send: the quote goes out now, prospects land in matching dashboards.
+    const sent = (await upload({ csv, dry: false })).d;
+    assert.equal(sent.dry, false);
+    const ann = sent.results.find((r) => r.name === 'Ann Quote');
+    assert.equal(ann.status, 'sent'); assert.equal(ann.sentTo[0], 'Ent Roofing'); assert.ok(!ann.sentTo.includes('Lite Roofing'));
+    const sub = await store.get(`sub:${ann.id}`);
+    assert.equal(sub.source, 'Uploaded list: Spring flyer'); assert.equal(sub.status, 'new'); assert.match(sub.consent.text, /local contractors may contact me/);
+    assert.ok(await store.get(`quotelead:t78-ent@example.com:${ann.id}`)); assert.equal(await store.get(`quotelead:t78-lite@example.com:${ann.id}`), null);
+    const lee = sent.results.find((r) => r.name === 'Lee Rentals LLC'), yard = sent.results.find((r) => r.name === 'Yard Pros Inc');
+    assert.equal(lee.status, 'added'); assert.ok(lee.sentTo.includes('Lite Roofing')); assert.ok(yard.sentTo.includes('Land Co'));
+    assert.ok(sent.assigned.added >= 4);
+    const pool = await store.get('leads:public');
+    const item = pool.items.find((l) => l.id === lee.id);
+    assert.equal(item.tag, 'Local Prospect'); assert.equal(item.uploaded, true); assert.equal(item.source, 'Olathe landlord list'); assert.deepEqual(item.trades, ['roofing']);
+    assert.equal((await store.get(`leadcontact:${lee.id}`)).phone, '(913) 204-7002');
+    assert.ok(pool.changedAt > pool.fetchedAt); assert.equal(pool.sources.uploads.count, 2);
+    assert.ok((await store.get('assignidx:t78-ent@example.com')).ids.includes(lee.id));
+    assert.ok(!(await store.get('assignidx:t78-land@example.com')).ids.includes(lee.id));
+    // In /portal, tagged.
+    let p = await signIn('t78-lite@example.com');
+    const leeRow = p.requests.find((q) => q.leadId === lee.id);
+    assert.equal(leeRow.tag, 'Local Prospect'); assert.equal(leeRow.phone, '(913) 204-7002'); assert.equal(leeRow.source, 'Olathe landlord list'); assert.equal(leeRow.name, 'Lee Rentals LLC');
+    p = await signIn('t78-ent@example.com');
+    assert.equal(p.requests.find((q) => q.name === 'Ann Quote').tag, 'Inbound Quote');
+    // The same file again: nothing is sent twice.
+    const again = (await upload({ csv, dry: false })).d;
+    assert.equal(again.results.find((r) => r.name === 'Ann Quote').status, 'duplicate'); assert.equal(again.results.find((r) => r.name === 'Lee Rentals LLC').status, 'duplicate');
+    assert.equal((await store.get('assignidx:t78-ent@example.com')).ids.filter((x) => x === lee.id).length, 1);
+
+    // 3. The webhook: lead partner key required; same rules, webhook consent needs the exact words.
+    const { key } = await intake.createPartner('Zap Feed');
+    const post = (body, k = key) => ingest(new Request('https://x.test/api/leads/ingest', { method: 'POST', headers: { ...(k ? { authorization: `Bearer ${k}` } : {}), 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+    assert.equal((await post({ tag: 'Local Prospect' }, '')).status, 401);
+    assert.equal((await post({ tag: 'Local Prospect' }, 'rkcp_wrongwrongwrongwrongwrong')).status, 401);
+    assert.equal((await post({ tag: 'Local Prospect', company: 'No phone' })).status, 422);
+    const hook = await post({ source: 'Zap', leads: [
+      { tag: 'Local Prospect', company: 'Hook Roof Supply', phone: '816-204-7010', city: 'Olathe', state: 'KS', trade: 'roofing' },
+      { tag: 'Inbound Quote', name: 'Short Consent', phone: '816-204-7011', city: 'Olathe', trade: 'roofing', details: 'Gutters', consent: { given: true, text: 'ok', at: now } },
+      { tag: 'Inbound Quote', name: 'Web Quote', phone: '816-204-7012', city: 'Olathe', zip: '66061', trade: 'roofing', details: 'Roof leak over the garage', lead_id: 'z-1', consent: { given: true, text: 'I agree that up to 3 roofers may contact me.', at: now } },
+    ] });
+    assert.equal(hook.status, 200);
+    const h = await hook.json();
+    assert.equal(h.accepted, 2); assert.equal(h.errors, 1);
+    assert.deepEqual(h.results.map((x) => x.index), [0, 1, 2], 'index = position in the list');
+    assert.equal(h.results[0].status, 'added'); assert.match(h.results[1].error, /exact words/); assert.equal(h.results[2].status, 'sent'); assert.ok(h.results[2].sent_to >= 1);
+    const hookId = h.results[0].id;
+    assert.ok((await store.get('assignidx:t78-ent@example.com')).ids.includes(hookId), 'in their /portal list right away');
+    assert.equal((await store.get(`sub:${h.results[2].id}`)).source, 'Lead feed: Zap Feed');
+    assert.equal((await post({ leads: [{ tag: 'Inbound Quote', name: 'Web Quote', phone: '816-204-7012', city: 'Olathe', trade: 'roofing', details: 'Roof leak', lead_id: 'z-1', consent: { given: true, text: 'I agree that up to 3 roofers may contact me.', at: now } }] }).then((r) => r.json())).duplicates, 1);
+    assert.equal((await intake.partnerFor(new Request('https://x', { headers: { authorization: `Bearer ${key}` } }))).count, 2);
+
+    // 4. Out of time (a web request has about 10 seconds): quotes wait, prospects are done; a second round sends the rest.
+    const { ingestLeads } = await import('../netlify/lib/ingest.mjs');
+    const rows = [
+      { tag: 'Local Prospect', company: 'Budget Roof Co', phone: '913-204-7020', city: 'Olathe', state: 'KS', trade: 'roofing' },
+      { tag: 'Inbound Quote', name: 'Late One', phone: '913-204-7021', city: 'Olathe', trade: 'roofing', details: 'Missing shingles', consent: 'yes' },
+      { tag: 'Inbound Quote', name: 'Late Two', phone: '913-204-7022', city: 'Olathe', trade: 'roofing', details: 'Leaky skylight', consent: 'yes' },
+    ];
+    const first = await ingestLeads(rows, { budgetMs: -1 });
+    assert.equal(first.more, true); assert.deepEqual(first.results.map((x) => x.status), ['added', 'waiting', 'waiting']);
+    assert.equal(await store.get('quotedupe:9132047021:roofing'), null, 'not sent yet');
+    const second = await ingestLeads(rows, { quotesOnly: true });
+    assert.equal(second.more, false); assert.deepEqual(second.results.map((x) => x.status), ['sent', 'sent'], 'only the quotes, now sent');
+    assert.equal((await ingestLeads(rows, { quotesOnly: true })).results.every((x) => x.status === 'duplicate'), true, 'a third round sends nothing twice');
+
+    // 5. The next daily pull keeps uploaded leads (no public source has them).
+    globalThis.fetch = async () => { throw new Error('offline in tests'); };
+    const r = await refreshLeads();
+    const after = await store.get('leads:public');
+    assert.ok([lee.id, yard.id, hookId].every((id) => after.items.some((l) => l.id === id)), 'uploaded leads kept');
+    assert.equal(after.items.find((l) => l.id === lee.id).seen, item.seen, 'not "new" again');
+    assert.equal(after.sources.uploads.count, 4); assert.equal(r.count, after.items.length);
+  } finally {
+    globalThis.fetch = realFetch;
+    await store.set('leads:public', oldPool || { items: [], sources: {} });
+    for (const [email] of custs) { await store.del(`cust:${email}`); await store.del(`assignidx:${email}`); }
+  }
+});

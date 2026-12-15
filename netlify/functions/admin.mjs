@@ -167,7 +167,8 @@ export default async (req) => {
     /* ---- lead partners (inbound API keys) ---- */
     if (route === 'partners' && m === 'GET') {
       const rows = (await getAll('partner:')).map(({ keyHash, ...p }) => p).sort((a, z) => z.created.localeCompare(a.created));
-      return json({ rows, endpoint: `${(process.env.SITE_URL || url.origin).replace(/\/$/, '')}/api/partner/leads` });
+      const site = (process.env.SITE_URL || url.origin).replace(/\/$/, '');
+      return json({ rows, endpoint: `${site}/api/partner/leads`, ingest: `${site}/api/leads/ingest` });
     }
     if (route === 'partners' && m === 'POST') {
       const b = await body(req);
@@ -376,6 +377,16 @@ export default async (req) => {
       });
     }
     if (route === 'refresh-leads' && m === 'POST') return json(await refreshLeads());
+    /* ---- upload leads from a spreadsheet (CSV): Inbound Quotes and Local Prospects (lib/ingest.mjs) ---- */
+    if (route === 'leads-upload' && m === 'POST') {
+      const b = await body(req);
+      const { parseCsv, ingestLeads, MAX_ROWS } = await import('../lib/ingest.mjs');
+      const { rows } = parseCsv(String(b.csv || '').slice(0, 2e6));
+      if (!rows.length) return json({ error: 'No rows found. The first line must be the column names (download the template).' }, 400);
+      if (rows.length > MAX_ROWS) return json({ error: `That file has ${rows.length} rows. Upload up to ${MAX_ROWS} at a time.` }, 400);
+      // About 10 seconds per request: quotes that don't fit come back "waiting" and the page sends again.
+      return json(await ingestLeads(rows, { tag: b.tag || '', source: String(b.source || '').slice(0, 80), dry: b.dry !== false, quotesOnly: !!b.quotesOnly, budgetMs: 7000 }));
+    }
     /* ---- match private leads to one customer ---- */
     if (route === 'lead-match' && m === 'GET') {
       const c = await store.get(`cust:${normEmail(url.searchParams.get('email'))}`);

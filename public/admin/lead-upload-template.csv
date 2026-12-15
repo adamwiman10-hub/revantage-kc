@@ -1,0 +1,3 @@
+tag,name,company,phone,email,address,city,state,zip,trade,details,consent,consent_text,source
+Inbound Quote,Pat Smith,,816-555-0101,pat@example.com,123 Main St,Overland Park,KS,66212,Roofing,Hail damage on the back side of the roof,yes,"I agree that local contractors may contact me about a quote for this project.",Spring flyer
+Local Prospect,Jordan Lee,Lee Property Management,913-555-0102,,500 Oak Ave,Olathe,KS,66061,Landscaping,Manages 12 rental homes; mowing contract ends in May,,,Olathe landlord list

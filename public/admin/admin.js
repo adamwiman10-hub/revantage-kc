@@ -617,6 +617,24 @@ async function leads(pick) {
     <form class="row" id="lm-form"><label class="sr" for="lm-cust">Customer</label><select id="lm-cust" style="max-width:320px"><option value="">Choose a customer…</option>${d.customers.slice().sort((a, b) => a.name.localeCompare(b.name)).map((c) => `<option value="${esc(c.email)}" ${pick === c.email ? 'selected' : ''}>${esc(c.name)}${c.industry ? ` (${esc(INDUSTRY[c.industry] || c.industry)})` : ''}</option>`).join('')}</select><button class="btn btn-primary">Find matches</button></form>
     <div id="lm-out"></div>
   </section>
+  <section class="panel" id="upload"><h2>Upload leads (CSV)</h2>
+    <p class="hint">Add a spreadsheet of leads and send them to your subscribers' <a href="/portal" target="_blank" rel="noopener">/portal</a> right away. Tag each row:
+      <span class="chip chip-info">Inbound Quote</span> a person asked for a quote and agreed to be contacted. It goes to up to 3 customers in that trade by email or text, $49+ plans first.
+      <span class="chip chip-neutral">Local Prospect</span> a business or property that may need the work. It goes into the lead list of every paying customer it fits.
+      Save the spreadsheet as CSV. <a href="/admin/lead-upload-template.csv" download>Download the template</a>.</p>
+    <div class="row" style="flex-wrap:wrap;gap:10px;align-items:end">
+      <label class="small">CSV file<br><input type="file" id="up-file" accept=".csv,.txt,text/csv"></label>
+      <label class="small">Rows with no tag are<br><select id="up-tag"><option value="">an error</option><option value="Local Prospect">Local Prospects</option><option value="Inbound Quote">Inbound Quotes</option></select></label>
+      <label class="small">List name (shown as the source)<br><input id="up-source" maxlength="80" placeholder="e.g. Olathe landlord list" style="max-width:260px"></label>
+    </div>
+    <label class="sr" for="up-csv">Or paste the rows</label><textarea id="up-csv" rows="4" style="width:100%;margin-top:8px" placeholder="Or paste rows here, column names on the first line (tag, name, company, phone, email, address, city, state, zip, trade, details, consent, consent_text, source)"></textarea>
+    <div class="row" style="gap:8px;margin-top:8px"><button class="btn btn-secondary" id="up-check">Check the file</button><button class="btn btn-primary" id="up-send" disabled>Send to subscribers</button></div>
+    <div id="up-out"></div>
+    <details class="small" style="margin-top:8px"><summary>What each row needs</summary>
+      <p><strong>Inbound Quote:</strong> name, a 10-digit phone, the job (details), city or ZIP, and consent = yes. Only put yes if the person agreed to be contacted by contractors; put their exact words in consent_text if you have them. Repeats of the same phone and trade within 7 days are skipped.</p>
+      <p><strong>Local Prospect:</strong> a trade (roofing, concrete, plumbing, landscaping, cleaning…), a business or person's name, a phone or email, and a city, ZIP or address. They stay in the lead pool for 30 days. Uploading the same business and trade again updates it and doesn't send it twice.</p>
+      <p>Up to 500 rows a file, and up to 25 Inbound Quotes (they are emailed and texted right away). Connected tools can send the same fields to the webhook: see Contact enrichment → Lead partners.</p></details>
+  </section>
   <section class="panel"><h2>Quote requests (${qs.length})</h2>
   ${qs.length ? `<ul class="list">${qs.map((q) => { const f = q.fields; const who = fits(quoteTrades(q)); return `<li class="${mk(q.id) ? 'done' : ''}">
     <h3>${esc(TRADE[f.trade] || f.trade)}: ${esc(f.address)}</h3>
@@ -646,13 +664,14 @@ async function leads(pick) {
     try { await api('quote-send', { method: 'POST', body: { id: f.dataset.quoteSend, email } }); toast(`Sent to ${label}.`); leads(); }
     catch (err) { toast(err.message, true); btn.disabled = false; }
   }));
+  uploadPanel();
   $('#lm-form').addEventListener('submit', (e) => { e.preventDefault(); if (!$('#lm-cust').value) return toast('Choose a customer first.', true); leadMatches($('#lm-cust').value); });
   if (pick) leadMatches(pick);
   const draw = () => {
     const q = $('#lq2').value.toLowerCase();
     const list = items.filter((i) => (!leadTrade || i.trades.includes(leadTrade)) && (!leadStrengthFilter || strengthOf(i) === leadStrengthFilter) && (!q || `${i.title} ${i.address} ${i.detail}`.toLowerCase().includes(q)));
     $('#lcount2').textContent = `Showing ${Math.min(list.length, 200)} of ${list.length}`;
-    $('#leadrows').innerHTML = list.slice(0, 200).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td>${strengthChip(i)} <strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
+    $('#leadrows').innerHTML = list.slice(0, 200).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td>${i.uploaded ? '<span class="chip chip-neutral">Local Prospect</span> ' : strengthChip(i)} <strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
     wire();
   };
   const wire = () => {
@@ -774,6 +793,61 @@ async function enrichment() {
   if (job?.running) enrichPoll = setTimeout(() => { if (location.hash === '#enrichment') enrichment(); }, 5000);
   partnersPanel();
 }
+// Admin > Leads > Upload leads: check the file first (nothing is saved), then send.
+function uploadPanel() {
+  let checked = '';
+  const read = async () => { const f = $('#up-file').files[0]; return f ? f.text() : $('#up-csv').value; };
+  const STATUS = { ready: ['chip-good', 'Ready'], sent: ['chip-good', 'Sent'], added: ['chip-good', 'Added'], duplicate: ['chip-neutral', 'Already have it'], error: ['chip-bad', 'Fix this row'], waiting: ['chip-warn', 'Sending…'] };
+  const show = (r) => {
+    const c = r.counts, n = (k) => c[k].ok;
+    const head = r.dry
+      ? `<p><strong>${n('quote')} Inbound Quote${n('quote') === 1 ? '' : 's'}</strong> and <strong>${n('prospect')} Local Prospect${n('prospect') === 1 ? '' : 's'}</strong> ready to send.`
+      : `<p class="flash">Sent ${n('quote')} Inbound Quote${n('quote') === 1 ? '' : 's'} and added ${n('prospect')} Local Prospect${n('prospect') === 1 ? '' : 's'}${r.assigned ? ` (${r.assigned.added} lead${r.assigned.added === 1 ? '' : 's'} added to ${r.assigned.customers} customer${r.assigned.customers === 1 ? '' : 's'}' /portal)` : ''}.`;
+    const skipped = c.quote.duplicate + c.prospect.duplicate, bad = c.quote.error + c.prospect.error + c.untagged, waiting = c.quote.waiting;
+    $('#up-out').innerHTML = `${head}${skipped ? ` ${skipped} already in the system.` : ''}${bad ? ` <span class="err">${bad} row${bad === 1 ? '' : 's'} to fix.</span>` : ''}${waiting ? ` Still sending ${waiting}…` : ''}</p>
+      <div class="table-wrap"><table><thead><tr><th>Row</th><th>Tag</th><th>Name</th><th>Trade</th><th>Where</th><th>Result</th><th>${r.dry ? 'Would go to' : 'Went to'}</th></tr></thead><tbody>${r.results.map((x) => { const [cls, txt] = STATUS[x.status] || ['chip-neutral', x.status]; return `<tr><td>${esc(x.row)}</td><td>${esc(x.tag || '—')}</td><td>${esc(x.name || '—')}</td><td>${esc(x.trade || '—')}</td><td>${esc(x.place || '—')}</td><td><span class="chip ${cls}">${txt}</span>${x.error ? `<br><span class="small err">${esc(x.error)}</span>` : ''}</td><td class="small">${x.sentTo.length ? esc(x.sentTo.join(', ')) : x.status === 'error' || x.status === 'duplicate' ? '' : '<span class="muted">No paying customer fits yet</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  };
+  const post = (csv, dry, quotesOnly = false) => api('leads-upload', { method: 'POST', body: { csv, tag: $('#up-tag').value, source: $('#up-source').value, dry, quotesOnly } });
+  const run = async (dry) => {
+    const csv = await read();
+    if (!csv.trim()) return toast('Choose a CSV file or paste rows first.', true);
+    const r = await post(csv, dry);
+    show(r);
+    // Each request has about 10 seconds; quote requests that didn't fit are sent in more rounds.
+    // Rows already sent come back as duplicates then, so only the waiting ones are updated.
+    for (let round = 0; !dry && r.more && round < 20; round++) {
+      const next = await post(csv, false, true);
+      const byRow = new Map(next.results.map((x) => [x.row, x]));
+      r.results = r.results.map((x) => (x.status === 'waiting' && byRow.has(x.row) ? byRow.get(x.row) : x));
+      r.more = r.results.some((x) => x.status === 'waiting');
+      r.counts = tally(r.results);
+      show(r);
+    }
+    return { csv, r };
+  };
+  const tally = (rows) => {
+    const c = { quote: { ok: 0, duplicate: 0, error: 0, waiting: 0 }, prospect: { ok: 0, duplicate: 0, error: 0, waiting: 0 }, untagged: 0 };
+    for (const x of rows) { const k = x.tag === 'Inbound Quote' ? 'quote' : x.tag === 'Local Prospect' ? 'prospect' : ''; if (!k) c.untagged++; else c[k][['error', 'duplicate', 'waiting'].includes(x.status) ? x.status : 'ok']++; }
+    return c;
+  };
+  const reset = () => { checked = ''; $('#up-send').disabled = true; };
+  ['#up-file', '#up-csv', '#up-tag', '#up-source'].forEach((s) => $(s).addEventListener('input', reset));
+  $('#up-file').addEventListener('change', reset);
+  $('#up-check').addEventListener('click', async (e) => {
+    e.preventDefault(); const btn = e.currentTarget; btn.disabled = true;
+    try { const out = await run(true); if (out) { const c = out.r.counts; checked = c.quote.ok + c.prospect.ok ? out.csv : ''; $('#up-send').disabled = !checked; } }
+    catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
+  });
+  $('#up-send').addEventListener('click', async (e) => {
+    e.preventDefault(); const btn = e.currentTarget;
+    if (!checked || checked !== await read()) { reset(); return toast('Check the file again first.', true); }
+    if (!confirm('Send these leads now? Inbound Quotes are emailed or texted to customers right away.')) return;
+    btn.disabled = true;
+    try { await run(false); toast('Leads sent.'); checked = ''; }
+    catch (err) { toast(err.message, true); btn.disabled = false; }
+  });
+}
+
 async function partnersPanel() {
   const d = await api('partners');
   const box = document.createElement('section'); box.className = 'panel'; box.id = 'partners';
@@ -789,6 +863,20 @@ Content-Type: application/json
   "consent": { "given": true, "text": "the exact words the person agreed to", "at": "2027-01-05T15:04:00Z", "ip": "...", "url": "page where they agreed" } }
 
 Answers: 201 {id, sent_to} · 200 {duplicate: true} · 401 wrong key · 422 {error}</pre></details>
+    <details class="small"><summary>Webhook for Inbound Quotes and Local Prospects (Zapier, Make, your own forms)</summary><pre style="white-space:pre-wrap;font-size:12px">POST ${esc(d.ingest)}
+Authorization: Bearer THEIR_KEY
+Content-Type: application/json
+
+{ "source": "Spring flyer", "leads": [
+  { "tag": "Inbound Quote", "name": "Pat Example", "phone": "816-000-0000", "city": "Olathe", "zip": "66061",
+    "trade": "roofing", "details": "Hail damage on the back of the roof", "lead_id": "abc123",
+    "consent": { "given": true, "text": "the exact words the person agreed to", "at": "2027-01-05T15:04:00Z" } },
+  { "tag": "Local Prospect", "company": "Lee Property Management", "name": "Jordan Lee", "phone": "913-000-0000",
+    "city": "Olathe", "state": "KS", "trade": "landscaping", "details": "Manages 12 rentals" } ] }
+
+Up to 100 leads a call. Inbound Quotes go to up to 3 matching customers right away;
+Local Prospects go into every matching customer's /portal lead list.
+Answers: 200 {accepted, duplicates, errors, results} · 401 wrong key · 422 nothing usable</pre></details>
     <form class="row" id="pt-new" style="margin:10px 0"><input name="name" placeholder="Partner name" maxlength="100" style="max-width:260px" required><button class="btn btn-secondary">Create key</button></form>
     <div id="pt-key"></div>
     ${d.rows.length ? `<table><thead><tr><th>Partner</th><th>Key ends</th><th>Leads sent in</th><th>Status</th><th></th></tr></thead><tbody>${d.rows.map((p) => `<tr><td>${esc(p.name)}<br><span class="small muted">since ${esc(fmt(p.created))}</span></td><td><code>…${esc(p.keyHint)}</code></td><td>${esc(p.count || 0)}${p.lastAt ? ` · last ${esc(ago(p.lastAt))}` : ''}</td><td>${p.active ? '<span class="chip chip-good">On</span>' : '<span class="chip chip-neutral">Off</span>'}</td><td><button class="btn btn-secondary btn-sm" data-pt="${esc(p.id)}" data-on="${p.active ? '0' : '1'}">${p.active ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted small">No partners yet.</p>'}`;
