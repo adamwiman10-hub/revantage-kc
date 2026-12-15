@@ -251,6 +251,28 @@ export default async (req) => {
     }
 
     /* ---- is the Google phone key working? (shows Google's answer, never the key) ---- */
+    /* ---- Bulk Pull KC Leads: Google Places Text Search (bulkpull.mjs) ---- */
+    if (route === 'bulk' && m === 'GET') {
+      const B = await import('../lib/bulkpull.mjs');
+      const cat = url.searchParams.get('cat'), area = B.areaFor(url.searchParams.get('area'));
+      const combos = cat && B.CATEGORIES[cat] && area
+        ? await Promise.all(B.CATEGORIES[cat].queries.map(async (q, v) => ({ v, query: `${q} in ${area.q}`, ...((await store.get(`gpull:combo:${cat}|${area.id}|${v}`)) || {}) })))
+        : [];
+      const [usage, pulled, last] = await Promise.all([B.googleUsage(), store.keys('gplace:'), store.get('log:gplaces-daily')]);
+      return json({
+        keySet: !!process.env.GOOGLE_PLACES_API_KEY, usage, pulled: pulled.length, combos, rotateDays: B.ROTATE_DAYS, perClick: B.PER_CLICK, keepHours: Number(process.env.GOOGLE_KEEP_HOURS) || 24,
+        daily: { target: B.dailyTarget(), requests: B.dailyRequests(), last },
+        categories: Object.entries(B.CATEGORIES).map(([id, c]) => ({ id, label: c.label, queries: c.queries })),
+        areas: B.AREAS.map(({ id, label }) => ({ id, label })),
+      });
+    }
+    if (route === 'bulk/pull' && m === 'POST') {
+      const B = await import('../lib/bulkpull.mjs');
+      const b = await body(req);
+      try {
+        return json(await B.pullPage({ cat: String(b.cat || ''), area: String(b.area || ''), v: Math.max(0, Math.min(5, Number(b.v) || 0)), pageToken: String(b.pageToken || '').slice(0, 2000), force: !!b.force }));
+      } catch (e) { return json({ error: String(e.message || e) }, 400); }
+    }
     if (route === 'places-test') {
       const key = process.env.GOOGLE_PLACES_API_KEY;
       if (!key) return json({ ok: false, problem: 'GOOGLE_PLACES_API_KEY is not set for Functions. Add it in Netlify, then redeploy.' });

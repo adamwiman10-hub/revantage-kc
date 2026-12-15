@@ -47,3 +47,6 @@ td .btn{white-space:nowrap}
 .sum-list{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}.sum-list .chip{text-decoration:none}
 /* Live Demo */
 .demo-frame{display:block;width:100%;height:calc(100vh - 190px);min-height:620px;border:1px solid var(--line,#e2e8f0);border-radius:12px;background:#fff}
+
+/* Bulk Pull: Google usage meters */
+.gu{margin:10px 0}.gmeter{position:relative;height:10px;background:#e2e8f0;border-radius:6px;margin-top:6px;overflow:visible}.gmeter span{display:block;height:100%;background:#2563eb;border-radius:6px}.gmeter span.warn{background:#d97706}.gmeter span.bad{background:#dc2626}.gmeter i{position:absolute;top:-3px;width:2px;height:16px;background:#0f172a}

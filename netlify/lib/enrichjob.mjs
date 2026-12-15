@@ -3,7 +3,7 @@
 // Progress is saved in enrich:job so the admin page can show it.
 import { db, getAll, PLANS } from './core.mjs';
 import { companyOf } from './reach.mjs';
-import { enrichCompany, companyKey, loadStats, getCfg, costOf, usable, month, budget, providers, checkAddress, googleDue, refreshListing } from './enrich.mjs';
+import { enrichCompany, googleCap, companyKey, loadStats, getCfg, costOf, usable, month, budget, providers, checkAddress, googleDue, refreshListing } from './enrich.mjs';
 import { skipOn, skipDailyMax, ownerAuto, lookupOwner, addrKey, parseAddress, saveOwner } from './skiptrace.mjs';
 import { leadsFor } from './emails.mjs';
 import { applySettings } from './settings.mjs';
@@ -71,6 +71,7 @@ export async function companiesToCheck() {
   const items = (await db().get('leads:public'))?.items || [];
   const out = new Map();
   for (const l of items) {
+    if (l.pulled) continue; // bulk-pulled Google businesses already have their phone; renewing them daily would use up the free tier
     const co = companyOf(l); if (!co) continue;
     const k = companyKey(co.name); if (!k) continue;
     const e = out.get(k) || { ...co, leads: 0 };
@@ -147,6 +148,12 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
     job.total = refresh.length + list.length; await save();
     const m = month();
     const stats = await loadStats(m);
+    // The Google monthly cap: this job's Text Searches plus the bulk pulls (bulkpull.mjs), and Place Details, each under the cap.
+    const bulkText = (await store.get(`gplaces:usage:${m}`).catch(() => null))?.text || 0;
+    const cap = googleCap();
+    const googleRoom = (kind) => (kind === 'details' ? (stats.googleDetails?.calls || 0) : (stats.google?.calls || 0) + bulkText) < cap;
+    let capNoted = false;
+    const capped = (kind) => { if (googleRoom(kind)) return false; if (!capNoted) { job.log.push(`Google monthly limit of ${cap} lookups reached; Google lookups paused until next month.`); capNoted = true; } return true; };
     const want = task === 'missing-phones' ? 'phone' : task === 'missing-emails' ? 'email' : 'both';
     let stopped = false;
     const late = () => { if (Date.now() - started <= timeMs) return false; if (!stopped) job.log.push('Stopped for time; the rest run next time.'); return (stopped = true); };
@@ -154,6 +161,7 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
     for (const c of refresh) {
       if (late()) break;
       if (costOf(stats).total >= budget()) { job.log.push(`Monthly budget of $${budget()} reached; Google number renewals paused.`); break; }
+      if (capped('details')) break;
       const r = await refreshListing(recs.get(companyKey(c.name)), { stats, fetchFn }).catch((e) => { job.log.push(`${c.name}: ${e.message || e}`); return null; });
       job.done++;
       if (usable(r)?.phone) { job.found++; if (job.log.length < 200) job.log.push(`${r.name}: ${r.phone} (Google listing renewed)`); }
@@ -162,7 +170,7 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
     }
     for (const c of list) {
       if (late()) break;
-      const r = await enrichCompany(c, { stats, cfg, fetchFn, want, force: task === 'verify' }).catch((e) => { job.log.push(`${c.name}: ${e.message || e}`); return null; });
+      const r = await enrichCompany(c, { stats, cfg, fetchFn, want, force: task === 'verify', googleRoom }).catch((e) => { job.log.push(`${c.name}: ${e.message || e}`); return null; });
       job.done++;
       if (r && usable(r)) { job.found++; if (job.log.length < 200) job.log.push(`${r.name}: ${[usable(r).phone, usable(r).email].filter(Boolean).join(', ')}`); }
       else if (job.log.length < 200) job.log.push(`${c.name}: nothing found yet`);
@@ -177,6 +185,7 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
       for (const l of addrs) {
         if (late()) break;
         if (costOf(stats).total >= budget()) { job.log.push(`Monthly budget of $${budget()} reached; address checks paused.`); break; }
+        if (capped('text') || capped('details')) break;
         const r = await checkAddress(l.address, { stats, fetchFn });
         job.done++;
         if (r?.status === 'found') { job.found++; if (job.log.length < 200) job.log.push(`${l.address}: ${r.name}, ${r.phone}`); }
