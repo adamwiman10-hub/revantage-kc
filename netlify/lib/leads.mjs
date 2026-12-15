@@ -313,9 +313,17 @@ export const companyName = (s) => titleCase(String(s || '').trim().replace(/\s+/
   .replace(/\b([B-DF-HJ-NP-TV-Z][b-df-hj-np-tv-z]{1,2})\b/g, (w) => /^(Mr|Ms|Mrs|Dr|St)$/.test(w) ? w : w.toUpperCase()) // initials like KL, JRB
   .replace(/,\s*$/, '');
 
+const rayPhone = (v) => { const d = String(v || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return /^[2-9]\d{2}[2-9]\d{6}$/.test(d) && d.slice(3, 6) !== '555' ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : ''; };
+const rayKey = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\b(llc|inc|co|corp|the)\b/g, '').trim();
 export function raymoreLeads(features) {
   const seen = new Set();
   const out = [];
+  // A contractor's phone as written on any of its Raymore permits (trade permits included).
+  const phoneOf = new Map();
+  for (const { attributes: a } of features) {
+    const n = String(a.Contractor_Company || a.Contractor_Name || a.Name || '').trim(); const ph = rayPhone(a.Contractor_Phone);
+    if (n && ph && COMPANY.test(n) && !phoneOf.has(rayKey(n))) phoneOf.set(rayKey(n), ph);
+  }
   for (const { attributes: a } of features) {
     const rule = RAYMORE_RULES.find(([re]) => re.test(a.Description || ''));
     const addr = a.Property || a.Match_addr;
@@ -323,13 +331,15 @@ export function raymoreLeads(features) {
     seen.add(a.Project_ID);
     const [, type, trades, tip] = rule;
     // Only name the builder when it is a company; owner-builders are private people.
-    const name = String(a.Contractor_Name || a.Name || '').trim();
+    const name = String(a.Contractor_Company || a.Contractor_Name || a.Name || '').trim();
     const builder = COMPANY.test(name) ? companyName(name) : '';
+    // The contractor's phone as written on the city permit (only for a company, never a private owner-builder).
+    const phone = builder ? rayPhone(a.Contractor_Phone) || phoneOf.get(rayKey(name)) || '' : '';
     out.push({
       id: `ray-${a.Project_ID}`, source: 'Raymore permits', type, trades,
       tip: builder ? `${tip} The builder on the permit is ${builder.replace(/\.$/, '')}.` : tip,
       title: builder ? `${type}: ${builder}` : type,
-      ...(builder ? { company: { name: builder, role: 'builder', area: 'Raymore, MO' } } : {}),
+      ...(builder ? { company: { name: builder, role: 'builder', area: 'Raymore, MO', ...(phone ? { phone } : {}) } } : {}),
       address: `${titleCase(addr)}, Raymore, MO`,
       date: a.Issued_Date ? new Date(a.Issued_Date).toISOString() : null, ref: `Permit ${a.Project_ID}`,
       detail: [titleCase(a.Description || ''), a.Square_Footage && Number(a.Square_Footage) > 0 && `${a.Square_Footage} sq ft`, builder && `builder ${builder}`].filter(Boolean).join(' · '),
@@ -445,7 +455,7 @@ export async function refreshLeads() {
     orderByFields: 'Key_Date DESC', resultRecordCount: '1000',
   })));
   const ray = await run('raymore', 'Raymore permits', async () => raymoreLeads(await arcgis(RAYMORE_URL, {
-    where: `Issued_Date >= CURRENT_TIMESTAMP - ${DAYS}`, outFields: 'Project_ID,Description,Property,Match_addr,Issued_Date,Square_Footage,Contractor_Name,Name',
+    where: `Issued_Date >= CURRENT_TIMESTAMP - ${DAYS}`, outFields: 'Project_ID,Description,Property,Match_addr,Issued_Date,Square_Footage,Contractor_Company,Contractor_Name,Contractor_Phone,Name',
     orderByFields: 'Issued_Date DESC', resultRecordCount: '1000',
   })));
   const storms = await run('storms', 'Weather Service storm reports', async () => {

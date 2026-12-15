@@ -27,6 +27,9 @@ import { createPartner, photoUrl } from '../lib/intake.mjs';
 import { companiesToCheck, TASKS as ENRICH_TASKS } from '../lib/enrichjob.mjs';
 import { applySettings, settingsView, saveSettings } from '../lib/settings.mjs';
 import { companyOf } from '../lib/reach.mjs';
+import { contactAnalytics } from '../lib/contactstats.mjs';
+import { oscUsage, oscGate, oscKey, oscLimit, oscFree, oscPaidOk, oscTermsOk } from '../lib/outscraper.mjs';
+import { researchScope } from '../lib/research.mjs';
 import { recordSent, backfill, toCheck, saveAward, recentAwards, subLeadsFor, introToWinner, lookupSamAward } from '../lib/awards.mjs';
 
 // Monday (Kansas City time) of the current week, so a weekly send can be
@@ -76,7 +79,7 @@ export default async (req) => {
       const [pub, contacts, stats, cfg, job, skips, opps] = await Promise.all([store.get('leads:public'), loadContacts(), loadStats(), getCfg(), store.get('enrich:job'), getAll('researchskip:'), allOpps().catch(() => [])]);
       const items = attachContacts(pub?.items || [], contacts);
       const skip = new Set(skips.map((x) => x.id));
-      const withC = items.filter((l) => l.contact);
+      const withC = items.filter((l) => l.contact?.phone || l.contact?.email);
       const ph = withC.filter((l) => bizPhone(l.contact.phone)).length, em = withC.filter((l) => validBizEmail(l.contact.email)).length;
       const both = withC.filter((l) => bizPhone(l.contact.phone) && validBizEmail(l.contact.email)).length;
       const publishable = items.filter(hasContact);
@@ -91,7 +94,11 @@ export default async (req) => {
         try { const r = await fetch(`https://api.hunter.io/v2/account?api_key=${encodeURIComponent(process.env.HUNTER_API_KEY)}`, { signal: AbortSignal.timeout(6000) }); const b = await r.json(); const s = b.data?.requests?.searches; if (s) hunterLeft = s.available - s.used; } catch {}
       }
       const companies = [...contacts.byKey.values()];
+      const osc = await oscUsage();
+      const oscState = { ...osc, limit: oscLimit(), free: oscFree(), keySet: !!oscKey(), termsOk: oscTermsOk(), paidOk: oscPaidOk(), gate: oscGate(osc) };
+      const analytics = contactAnalytics(items, { research: contacts.byResearch, spend: cost.total + (osc.spent || 0), osc: oscState });
       return json({
+        analytics,
         totals: { leads: items.length, withPhone: ph, withEmail: em, withBoth: both, missing: queueLeads.length, publishable: publishable.length,
           success: publishable.length + queueLeads.length ? Math.round((100 * publishable.length) / (publishable.length + queueLeads.length)) : 0,
           failed, cost: cost.total, budget: budget(), awaiting: queueLeads.length + queueOpps.length, contracts: openOpps.length, contractsReady: openOpps.length - queueOpps.length,
@@ -116,6 +123,13 @@ export default async (req) => {
       try {
         if (pid === 'docs') return json({ ok: true, message: 'Reads phones and emails written on permit and planning records. Nothing to connect.' });
         if (pid === 'website') { const s = await scrapeWebsite(`${new URL(req.url).origin}/contact.html`); return json({ ok: !!s, message: s ? `Read a test page and found ${s.phones.length} phone(s) and ${s.emails.length} email(s).` : 'Could not open the test page.' }); }
+        if (pid === 'outscraper') {
+          if (!process.env.OUTSCRAPER_API_KEY) return json({ ok: false, message: 'Not connected. Add OUTSCRAPER_API_KEY in Netlify (Site configuration, Environment variables), then deploy.' });
+          // Reads the request history, which Outscraper does not charge for, to check the key.
+          const r = await fetch('https://api.app.outscraper.com/requests?type=finished&pageSize=1', { headers: { 'X-API-KEY': process.env.OUTSCRAPER_API_KEY }, signal: AbortSignal.timeout(8000) });
+          const g = oscGate(await oscUsage());
+          return json({ ok: r.ok, message: r.ok ? `Key works. ${g.ok ? 'Lookups are on.' : `Lookups are paused: ${g.why}.`}` : `Outscraper answered ${r.status}${r.status === 401 ? ' (the key is wrong)' : ''}.` });
+        }
         if (!p.configured) return json({ ok: false, message: `Not connected. Needs ${p.needs}.` });
         if (pid === 'skiptrace') {
           if (!real) return json({ ok: true, message: `Key is set. Click Test on this row to run one real lookup (about $${skipCost().toFixed(2)}).` });
@@ -195,6 +209,39 @@ export default async (req) => {
         await store.set(`ownerblock:${ph}`, { at });
       }
       return json({ ok: true, removed });
+    }
+    // Review possible matches: approve shows a low-confidence business to customers, reject hides it for good.
+    if (route === 'research/review' && m === 'POST') {
+      const b = await body(req);
+      const r = await store.get(`research:${String(b.leadId || '').slice(0, 120)}`);
+      const k = r?.links?.[Number(b.i)];
+      if (!k) return json({ error: 'That match was not found. Reload the page.' }, 404);
+      if (!['approved', 'rejected'].includes(b.decision)) return json({ error: 'Choose approve or reject.' }, 400);
+      k.review = b.decision; k.reviewedAt = new Date().toISOString();
+      if (b.decision === 'approved') k.confidence = 'medium';
+      const shownNow = r.links.some((x) => x.review !== 'rejected' && (x.confidence !== 'low' || x.review === 'approved'));
+      r.status = shownNow ? 'found' : r.links.some((x) => x.review === 'pending') ? 'review' : 'none';
+      await store.set(`research:${r.leadId}`, r);
+      return json({ ok: true, status: r.status });
+    }
+    // Research one lead now (from the admin lead list).
+    if (route === 'research/lead' && m === 'POST') {
+      const b = await body(req);
+      const l = ((await store.get('leads:public'))?.items || []).find((x) => x.id === b.id);
+      if (!l) return json({ error: 'Lead not found' }, 404);
+      const scope = researchScope(l);
+      if (scope.skip) return json({ ok: false, message: scope.skip });
+      const { researchLead } = await import('../lib/research.mjs');
+      const r = await researchLead(l, { prev: await store.get(`research:${l.id}`) });
+      return json({ ok: true, record: r });
+    }
+    // Backup: every customer, contact and research record as one JSON file (nothing is changed).
+    if (route === 'backup' && m === 'GET') {
+      const prefixes = ['cust:', 'contact:', 'leadcontact:', 'addrbiz:', 'owner:', 'assigned:', 'leadstate:', 'quotelead:', 'client:', 'win:', 'research:', 'oppcontact:', 'researchskip:', 'outscraper:', 'award:'];
+      const out = { at: new Date().toISOString(), note: 'Revantage KC backup. Keep this file private: it holds customer details.', data: {} };
+      for (const p of prefixes) out.data[p] = await getAll(p).catch(() => []);
+      for (const k of ['settings:main', 'enrich:cfg', 'leads:public', 'planning:op']) out.data[k] = await store.get(k).catch(() => null);
+      return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json', 'content-disposition': `attachment; filename="revantage-backup-${out.at.slice(0, 10)}.json"`, 'cache-control': 'no-store' } });
     }
     if (route === 'enrichment/skip' && m === 'POST') {
       const b = await body(req);

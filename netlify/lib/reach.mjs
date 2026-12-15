@@ -6,8 +6,8 @@ import { esc } from './core.mjs';
 
 const google = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
 const maps = (a) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
-const cityOf = (addr) => (String(addr || '').match(/,\s*([^,]+),\s*(MO|KS)\b/) || [])[1] || 'Kansas City';
-const stateOf = (addr) => (String(addr || '').match(/\b(MO|KS)\b/) || [])[1] || '';
+export const cityOf = (addr) => (String(addr || '').match(/,\s*([^,]+),\s*(MO|KS)\b/) || [])[1] || 'Kansas City';
+export const stateOf = (addr) => (String(addr || '').match(/\b(MO|KS)\b/) || [])[1] || '';
 const projectName = (l) => String(l.title || '').replace(/^New (subdivision|project)(: )?/i, '').trim();
 
 // A city planner's phone from the city's records. Olathe lists some without an area code (913).

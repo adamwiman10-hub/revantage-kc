@@ -72,38 +72,86 @@ async function copyText(t) {
 }
 const fullMoney = (v) => v ? `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '';
 let ownerInfo = null; // { left, perMonth } when owner lookups are on
+const CONF = { high: ['High', 'Named in the official project record'], medium: ['Medium', 'Verified business with supporting evidence'], low: ['Low', 'Possible match'] };
+const cityOfAddr = (a) => (String(a || '').match(/,\s*([^,]+),\s*(MO|KS)\b/) || [])[1] || '';
+// Who to ask for when no person is named, by how the business is tied to the job.
+const askFor = (c) => /opening here|business on the permit|licensed at this address|owner|leasing|property management/i.test(c.relationship || '') ? 'Ask for the owner or manager about the build-out'
+  : /developer/i.test(c.relationship || '') ? 'Ask who is managing construction and taking bids' : /architect|engineer|agent/i.test(c.relationship || '') ? 'Ask which contractor is building it'
+  : 'Ask for the estimator or project manager';
+const leadVerified = (c) => !!(c.phone || c.email) && (['high', 'medium'].includes(c.confidence) || c.source === 'admin');
 function leadCard(l, i) {
   const c = l.contact || {};
   const h = l.hiring || { status: 'potential', label: 'Possible work, based on a building or planning record' };
   const st = l.state || {};
   const phoneHref = c.phone ? `tel:+1${c.phone.replace(/\D/g, '').slice(-10)}` : '';
   const value = l.value || l.valuation || '';
-  return `<div class="lead${st.contacted ? ' done' : ''}" data-lead="${esc(l.id || '')}"${i >= 9 ? ' data-more hidden' : ''}>
+  const record = /^https?:/.test(c.sourceUrl || '') ? c.sourceUrl : /^https?:/.test(l.caseUrl || l.url || '') ? l.caseUrl || l.url : '';
+  const recordLabel = c.method === 'planning' ? 'View planning agenda' : /permit/i.test(`${l.source} ${c.method}`) ? 'View original permit' : 'View original record';
+  const conf = CONF[c.confidence];
+  const data = `data-phone="${c.phone ? 1 : 0}" data-email="${c.email ? 1 : 0}" data-verified="${leadVerified(c) ? 1 : 0}" data-dm="${c.decision && (c.phone || c.email) ? 1 : 0}" data-value="${esc(Number(value) || 0)}" data-trades="${esc((l.trades || []).join(' '))}" data-city="${esc(cityOfAddr(l.address))}" data-date="${esc(l.date || '')}"`;
+  return `<div class="lead${st.contacted ? ' done' : ''}" data-lead="${esc(l.id || '')}" ${data}${i >= 9 ? ' data-more hidden' : ''}>
   <span class="k">${esc(l.type)} <span class="pill ${h.status === 'confirmed' ? 'p-likely' : 'p-possible'}" title="${esc(h.label)}">${h.status === 'confirmed' ? '✅ Accepting bids' : 'Possible work'}</span>${st.saved ? ' <span class="pill p-saved">★ Saved</span>' : ''}${st.contacted ? ' <span class="pill p-done">Contacted</span>' : ''}</span>
   <h3>${esc(l.title || c.company || l.type)}</h3>
   <span class="a">📍 ${esc(l.address || '')}${l.date ? ` · ${esc(day(l.date))}` : ''}${value ? ` · Value on record ${esc(fullMoney(value))}` : ''}</span>
   ${l.detail ? `<span class="a">${esc(l.detail)}</span>` : ''}
   ${l.tip ? `<span class="a">${esc(l.tip)}</span>` : ''}
   <div class="who">
+    ${c.company || c.name ? '<div class="wh">Who to contact</div>' : ''}
     ${c.company ? `<div class="co">${esc(c.company)}</div>` : ''}
-    ${c.name ? `<div class="pn">${esc(c.name)}${c.title ? ` <span>· ${esc(c.title)}</span>` : ''}</div>` : c.title ? `<div class="pn"><span>${esc(c.title)}</span></div>` : ''}
+    ${c.name ? `<div class="pn">${esc(c.name)}${c.title ? ` <span>· ${esc(c.title)}</span>` : ''}</div>` : c.title ? `<div class="pn"><span>${esc(c.title)}</span></div>` : c.company && !c.residential ? `<div class="pn"><span>${esc(askFor(c))}</span></div>` : ''}
+    ${c.relationship ? `<div class="rel">${esc(c.relationship)}</div>` : ''}
     ${c.phone ? `<a class="big-tel" href="${esc(phoneHref)}">📞 ${esc(c.phone)}</a>` : ''}
     ${c.email ? `<a class="em" href="mailto:${esc(c.email)}">✉️ ${esc(c.email)}</a>` : ''}
     ${c.website ? `<a class="em" href="${esc(c.website)}" target="_blank" rel="noopener">🌐 ${esc(c.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : ''}
     ${c.residential ? `<span class="ver" style="color:#92400e">🏠 Homeowner from property records. Call only: no texts, no autodialers or recorded messages.${c.dnc ? ' ⚠ This number is on the National Do Not Call list: do not cold call it.' : ' Check the Do Not Call list before calling.'}</span>` : ''}
     ${c.verified ? `<span class="ver">✔ ${esc(c.verified)}${c.verifiedAt ? ` · checked ${esc(day(c.verifiedAt))}` : ''}${c.listing ? ' · Google Maps' : ''}</span>` : ''}
+    ${conf && (c.company || c.name) ? `<span class="conf conf-${esc(c.confidence)}" title="${esc(conf[1])}">Confidence: ${esc(conf[0])} · ${esc(conf[1])}${c.sourceLabel ? ` (${esc(c.sourceLabel)})` : ''}</span>` : ''}
+    ${c.company && !c.phone && !c.email && !c.residential ? '<span class="src">Phone and email are being looked up. This lead updates by itself.</span>' : ''}
   </div>
   <div class="btns">
     ${c.phone ? `<a class="btn b1" href="${esc(phoneHref)}">CALL NOW</a>` : ''}
     ${!c.phone && l.canOwner && ownerInfo ? `<button class="btn b1" type="button" data-owner ${ownerInfo.left ? '' : 'disabled'}>GET OWNER'S PHONE</button><span class="src" style="align-self:center">${ownerInfo.left ? `${esc(ownerInfo.left)} of ${esc(ownerInfo.perMonth)} left this month` : 'No owner lookups left this month'}</span>` : ''}
-    ${c.email ? `<a class="btn ${c.phone ? 'b2' : 'b1'}" href="mailto:${esc(c.email)}?subject=${encodeURIComponent(('Your project: ' + (l.title || l.address || '')).slice(0, 120))}">EMAIL NOW</a>` : ''}
+    ${c.email ? `<a class="btn ${c.phone ? 'b2' : 'b1'}" href="mailto:${esc(c.email)}?subject=${encodeURIComponent(('Your project: ' + (l.title || l.address || '')).slice(0, 120))}">SEND EMAIL</a>` : ''}
+    ${/^https?:/.test(c.website || '') ? `<a class="btn b2" href="${esc(c.website)}" target="_blank" rel="noopener">View website</a>` : ''}
     ${c.phone ? `<button class="btn b2" type="button" data-copy="${esc(c.phone)}" data-label="Copy phone">Copy phone</button>` : ''}
     ${c.email ? `<button class="btn b2" type="button" data-copy="${esc(c.email)}" data-label="Copy email">Copy email</button>` : ''}
-    ${/^https?:/.test(l.caseUrl || l.url || '') ? `<a class="btn b2" href="${esc(l.caseUrl || l.url)}" target="_blank" rel="noopener">View original project</a>` : ''}
+    ${record ? `<a class="btn b2" href="${esc(record)}" target="_blank" rel="noopener">${esc(recordLabel)}</a>` : ''}
     <button class="btn b2" type="button" data-save="${st.saved ? '0' : '1'}">${st.saved ? '★ Saved' : 'Save lead'}</button>
     <button class="btn b2" type="button" data-contacted="${st.contacted ? '0' : '1'}">${st.contacted ? '✓ Contacted' : 'Mark as contacted'}</button>
   </div>
   <span class="src">Source: ${esc(l.source || 'Public record')}${l.ref ? ` · ${esc(l.ref)}` : ''}</span></div>`;
+}
+// Filters for the Who to call list (all in the browser, nothing is sent).
+const tradeName = (t) => String(t).replace(/-/g, ' ').replace(/\b\w/g, (x) => x.toUpperCase());
+function leadFilters(leads) {
+  const trades = [...new Set(leads.flatMap((l) => l.trades || []))].sort();
+  const cities = [...new Set(leads.map((l) => cityOfAddr(l.address)).filter(Boolean))].sort();
+  const chk = (k, label) => `<label class="lf-c"><input type="checkbox" data-lf="${k}"> ${label}</label>`;
+  return `<form class="lf" data-lf-form onsubmit="return false">
+    ${chk('phone', 'Has phone')}${chk('email', 'Has email')}${chk('verified', 'Verified')}${chk('dm', 'Decision-maker')}
+    <label>Project value <select data-lf="value"><option value="0">Any</option><option value="50000">$50k+</option><option value="250000">$250k+</option><option value="1000000">$1M+</option></select></label>
+    ${trades.length > 1 ? `<label>Trade <select data-lf="trade"><option value="">All</option>${trades.map((t) => `<option value="${esc(t)}">${esc(tradeName(t))}</option>`).join('')}</select></label>` : ''}
+    ${cities.length > 1 ? `<label>Location <select data-lf="city"><option value="">All</option>${cities.map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>` : ''}
+    <label>Posted <select data-lf="days"><option value="0">Any time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+    <span class="sub" data-lf-count style="margin:0"></span></form>`;
+}
+function applyLeadFilters(root) {
+  const f = root.querySelector('[data-lf-form]'); if (!f) return;
+  const v = (k) => f.querySelector(`[data-lf="${k}"]`);
+  const on = ['phone', 'email', 'verified', 'dm'].filter((k) => v(k)?.checked);
+  const minValue = Number(v('value')?.value || 0); const trade = v('trade')?.value || ''; const city = v('city')?.value || ''; const days = Number(v('days')?.value || 0);
+  const active = on.length || minValue || trade || city || days;
+  const cards = [...root.querySelectorAll('.leads [data-lead]')];
+  let n = 0;
+  for (const c of cards) {
+    const ok = on.every((k) => c.dataset[k] === '1') && (!minValue || Number(c.dataset.value) >= minValue) && (!trade || c.dataset.trades.split(' ').includes(trade))
+      && (!city || c.dataset.city === city) && (!days || (c.dataset.date && Date.now() - new Date(c.dataset.date).getTime() <= days * 864e5));
+    if (active) c.hidden = !ok; else c.hidden = c.hasAttribute('data-more') && !root.dataset.allShown;
+    if (ok) n++;
+  }
+  root.querySelector('[data-more-btn]')?.closest('.more')?.toggleAttribute('hidden', !!active);
+  const none = root.querySelector('[data-lf-none]'); if (none) none.hidden = !active || n > 0;
+  const cnt = f.querySelector('[data-lf-count]'); if (cnt) cnt.textContent = active ? `${n} of ${cards.length} leads` : '';
 }
 // Inbound Quote: a person asked for a quote. Local Prospect: a business or property that may need the work.
 const tagCls = (t) => (t === 'Inbound Quote' ? 'tag-q' : 'tag-p');
@@ -214,7 +262,7 @@ function render(d, demo = false) {
   <section class="card" id="leads" style="margin:0 0 18px">
     <div class="card-h"><h2>Who to call: builders and developers</h2><span class="sub" style="margin:0">${d.leads.length} contacts</span></div>
     <p class="sub">Every lead here has a phone number or email for the company running the job, checked against their website or business listing. <strong>✅ Accepting bids</strong> means they asked for bids. <strong>Possible work</strong> means a permit or plan shows a job starting, so call early.</p>
-    ${d.leads.length ? `<div class="leads">${d.leads.map(leadCard).join('')}</div>${d.leads.length > 9 ? `<p class="more"><button class="btn b2" type="button" data-more-btn>Show all ${d.leads.length} leads</button></p>` : ''}`
+    ${d.leads.length ? `${leadFilters(d.leads)}<div class="leads">${d.leads.map(leadCard).join('')}</div><p class="sub" data-lf-none hidden>No leads match these filters.</p>${d.leads.length > 9 ? `<p class="more"><button class="btn b2" type="button" data-more-btn>Show all ${d.leads.length} leads</button></p>` : ''}`
       : `<div class="empty">No leads with a verified phone or email in your trade right now. We only show a lead once we have someone you can call, and we check for new ones every day.${d.industry ? '' : ` <a href="welcome.html">Add your trade to your profile</a> so we know what to look for.`}</div>`}
   </section>
 
@@ -323,7 +371,9 @@ function wire(d) {
     catch (err) { msg.textContent = err.message; }
     b.disabled = false;
   });
-  root.querySelector('[data-more-btn]')?.addEventListener('click', (e) => { root.querySelectorAll('[data-more]').forEach((x) => (x.hidden = false)); e.target.remove(); });
+  root.querySelector('[data-more-btn]')?.addEventListener('click', (e) => { root.dataset.allShown = '1'; root.querySelectorAll('[data-more]').forEach((x) => (x.hidden = false)); e.target.remove(); });
+  root.querySelectorAll('[data-lf]').forEach((x) => { if (!x.dataset.wired) { x.dataset.wired = '1'; x.addEventListener('change', () => applyLeadFilters(root)); } });
+  applyLeadFilters(root);
   root.querySelectorAll('[data-lead] [data-save], [data-lead] [data-contacted]').forEach((b) => b.addEventListener('click', async () => {
     const card = b.closest('[data-lead]'); const l = d.leads.find((x) => x.id === card.dataset.lead); if (!l) return;
     const body = 'save' in b.dataset ? { saved: b.dataset.save === '1' } : { contacted: b.dataset.contacted === '1' };
