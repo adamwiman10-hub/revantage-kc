@@ -98,6 +98,8 @@ test('records match by jurisdiction and exact ID (formatting only), addresses an
   assert.equal(C.sameAddress('100 W 10th St', '100 E 10th St, Kansas City, MO').ok, false, 'direction must agree');
   assert.equal(C.sameAddress('SE 115th and Nall', 'Vicinity of the northwest corner of 115th Street and Nall Avenue, Overland Park, KS').ok, false, 'corner must agree');
   assert.equal(C.sameAddress('8008–8016 Antioch Rd', '8008-8016 Antioch Road, Overland Park, KS').ok, true);
+  assert.equal(C.sameAddress('Park 169, Third Plat', 'Park 169, Third Plat, Olathe, KS').ok, true, 'a place name with the same words matches');
+  assert.equal(C.sameAddress('Park 169', 'Park 169, Third Plat, Olathe, KS').ok, false, 'a different plat is not the same place');
 });
 
 test('source checks find phones and emails in any format, and hold what they cannot confirm', async () => {

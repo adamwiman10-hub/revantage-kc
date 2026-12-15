@@ -238,6 +238,8 @@ export function sameAddress(recordAddr, leadAddr) {
     return { ok: true };
   }
   const x = parseCorner(recordAddr), y = parseCorner(lead);
+  // A place name with no street number or corner (Olathe planning records): the words must be the same.
+  if (!x && !y && toks(recordAddr).join(' ') === toks(lead).join(' ')) return { ok: true };
   if (!x || !y) return { ok: false, why: `Address could not be compared: file "${recordAddr}", lead "${lead}"` };
   const have = new Set(y.streets.flat());
   if (!x.streets.every((s) => s.every((w) => have.has(w)))) return { ok: false, why: `Intersection differs: file "${recordAddr}", lead "${lead}"` };
