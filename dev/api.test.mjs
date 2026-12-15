@@ -1413,7 +1413,7 @@ test('self-serve sign-up: checkout goes to /portal, webhook makes the customer a
     assert.equal(r.status, 303); assert.equal(r.headers.get('location'), 'https://checkout.stripe.com/c/pay/cs_new');
     const body = decodeURIComponent(calls.at(-1).body);
     assert.match(body, /success_url=https:\/\/revantagekc.netlify.app\/portal\?session_id=\{CHECKOUT_SESSION_ID\}/);
-    assert.match(body, /line_items\[0\]\[price\]=price_starter/); assert.match(body, /custom_fields\[0\]\[key\]=businessname/); assert.match(body, /metadata\[ref\]=0123abcd/);
+    assert.match(body, /line_items\[0\]\[price\]=price_starter/); assert.match(body, /managed_payments\[enabled\]=false/); assert.match(body, /custom_fields\[0\]\[key\]=businessname/); assert.match(body, /metadata\[ref\]=0123abcd/);
     assert.equal((await co(new Request('https://x.test/api/checkout?plan=nope'))).headers.get('location'), '/pricing.html');
 
     // 2. Webhook: active customer and a live lead page, no manual step. Running twice makes one page.
