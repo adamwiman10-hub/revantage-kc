@@ -7,9 +7,9 @@ import { researchScope } from './research.mjs';
 const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : 0);
 const METHOD_LABEL = {
   permit: 'Permit record (contractor, applicant, business)', planning: 'Planning agenda (developer / applicant)', license: 'Business license at the address',
-  record: 'Named on the lead record', address: 'Business at the address (Google Maps)', owner: 'Property owner lookup', admin: 'Added by you',
+  record: 'Named on the lead record', address: 'Business at the address (Google Maps)', owner: 'Property owner lookup', admin: 'Added by you', 'research-import': 'Imported research file',
 };
-const SOURCE_LABEL = { docs: 'Project documents', website: 'Company website', google: 'Google listing', outscraper: 'Outscraper', hunter: 'Hunter.io', skiptrace: 'Owner lookup', admin: 'Added by you' };
+const SOURCE_LABEL = { docs: 'Project documents', website: 'Company website', google: 'Google listing', outscraper: 'Outscraper', hunter: 'Hunter.io', skiptrace: 'Owner lookup', admin: 'Added by you', 'research-import': 'Imported research (checked on its source)' };
 
 export function contactAnalytics(items, { research = new Map(), spend = 0, osc = null } = {}) {
   const t = { leads: items.length, withPhone: 0, withEmail: 0, withBoth: 0, missing: 0, businessIdentified: 0, decisionMakers: 0, verified: 0,

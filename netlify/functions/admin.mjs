@@ -237,10 +237,10 @@ export default async (req) => {
     }
     // Backup: every customer, contact and research record as one JSON file (nothing is changed).
     if (route === 'backup' && m === 'GET') {
-      const prefixes = ['cust:', 'contact:', 'leadcontact:', 'addrbiz:', 'owner:', 'assigned:', 'leadstate:', 'quotelead:', 'client:', 'win:', 'research:', 'oppcontact:', 'researchskip:', 'outscraper:', 'award:'];
+      const prefixes = ['cust:', 'contact:', 'leadcontact:', 'addrbiz:', 'owner:', 'assigned:', 'leadstate:', 'quotelead:', 'client:', 'win:', 'research:', 'oppcontact:', 'researchskip:', 'outscraper:', 'award:', 'leadcontacts:', 'leadresearch:'];
       const out = { at: new Date().toISOString(), note: 'Revantage KC backup. Keep this file private: it holds customer details.', data: {} };
       for (const p of prefixes) out.data[p] = await getAll(p).catch(() => []);
-      for (const k of ['settings:main', 'enrich:cfg', 'leads:public', 'planning:op']) out.data[k] = await store.get(k).catch(() => null);
+      for (const k of ['settings:main', 'enrich:cfg', 'leads:public', 'planning:op', 'cimport:resources']) out.data[k] = await store.get(k).catch(() => null);
       return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json', 'content-disposition': `attachment; filename="revantage-backup-${out.at.slice(0, 10)}.json"`, 'cache-control': 'no-store' } });
     }
     if (route === 'enrichment/skip' && m === 'POST') {
@@ -293,6 +293,26 @@ export default async (req) => {
       const A = await import('../lib/apify.mjs');
       try { return json({ run: await A.checkRun(url.searchParams.get('id')), usage: await A.apifyUsage() }); }
       catch (e) { return json({ error: String(e.message || e) }, 400); }
+    }
+    /* ---- Import researched contacts (contactimport.mjs). The file is kept privately in Blobs, never in the repo. ---- */
+    if (route === 'cimport' || route.startsWith('cimport/')) {
+      const C = await import('../lib/contactimport.mjs');
+      try {
+        if (route === 'cimport' && m === 'GET') return json({ imports: await C.imports(), held: (await C.held()).length, resources: await C.resources(), perCall: C.CHECK_PER_CALL });
+        if (route === 'cimport/upload' && m === 'POST') { const b = await body(req); return json({ import: await C.upload(typeof b.file === 'string' ? b.file : JSON.stringify(b.file ?? '')) }); }
+        if (route === 'cimport/report' && m === 'GET') return json(await C.importReport(url.searchParams.get('batch')));
+        if (route === 'cimport/check' && m === 'POST') { const b = await body(req); return json({ results: await C.runChecks(String(b.batch || ''), Array.isArray(b.ids) ? b.ids : []) }); }
+        if (route === 'cimport/dryrun' && m === 'POST') { const b = await body(req); return json({ report: await C.dryRun(String(b.batch || '')) }); }
+        if (route === 'cimport/apply' && m === 'POST') { const b = await body(req); return json({ applied: await C.apply(String(b.batch || '')) }); }
+        if (route === 'cimport/rollback' && m === 'POST') { const b = await body(req); return json(await C.rollback(String(b.batch || ''))); }
+        if (route === 'cimport/held' && m === 'GET') return json({ held: await C.held() });
+        if (route === 'cimport/review' && m === 'POST') { const b = await body(req); return json(await C.review({ key: String(b.key || ''), channel: String(b.channel || ''), decision: String(b.decision || '') })); }
+        if (route === 'cimport/lead' && m === 'GET') return json(await C.leadView(String(url.searchParams.get('id') || '').slice(0, 120)));
+        if (route === 'cimport/request' && m === 'GET') {
+          const r = await C.researchRequest();
+          return new Response(JSON.stringify(r, null, 2), { headers: { 'content-type': 'application/json', 'content-disposition': `attachment; filename="${r.batch}.json"`, 'cache-control': 'no-store' } });
+        }
+      } catch (e) { return json({ error: String(e.message || e) }, 400); }
     }
     if (route === 'places-test') {
       const key = process.env.GOOGLE_PLACES_API_KEY;
