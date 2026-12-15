@@ -13,11 +13,11 @@ import { notifyPrefs, textingReady } from '../lib/leadnotify.mjs';
 import { normPhone } from '../lib/clients.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { stripeOn, stripeApi, priceFor, planOfSession } from '../lib/stripe.mjs';
-import { provisionCustomer } from '../lib/provision.mjs';
+import { provisionCustomer, CITY_STATE } from '../lib/provision.mjs';
 import { syncCustomer, assignedFor, tradeKnown, ASSIGNED_ID, poolStamp } from '../lib/assign.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
-import { getClient, statsFor, leadsFor as pageLeads } from '../lib/clients.mjs';
+import { getClient, saveClient, statsFor, leadsFor as pageLeads } from '../lib/clients.mjs';
 import { recentAwards, subLeadsFor } from '../lib/awards.mjs';
 
 const DAYS = 30;
@@ -41,6 +41,22 @@ const site = (req) => (process.env.SITE_URL || new URL(req.url).origin).replace(
 async function body(req) { try { return await req.json(); } catch { return {}; } }
 export const codeHash = (email, code) => crypto.createHmac('sha256', key()).update(`code|${email}|${code}`).digest('base64url');
 const paid = (c) => !!PLANS[c.plan] && ['active', 'trialing', 'past_due'].includes(c.status);
+
+/* ---- first visit after checkout: a short setup (see route 'setup') ----
+   Shown to paying customers who haven't finished it and whose profile has no trade or services yet
+   (people who filled in the full profile form already are not asked again). */
+const LEGACY = new Set(['facilities', 'professional', 'transportation', 'supplies', 'food', 'health', 'marketing', 'environmental']);
+const TRADE_CHOICES = Object.entries(INDUSTRY_LABELS).filter(([k]) => !LEGACY.has(k));
+const PLAN_49 = new Set(['starter', 'professional', 'enterprise']);
+export const needsSetup = (c) => paid(c) && !c.onboardedAt && !(tradeKnown(c.profile || {}) && String(c.profile?.services || '').trim());
+// "example.com", "https://…", or a Google Business / Maps link. Empty is fine (the question is optional).
+export function cleanLink(v) {
+  let u = String(v ?? '').trim().slice(0, 300);
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+  try { const x = new URL(u); return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(x.hostname) ? x.href : null; } catch { return null; }
+}
+const listOf = (v, n, each) => String(v || '').split(/[,;\n]+/).map((x) => x.trim().slice(0, each)).filter(Boolean).slice(0, n);
 
 export default async (req) => {
   const url = new URL(req.url);
@@ -213,6 +229,12 @@ export default async (req) => {
     };
     return json({
       contact, month, page, requests, stats, notify, planKey: c.plan, tradeKnown: tradeKnown(c.profile || {}),
+      // The after-checkout setup, filled in with what they gave at checkout.
+      setup: !as && needsSetup(c) ? {
+        plan49: PLAN_49.has(c.plan), hasPage: !!cl, trades: TRADE_CHOICES,
+        prefill: { business_name: c.profile?.business_name || '', industry: tradeKnown(c.profile || {}) ? c.profile.industry : '', city: c.profile?.city || '',
+          phone: c.notify?.smsTo || c.profile?.phone || '', service_area: c.profile?.service_area || '', services: c.profile?.services || '', website: c.profile?.website || '' },
+      } : null,
       email, business: c.profile?.business_name || '', name: c.profile?.contact_name || '',
       plan: PLANS[c.plan]?.label || null, status: c.status, paid: paid(c),
       industry: INDUSTRY_LABELS[c.profile?.industry] || '',
@@ -232,6 +254,45 @@ export default async (req) => {
         return biz && { winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state, phone: biz.phone, email: biz.email, website: biz.website, person: biz.person, jobTitle: biz.title, verified: biz.verified, verifiedAt: biz.verifiedAt };
       }).filter(Boolean).slice(0, 10) : [],
     });
+  }
+
+  /* ---- after-checkout setup: business name, trade and city (from checkout) plus 4 questions ----
+     Saved on their customer record: profile (business_name, industry, city, state, service_area,
+     services, website, phone if they had none) and notify.smsTo (the number for lead alert texts;
+     texts only go out if they ticked the box). $49+ plans: their /c/ page shows the services and cities. */
+  if (route === 'setup' && m === 'POST') {
+    if (!paid(c)) return json({ error: 'Not found' }, 404);
+    const b = await body(req);
+    const one = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+    const f = { business_name: one(b.business_name, 120), industry: String(b.industry || ''), city: one(b.city, 80), service_area: one(b.service_area, 300), services: String(b.services ?? '').trim().slice(0, 2000) };
+    const ph = normPhone(b.phone);
+    const website = cleanLink(b.website);
+    const bad = !f.business_name ? 'Enter your business name.' : !TRADE_CHOICES.some(([k]) => k === f.industry) ? 'Choose your trade.' : !f.city ? 'Enter the city your business is in.'
+      : !ph ? 'Enter a 10-digit phone number for lead alerts.' : !f.service_area ? 'List the cities you cover.' : !f.services ? 'List your top services.'
+      : website === null ? 'That website or Google link does not look right. Leave it empty if you have none.' : '';
+    if (bad) return json({ error: bad }, 400);
+    const p = c.profile || {};
+    const now = new Date().toISOString();
+    const profile = { ...f, website, state: CITY_STATE[f.city.toLowerCase()] || p.state || 'MO', ...(p.phone ? {} : { phone: ph.pretty }) };
+    // Texts need their OK for this number; email alerts stay as they were.
+    const prev = c.notify || {};
+    const same = !!prev.sms && prev.smsTo === ph.pretty;
+    const sms = !!b.sms || same;
+    const notify = { ...prev, email: prev.email !== false, sms, smsTo: ph.pretty, smsConsentAt: sms ? (same && prev.smsConsentAt) || now : prev.smsConsentAt || null };
+    let pageUrl = null;
+    if (PLAN_49.has(c.plan) && c.clientSlug) {
+      const cl = await getClient(c.clientSlug);
+      if (cl) {
+        try {
+          const changed = (k) => profile[k] !== p[k];
+          const pg = await saveClient({ slug: cl.slug, name: changed('business_name') ? profile.business_name : cl.name, city: changed('city') ? profile.city : cl.city, state: changed('city') ? profile.state : cl.state,
+            niche: changed('industry') && profile.industry !== 'other' ? INDUSTRY_LABELS[profile.industry] : cl.niche, services: listOf(profile.services, 12, 80), areas: listOf(profile.service_area, 12, 40) });
+          pageUrl = `${site(req)}/c/${pg.slug}/`;
+        } catch (e) { console.error('setup page', e.message); }
+      }
+    }
+    await upsertCustomer(email, { profile, notify, onboardedAt: now, event: `Finished setup in /portal: ${INDUSTRY_LABELS[profile.industry]} in ${profile.city}, covers ${profile.service_area}; alerts to ${ph.pretty}${sms ? ' (texts on)' : ''}${pageUrl ? '; lead page updated' : ''}` });
+    return json({ ok: true, page: pageUrl });
   }
 
   /* ---- how they hear about new leads: email and/or text ---- */

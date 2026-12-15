@@ -232,6 +232,9 @@ export function rank(profile, opps, now = Date.now()) {
    Job size 5. Leads outside the customer's trade are capped at 30. */
 const LEAD_ALIAS = { facilities: ['cleaning'], environmental: ['waste'] };
 const BIG_LEADS = /tornado|hail|project planned|subdivision|commercial construction|new home being built|demolition|torn down|dangerous|site development|commercial remodel/i;
+// Cities they listed as their service area ("Olathe, Lenexa, Overland Park KS"), lowercased.
+export const areaCities = (p = {}) => new Set(String(p?.service_area || '').split(/[,;\n]+|\band\b/i)
+  .map((x) => x.trim().toLowerCase().replace(/[’]/g, "'").replace(/[\s,]+(mo|ks|missouri|kansas)\.?$/i, '').trim()).filter((x) => x.length >= 3));
 export const leadCity = (addr) => (String(addr || '').match(/(?:^|,)\s*([A-Za-z .']+?),?\s+(MO|KS)\b/) || [])[1]?.trim() || '';
 export function scoreLead(profile = {}, lead, now = Date.now()) {
   const p = profile || {};
@@ -261,6 +264,7 @@ export function scoreLead(profile = {}, lead, now = Date.now()) {
   const home = String(p.city || '').trim().toLowerCase();
   if (!city) add('Location', 25, 15, 'unknown', 'City not listed');
   else if (home && city.toLowerCase() === home) add('Location', 25, 25, 'good', `In ${city}, their home city`);
+  else if (areaCities(p).has(city.toLowerCase())) add('Location', 25, 25, 'good', `In ${city}, in their service area`);
   else if (inMetro(city) && (!home || inMetro(home))) add('Location', 25, home ? 22 : 18, home ? 'good' : 'unknown', `In ${city}, in the Kansas City area`);
   else add('Location', 25, 8, 'poor', `In ${city}, outside their area`);
 

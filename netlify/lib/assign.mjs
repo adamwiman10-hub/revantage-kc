@@ -19,7 +19,7 @@
 import crypto from 'node:crypto';
 import { db, getAll, normEmail, withLock, PLANS } from './core.mjs';
 import { leadsFor, tradesFor } from './emails.mjs';
-import { rankLeads, inMetro, leadCity } from './match.mjs';
+import { rankLeads, inMetro, leadCity, areaCities } from './match.mjs';
 import { attachContacts, loadContacts, leadPublishable } from './enrich.mjs';
 import { contactRank } from './reach.mjs';
 import { applySettings } from './settings.mjs';
@@ -51,10 +51,11 @@ export function pickLeads(profile = {}, items = [], have = new Set(), n = 15, no
       .sort((a, b) => contactRank(b.lead) - contactRank(a.lead) || b.score - a.score)
       .slice(0, n).map((r) => r.lead);
   }
-  // No trade yet: Kansas City area leads that are easiest to act on, their city first, newest first.
+  // No trade yet: Kansas City area leads that are easiest to act on, their cities first, newest first.
   const home = String(profile.city || '').trim().toLowerCase();
+  const areas = areaCities(profile);
   return fresh.filter((l) => { const c = leadCity(l.address); return !c || inMetro(c); })
-    .map((l) => ({ l, here: home && leadCity(l.address).toLowerCase() === home ? 1 : 0 }))
+    .map((l) => { const c = leadCity(l.address).toLowerCase(); return { l, here: c && (c === home || areas.has(c)) ? 1 : 0 }; })
     .sort((a, b) => contactRank(b.l) - contactRank(a.l) || b.here - a.here || String(b.l.date || '').localeCompare(String(a.l.date || '')))
     .slice(0, n).map((x) => x.l);
 }

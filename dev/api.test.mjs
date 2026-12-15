@@ -1975,3 +1975,81 @@ test('lead upload and webhook: Inbound Quotes and Local Prospects reach matching
     for (const [email] of custs) { await store.del(`cust:${email}`); await store.del(`assignidx:${email}`); }
   }
 });
+
+test('after checkout: /portal asks a short setup, prefilled from checkout; answers are saved, used for matching, shown to admin, and fill the $49+ lead page', async () => {
+  const store = db();
+  const { codeHash, cleanLink } = await import('../netlify/functions/my.mjs');
+  const { scoreLead } = await import('../netlify/lib/match.mjs');
+  const { pickCustomers } = await import('../netlify/lib/quotes.mjs');
+  const sess = (id, email, plan, fields) => ({ id: `cs_test_${id}xxxxxxxxxx`, object: 'checkout.session', mode: 'subscription', status: 'complete', customer: `cus_${id}`, subscription: `sub_${id}`,
+    amount_total: 4900, metadata: { plan }, customer_details: { email, name: 'Sky Owner' }, custom_fields: fields });
+  const signIn = async (email) => {
+    await store.set(`mycode:${email}`, { h: codeHash(email, '111222'), exp: Date.now() + 600e3, tries: 0 });
+    const r = await my(new Request('https://x.test/api/my/code', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ email, code: '111222' }) }));
+    return r.headers.get('set-cookie').split(';')[0];
+  };
+  const get = async (cookie) => (await my(new Request('https://x.test/api/my', { headers: { cookie } }))).json();
+  const setup = (cookie, b) => my(new Request('https://x.test/api/my/setup', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify(b) }));
+  const emails = ['sky@example.com', 'lite-setup@example.com', 'done@example.com'];
+  try {
+    // 1. Starter checkout with business name, trade and city: the setup is waiting, filled in.
+    await webhook(signed({ id: 'evt_t80a', type: 'checkout.session.completed', data: { object: sess('t80a', 'sky@example.com', 'starter', [{ key: 'businessname', text: { value: 'Sky Roofing' } }, { key: 'trade', dropdown: { value: 'roofing' } }, { key: 'city', text: { value: 'Olathe' } }]) } }));
+    const cookie = await signIn('sky@example.com');
+    let d = await get(cookie);
+    assert.ok(d.setup, 'shown to a new subscriber');
+    assert.deepEqual({ b: d.setup.prefill.business_name, t: d.setup.prefill.industry, c: d.setup.prefill.city }, { b: 'Sky Roofing', t: 'roofing', c: 'Olathe' });
+    assert.equal(d.setup.plan49, true); assert.equal(d.setup.hasPage, true);
+    assert.ok(d.setup.trades.some(([k]) => k === 'roofing') && !d.setup.trades.some(([k]) => k === 'facilities'), 'current trades only');
+    // 2. Checks: phone, area, services required; a link must look like one.
+    const ok = { business_name: 'Sky Roofing & Gutters', industry: 'roofing', city: 'Olathe', phone: '913 204 8899', service_area: 'Olathe, Lenexa and Shawnee', services: 'Roof replacement, storm damage repair; gutters', website: 'skyroofing.com', sms: true };
+    assert.match((await (await setup(cookie, { ...ok, phone: '12' })).json()).error, /10-digit phone/);
+    assert.match((await (await setup(cookie, { ...ok, service_area: '' })).json()).error, /cities you cover/);
+    assert.match((await (await setup(cookie, { ...ok, website: 'not a link' })).json()).error, /does not look right/);
+    assert.match((await (await setup(cookie, { ...ok, industry: 'facilities' })).json()).error, /trade/);
+    assert.equal((await setup(new Request('https://x').headers.get('cookie') || 'rkc_my=bad', ok)).status, 401, 'signed in only');
+    // 3. Save.
+    const r = await setup(cookie, ok);
+    assert.equal(r.status, 200);
+    const res = await r.json();
+    assert.match(res.page, /\/c\/sky-roofing/);
+    const c = await store.get('cust:sky@example.com');
+    assert.equal(c.profile.business_name, 'Sky Roofing & Gutters'); assert.equal(c.profile.state, 'KS');
+    assert.equal(c.profile.service_area, 'Olathe, Lenexa and Shawnee'); assert.equal(c.profile.website, 'https://skyroofing.com/');
+    assert.equal(c.profile.services, 'Roof replacement, storm damage repair; gutters'); assert.equal(c.profile.phone, '(913) 204-8899', 'no phone before, so this one is kept');
+    assert.deepEqual({ sms: c.notify.sms, to: c.notify.smsTo, email: c.notify.email }, { sms: true, to: '(913) 204-8899', email: true }); assert.ok(c.notify.smsConsentAt);
+    assert.ok(c.onboardedAt); assert.ok(c.history.some((h) => /Finished setup in \/portal/.test(h.text)));
+    const pg = await store.get(`client:${c.clientSlug}`);
+    assert.deepEqual(pg.services, ['Roof replacement', 'storm damage repair', 'gutters']); assert.deepEqual(pg.areas, ['Olathe', 'Lenexa and Shawnee']);
+    assert.equal(pg.name, 'Sky Roofing & Gutters');
+    d = await get(cookie);
+    assert.equal(d.setup, null, 'not asked again'); assert.equal(d.notify.smsTo, '(913) 204-8899');
+    // Admin sees the answers on the customer record.
+    const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+    const ac = login.headers.get('set-cookie').split(';')[0];
+    const view = await (await admin(new Request('https://x.test/api/admin/customer?email=sky%40example.com', { headers: { cookie: ac } }))).json();
+    assert.ok(view.customer.onboardedAt); assert.equal(view.customer.profile.service_area, 'Olathe, Lenexa and Shawnee'); assert.equal(view.customer.notify.smsTo, '(913) 204-8899');
+    // 4. Leads only ($19): saved the same way, but its lead page is left as it was; texts stay off without the tick.
+    await webhook(signed({ id: 'evt_t80b', type: 'checkout.session.completed', data: { object: sess('t80b', 'lite-setup@example.com', 'leads', [{ key: 'businessname', text: { value: 'Lite Lawn' } }]) } }));
+    const lc = await signIn('lite-setup@example.com');
+    d = await get(lc);
+    assert.equal(d.setup.prefill.industry, '', 'no trade given at checkout'); assert.equal(d.setup.plan49, false);
+    const lr = await (await setup(lc, { ...ok, business_name: 'Lite Lawn', industry: 'landscaping', phone: '816-204-5544', sms: false, website: '' })).json();
+    assert.equal(lr.page, null);
+    const lite = await store.get('cust:lite-setup@example.com');
+    assert.equal(lite.notify.sms, false); assert.equal(lite.notify.smsTo, '(816) 204-5544'); assert.equal(lite.profile.industry, 'landscaping');
+    assert.deepEqual((await store.get(`client:${lite.clientSlug}`)).services, [], '$19 lead page not changed');
+    // 5. Someone who already filled in the full profile is not asked; nor is the admin's read-only view.
+    await store.set('cust:done@example.com', { email: 'done@example.com', plan: 'professional', status: 'active', profile: { business_name: 'Done Co', industry: 'concrete', services: 'driveways', city: 'Lenexa' }, history: [] });
+    assert.equal((await get(await signIn('done@example.com'))).setup, null);
+    assert.equal((await (await my(new Request('https://x.test/api/my?as=lite-setup%40example.com', { headers: { cookie: ac } }))).json()).setup, null);
+    // 6. The service area counts: leads and quote requests in those cities rank like their home city.
+    const lead = { id: 'x', type: 'Hail reported', trades: ['roofing'], address: '1 Main St, Shawnee, KS', date: new Date().toISOString() };
+    assert.equal(scoreLead({ industry: 'roofing', city: 'Olathe', service_area: 'Lenexa, Shawnee' }, lead).parts.find((x) => x.factor === 'Location').points, 25);
+    assert.equal(scoreLead({ industry: 'roofing', city: 'Olathe' }, lead).parts.find((x) => x.factor === 'Location').points, 22);
+    const cu = (email, area) => ({ email, plan: 'starter', status: 'active', profile: { industry: 'roofing', city: 'Olathe', service_area: area } });
+    assert.equal(pickCustomers([cu('a@x', ''), cu('b@x', 'Shawnee')], { fields: { trade: 'roofing', address: '9 Elm, Shawnee, KS' } })[0].email, 'b@x');
+    assert.equal(cleanLink('https://www.google.com/maps/place/Sky+Roofing'), 'https://www.google.com/maps/place/Sky+Roofing');
+  } finally {
+    for (const e of emails) { const c = await store.get(`cust:${e}`); if (c?.clientSlug) await store.del(`client:${c.clientSlug}`); await store.del(`cust:${e}`); }
+  }
+});

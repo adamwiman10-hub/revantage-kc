@@ -6,6 +6,7 @@
 // shows on their dashboard (quotelead:{customer email}:{request id}).
 import { db, getAll, upsertCustomer, validEmail, PLANS } from './core.mjs';
 import { tradesFor, buildQuoteLead } from './emails.mjs';
+import { areaCities } from './match.mjs';
 import { canSendGmail, sendGmail } from './mailer.mjs';
 import { notifyPrefs, textContractor } from './leadnotify.mjs';
 import { getClient } from './clients.mjs';
@@ -28,7 +29,7 @@ export function pickCustomers(customers, quote, recent = new Map()) {
     .map((c) => {
       const p = c.profile || {};
       const city = String(p.city || '').toLowerCase().trim();
-      const near = (city && addr.includes(city) ? 2 : 0) + (state && String(p.state || '').toLowerCase().startsWith(state) ? 1 : 0) + (p.nationwide ? 0 : 0);
+      const near = (city && addr.includes(city) || [...areaCities(p)].some((a) => addr.includes(a)) ? 2 : 0) + (state && String(p.state || '').toLowerCase().startsWith(state) ? 1 : 0) + (p.nationwide ? 0 : 0);
       return { c, near, got: recent.get(c.email) || 0 };
     })
     .sort((a, b) => tier(a.c) - tier(b.c) || b.near - a.near || a.got - b.got || String(a.c.email).localeCompare(b.c.email))

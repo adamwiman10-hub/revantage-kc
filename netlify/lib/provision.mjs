@@ -6,7 +6,7 @@ import { saveClient, getClient } from './clients.mjs';
 import { TRADES, checkoutAnswers } from './stripe.mjs';
 import { canSendGmail, sendGmail } from './mailer.mjs';
 
-const CITY_STATE = { 'overland park': 'KS', olathe: 'KS', lenexa: 'KS', shawnee: 'KS', 'kansas city ks': 'KS', leawood: 'KS', 'prairie village': 'KS', merriam: 'KS', 'lees summit': 'MO', "lee's summit": 'MO', independence: 'MO', 'blue springs': 'MO', liberty: 'MO', raytown: 'MO', grandview: 'MO', belton: 'MO', raymore: 'MO', 'north kansas city': 'MO', gladstone: 'MO' };
+export const CITY_STATE = { 'overland park': 'KS', olathe: 'KS', lenexa: 'KS', shawnee: 'KS', 'kansas city ks': 'KS', leawood: 'KS', 'prairie village': 'KS', merriam: 'KS', 'lees summit': 'MO', "lee's summit": 'MO', independence: 'MO', 'blue springs': 'MO', liberty: 'MO', raytown: 'MO', grandview: 'MO', belton: 'MO', raymore: 'MO', 'north kansas city': 'MO', gladstone: 'MO' };
 
 export async function provisionCustomer(email, session, { site, plan, sendWelcome = true } = {}) {
   email = normEmail(email);
