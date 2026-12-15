@@ -111,10 +111,16 @@ export const budget = () => Number(env('ENRICH_MONTHLY_BUDGET')) || 10;
 
 /* ---------- 3. Google Places ---------- */
 const PLACES = 'https://places.googleapis.com/v1';
+// Every Google lookup asks for the listing's phone and website. internationalPhoneNumber is only a fallback.
+export const PLACE_FIELDS = ['id', 'displayName', 'nationalPhoneNumber', 'internationalPhoneNumber', 'websiteUri', 'formattedAddress'];
+export const placeMask = (extra = [], prefix = 'places.') => [...PLACE_FIELDS, ...extra].map((f) => prefix + f).join(',');
+// The listing's phone as (816) 204-3300, or '' when Google has none.
+export const placePhone = (p) => normPhone(p?.nationalPhoneNumber)?.pretty || normPhone(p?.internationalPhoneNumber)?.pretty || '';
+const placeSite = (p) => (/^https?:\/\//i.test(p?.websiteUri || '') ? p.websiteUri : '');
 export async function googleFind(name, area, { key = env('GOOGLE_PLACES_API_KEY'), fetchFn = fetch } = {}) {
   const r = await fetchFn(`${PLACES}/places:searchText`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'x-goog-fieldmask': 'places.id,places.displayName,places.nationalPhoneNumber,places.websiteUri,places.formattedAddress' },
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'x-goog-fieldmask': placeMask() },
     body: JSON.stringify({ textQuery: `${name} ${area || 'Kansas City'}`, pageSize: 5, regionCode: 'US' }),
     signal: AbortSignal.timeout(10000),
   });
@@ -122,15 +128,15 @@ export async function googleFind(name, area, { key = env('GOOGLE_PLACES_API_KEY'
   if (!r.ok) throw new Error(`Google ${r.status}: ${body.error?.message || body.error?.status || 'no message'}`);
   const p = (body.places || []).find((x) => sameBusiness(name, x.displayName?.text));
   if (!p) return null;
-  return { placeId: p.id, phone: normPhone(p.nationalPhoneNumber)?.pretty || '', website: /^https?:\/\//i.test(p.websiteUri || '') ? p.websiteUri : '', listed: p.displayName?.text || '', address: p.formattedAddress || '' };
+  return { placeId: p.id, phone: placePhone(p), website: placeSite(p), listed: p.displayName?.text || '', address: p.formattedAddress || '' };
 }
 export async function googleDetails(placeId, { key = env('GOOGLE_PLACES_API_KEY'), fetchFn = fetch } = {}) {
   const r = await fetchFn(`${PLACES}/places/${encodeURIComponent(placeId)}`, {
-    headers: { 'x-goog-api-key': key, 'x-goog-fieldmask': 'id,displayName,nationalPhoneNumber,websiteUri' }, signal: AbortSignal.timeout(10000),
+    headers: { 'x-goog-api-key': key, 'x-goog-fieldmask': placeMask([], '') }, signal: AbortSignal.timeout(10000),
   });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Google ${r.status}: ${body.error?.message || body.error?.status || 'no message'}`);
-  return { phone: normPhone(body.nationalPhoneNumber)?.pretty || '', website: /^https?:\/\//i.test(body.websiteUri || '') ? body.websiteUri : '' };
+  return { phone: placePhone(body), website: placeSite(body) };
 }
 
 /* ---------- 3b. a business at a street address (leads with no company name) ---------- */
@@ -147,7 +153,7 @@ export function businessAtAddress(places, a) {
     if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') return false;
     const name = p.displayName?.text || '';
     if (!name || /^\d+\s/.test(name)) return false; // a name that is just the address
-    if (!normPhone(p.nationalPhoneNumber)) return false;
+    if (!placePhone(p)) return false;
     const fa = String(p.formattedAddress || '');
     const got = streetId(fa.split(',')[0]);
     if (got.num !== want.num || got.word !== want.word) return false; // must be this exact address, not a neighbour
@@ -161,7 +167,7 @@ export async function googleAtAddress(address, { key = env('GOOGLE_PLACES_API_KE
   if (!a) return null;
   const r = await fetchFn(`${PLACES}/places:searchText`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'x-goog-fieldmask': 'places.id,places.displayName,places.nationalPhoneNumber,places.websiteUri,places.formattedAddress,places.types,places.businessStatus' },
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'x-goog-fieldmask': placeMask(['types', 'businessStatus']) },
     body: JSON.stringify({ textQuery: [a.street, a.city, `${a.state}${a.zip ? ` ${a.zip}` : ''}`].join(', '), pageSize: 5, regionCode: 'US' }),
     signal: AbortSignal.timeout(10000),
   });
@@ -169,7 +175,7 @@ export async function googleAtAddress(address, { key = env('GOOGLE_PLACES_API_KE
   if (!r.ok) throw new Error(`Google ${r.status}: ${body.error?.message || body.error?.status || 'no message'}`);
   const p = businessAtAddress(body.places, a);
   if (!p) return null;
-  return { placeId: p.id, name: p.displayName.text, phone: normPhone(p.nationalPhoneNumber).pretty, website: /^https?:\/\//i.test(p.websiteUri || '') ? p.websiteUri : '', address: p.formattedAddress || '' };
+  return { placeId: p.id, name: p.displayName.text, phone: placePhone(p), website: placeSite(p), address: p.formattedAddress || '' };
 }
 // Checks one address and saves addrbiz:{key}. Google's phone is shown for GOOGLE_KEEP_HOURS, then refreshed by place ID.
 export async function checkAddress(address, { stats = {}, fetchFn = fetch } = {}) {
@@ -319,6 +325,25 @@ export function usable(rec, now = Date.now()) {
   if (!phone && !email) return null;
   return { phone, email, website: rec.website || '', person: rec.person || '', title: rec.title || '', verified: rec.verified || '', verifiedAt: rec.verifiedAt || '', phoneSrc: rec.phoneSrc || '', emailSrc: rec.emailSrc || '', listing: rec.phoneSrc === 'google' };
 }
+// A Google phone is refreshed once it is half its allowed time old, so the daily job renews it
+// before it would be hidden (a phone fetched at 12:14 would otherwise be gone at 12:14 the next day).
+export const googleDue = (rec, now = Date.now()) => !rec?.googleAt || now - new Date(rec.googleAt).getTime() > googleKeepMs() / 2;
+const emailVerified = (rec) => ({ website: "From the company's website", hunter: 'From Hunter.io', docs: 'From the project documents' }[rec.emailSrc] || 'Found by a contact provider');
+
+// Renews a company's Google listing phone: one Place Details call by place ID, no website visits.
+// A Google error keeps the saved number (it is still hidden once it is too old).
+export async function refreshListing(rec, { stats = {}, fetchFn = fetch } = {}) {
+  try {
+    const d = await googleDetails(rec.placeId, { fetchFn });
+    (stats.googleDetails ||= { calls: 0 }).calls++; stats.google ||= { calls: 0, ok: 0, miss: 0, fail: 0 };
+    if (d.phone) { rec.phone = d.phone; rec.googleAt = rec.verifiedAt = nowIso(); }
+    else { rec.phone = ''; rec.phoneSrc = ''; rec.status = rec.email ? 'found' : 'missing'; rec.verified = rec.email ? emailVerified(rec) : ''; } // the listing has no phone any more
+    if (d.website && !rec.website) rec.website = d.website;
+  } catch (e) { bump(stats, 'google', 'fail', e.message); rec.googleFailedAt = nowIso(); }
+  rec.lastTry = nowIso();
+  await db().set(`contact:${rec.key}`, rec);
+  return rec;
+}
 
 export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force = false, fetchFn = fetch, want = 'both', spent = 0 } = {}) {
   const store = db();
@@ -415,7 +440,7 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
   rec.status = rec.phone || rec.email ? 'found' : 'missing';
   if (tried.has('google') && !googleAnswered) rec.googleFailedAt = nowIso();
   if (rec.status === 'found' && (best || em)) rec.verifiedAt = nowIso();
-  if (!rec.verified && rec.email) rec.verified = { website: "From the company's website", hunter: 'From Hunter.io', docs: 'From the project documents' }[rec.emailSrc] || 'Found by a contact provider';
+  if (!rec.verified && rec.email) rec.verified = emailVerified(rec);
   await store.set(`contact:${key}`, rec);
   return rec;
 }
@@ -426,8 +451,14 @@ export async function loadContacts() {
   const [recs, manual, addrs, owners] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:'), getAll('owner:')]);
   return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byAddr: new Map(addrs.map((r) => [r.key, r])), byOwner: new Map(owners.map((o) => [o.key, o])) };
 }
-// Adds what we know to each lead: lead.contact = { name, company, title, phone, email, website, verified, verifiedAt, source }.
-export function attachContacts(items, { byKey, byLead, byAddr = new Map(), byOwner = new Map() }, now = Date.now()) {
+// Adds what we know to each lead: lead.contact = { name, company, title, phone, email, website, verified, verifiedAt, source },
+// and the number to call on the lead itself (lead.phone, lead.website), which /portal shows as a tap-to-call link.
+// This happens each time leads are read, never saved into leads:public, so a Google number is only shown while it is fresh.
+const withPhone = (l) => (l.contact?.phone ? { ...l, phone: l.contact.phone, website: l.contact.website || l.website || '' } : l);
+export function attachContacts(items, book, now = Date.now()) {
+  return attachEach(items, book, now).map(withPhone);
+}
+function attachEach(items, { byKey, byLead, byAddr = new Map(), byOwner = new Map() }, now) {
   return items.map((l) => {
     const m = byLead.get(l.id);
     if (m) return { ...l, contact: { company: m.company || companyOf(l)?.name || '', name: m.name || '', title: m.title || '', phone: m.phone || '', email: m.email || '', website: m.website || '', verified: m.verified || 'Checked by Revantage KC', verifiedAt: m.at, source: 'admin' } };

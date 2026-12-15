@@ -3,7 +3,7 @@
 // Progress is saved in enrich:job so the admin page can show it.
 import { db, getAll, PLANS } from './core.mjs';
 import { companyOf } from './reach.mjs';
-import { enrichCompany, companyKey, loadStats, getCfg, costOf, usable, month, budget, providers, checkAddress, usableAddr } from './enrich.mjs';
+import { enrichCompany, companyKey, loadStats, getCfg, costOf, usable, month, budget, providers, checkAddress, googleDue, refreshListing } from './enrich.mjs';
 import { skipOn, skipDailyMax, ownerAuto, lookupOwner, addrKey, parseAddress, saveOwner } from './skiptrace.mjs';
 import { leadsFor } from './emails.mjs';
 import { applySettings } from './settings.mjs';
@@ -21,9 +21,10 @@ export const TASKS = {
 };
 
 // Leads with no company name but a full street address, in a paying customer's trade and under 30 days old.
-// Each address is searched on Google once; a business found there is refreshed when its listing data expires.
-// Addresses with no business listing (homes, empty lots) are not searched again for 30 days.
+// Each address is searched on Google once; a business found there is refreshed by place ID before its phone
+// would be hidden (marked refresh: true, listed first). Homes and empty lots are not searched again for 30 days.
 const DAY = 864e5;
+const REFRESH_MAX = 300; // Google phones renewed per run, on top of max
 export async function addressesToCheck(task = 'daily', now = Date.now()) {
   const items = (await db().get('leads:public'))?.items || [];
   const paying = (await getAll('cust:')).filter((c) => (!!PLANS[c.plan] || /^custom-\d+$/.test(c.plan || '')) && ['active', 'trialing', 'past_due'].includes(c.status) && !c.inactive);
@@ -37,11 +38,12 @@ export async function addressesToCheck(task = 'daily', now = Date.now()) {
       const k = addrKey(l.address); if (seen.has(k)) return false; seen.add(k);
       const r = known.get(k);
       if (!r || (task === 'retry' && r.status === 'error')) return true;
-      if (r.status === 'found') return !usableAddr(r, now);
+      if (r.status === 'found') return googleDue(r, now);
       if (r.status === 'error') return age(r) > DAY;
       return age(r) > 30 * DAY;
     })
-    .sort((a, b) => (known.has(addrKey(a.address)) ? 1 : 0) - (known.has(addrKey(b.address)) ? 1 : 0) || String(b.date || '').localeCompare(String(a.date || '')));
+    .map((l) => (known.get(addrKey(l.address))?.status === 'found' ? { ...l, refresh: true } : l))
+    .sort((a, b) => (a.refresh ? 0 : known.has(addrKey(a.address)) ? 2 : 1) - (b.refresh ? 0 : known.has(addrKey(b.address)) ? 2 : 1) || String(b.date || '').localeCompare(String(a.date || '')));
 
 }
 
@@ -90,9 +92,9 @@ export function pick(task, companies, recs, now = Date.now()) {
   else if (task === 'all') list = companies.filter((c) => !rec(c)?.adminAt);
   else if (task === 'verify') list = companies.filter((c) => rec(c)?.status === 'found' && !rec(c)?.adminAt);
   else if (task === 'retry') list = companies.filter((c) => rec(c)?.status === 'missing' || (rec(c) && !rec(c).sourcesTried?.length));
-  else { // daily and search: never tried, then Google-only phones due a refresh, then missing ones not tried for 3 days, then anything older than 30 days
+  else { // daily and search: never tried, Google-only phones due a refresh (before they are hidden), missing ones not tried for 3 days, anything older than 30 days
     list = companies.filter((c) => !rec(c)?.adminAt && (!rec(c)
-      || (rec(c).phoneSrc === 'google' && !usable(rec(c), now)?.phone)
+      || (rec(c).phoneSrc === 'google' && googleDue(rec(c), now))
       || (rec(c).status === 'missing' && (rec(c).tries || 0) < 8 && age(rec(c), 'lastTry') > 3 * DAY)
       || age(rec(c), 'lastTry') > 30 * DAY));
   }
@@ -110,13 +112,32 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
   try {
     if (onBefore) { job.log.push('Looking for new leads…'); await save(); job.log.push(await onBefore()); }
     const [companies, recs, cfg] = await Promise.all([companiesToCheck(), getAll('contact:').then((r) => new Map(r.map((x) => [x.key, x]))), getCfg()]);
-    const list = ['addresses', 'owners'].includes(task) ? [] : pick(task, companies, recs).slice(0, max);
-    job.total = list.length; await save();
+    const google = providers().find((p) => p.id === 'google');
+    const googleOn = !!google?.configured && !cfg.off?.google;
+    const picked = ['addresses', 'owners'].includes(task) ? [] : pick(task, companies, recs);
+    // Google phones due a refresh are renewed first, by place ID alone (fast, no website visits), and do not count against max.
+    const now = Date.now();
+    const quick = (c) => { const r = recs.get(companyKey(c.name)); return googleOn && ['daily', 'search', 'missing-phones'].includes(task) && !!r && !r.adminAt && r.phoneSrc === 'google' && !!r.placeId && googleDue(r, now); };
+    const refresh = picked.filter(quick).slice(0, REFRESH_MAX);
+    const list = picked.filter((c) => !quick(c)).slice(0, max);
+    job.total = refresh.length + list.length; await save();
     const m = month();
     const stats = await loadStats(m);
     const want = task === 'missing-phones' ? 'phone' : task === 'missing-emails' ? 'email' : 'both';
+    let stopped = false;
+    const late = () => { if (Date.now() - started <= timeMs) return false; if (!stopped) job.log.push('Stopped for time; the rest run next time.'); return (stopped = true); };
+    if (refresh.length) job.log.push(`Google numbers: ${refresh.length} to renew before they expire`);
+    for (const c of refresh) {
+      if (late()) break;
+      if (costOf(stats).total >= budget()) { job.log.push(`Monthly budget of $${budget()} reached; Google number renewals paused.`); break; }
+      const r = await refreshListing(recs.get(companyKey(c.name)), { stats, fetchFn }).catch((e) => { job.log.push(`${c.name}: ${e.message || e}`); return null; });
+      job.done++;
+      if (usable(r)?.phone) { job.found++; if (job.log.length < 200) job.log.push(`${r.name}: ${r.phone} (Google listing renewed)`); }
+      else if (r && job.log.length < 200) job.log.push(`${c.name}: ${r.googleFailedAt && r.phone ? 'Google did not answer; number kept for now' : 'the Google listing has no phone now'}`);
+      if (job.done % 5 === 0) { await store.set(`enrich:stats:${m}`, stats); await save(); }
+    }
     for (const c of list) {
-      if (Date.now() - started > timeMs) { job.log.push('Stopped for time; the rest run next time.'); break; }
+      if (late()) break;
       const r = await enrichCompany(c, { stats, cfg, fetchFn, want, force: task === 'verify' }).catch((e) => { job.log.push(`${c.name}: ${e.message || e}`); return null; });
       job.done++;
       if (r && usable(r)) { job.found++; if (job.log.length < 200) job.log.push(`${r.name}: ${[usable(r).phone, usable(r).email].filter(Boolean).join(', ')}`); }
@@ -124,13 +145,13 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
       if (job.done % 5 === 0) { await store.set(`enrich:stats:${m}`, stats); await save(); }
     }
     // Street-address leads with no company: is a business listed at that address?
-    const google = providers().find((p) => p.id === 'google');
-    if (['daily', 'search', 'missing-phones', 'all', 'retry', 'addresses'].includes(task) && google?.configured && !cfg.off?.google) {
-      const addrs = (await addressesToCheck(task)).slice(0, task === 'addresses' ? 200 : max);
+    if (['daily', 'search', 'missing-phones', 'all', 'retry', 'addresses'].includes(task) && googleOn) {
+      const due = await addressesToCheck(task);
+      const addrs = [...due.filter((l) => l.refresh).slice(0, REFRESH_MAX), ...due.filter((l) => !l.refresh).slice(0, task === 'addresses' ? 200 : max)];
       if (addrs.length) job.log.push(`Street addresses: ${addrs.length} to check for a business listing`);
       job.total += addrs.length; await save();
       for (const l of addrs) {
-        if (Date.now() - started > timeMs) { job.log.push('Stopped for time; the rest run next time.'); break; }
+        if (late()) break;
         if (costOf(stats).total >= budget()) { job.log.push(`Monthly budget of $${budget()} reached; address checks paused.`); break; }
         const r = await checkAddress(l.address, { stats, fetchFn });
         job.done++;
@@ -151,7 +172,7 @@ export async function runEnrichment(task = 'daily', { max = 60, timeMs = 6 * 60e
       job.total += owners.length; await save();
       let n = usedToday;
       for (const l of owners) {
-        if (Date.now() - started > timeMs) { job.log.push('Stopped for time; the rest run next time.'); break; }
+        if (late()) break;
         if (costOf(stats).total >= budget()) { job.log.push(`Monthly budget of $${budget()} reached; owner lookups paused.`); break; }
         const s = (stats.skiptrace ||= { calls: 0, ok: 0, miss: 0, fail: 0, lastError: '', lastAt: '' });
         s.calls++; s.lastAt = new Date().toISOString(); n++;

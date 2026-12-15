@@ -22,7 +22,7 @@ import { stripeOn, priceFor, PLAN_KEYS } from '../lib/stripe.mjs';
 import { summary, lowLeadFlags, loadLeadData } from '../lib/metrics.mjs';
 import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed, planHasPage } from '../lib/clients.mjs';
 import { hasContact, contractHasContact } from '../lib/enrich.mjs';
-import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite } from '../lib/enrich.mjs';
+import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite, placeMask, placePhone } from '../lib/enrich.mjs';
 import { createPartner, photoUrl } from '../lib/intake.mjs';
 import { companiesToCheck, TASKS as ENRICH_TASKS } from '../lib/enrichjob.mjs';
 import { applySettings, settingsView, saveSettings } from '../lib/settings.mjs';
@@ -209,13 +209,13 @@ export default async (req) => {
       if (!key) return json({ ok: false, problem: 'GOOGLE_PLACES_API_KEY is not set for Functions. Add it in Netlify, then redeploy.' });
       const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'x-goog-fieldmask': 'places.displayName,places.nationalPhoneNumber' },
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'x-goog-fieldmask': placeMask() }, // the same fields the daily lookups ask for, phone and website included
         body: JSON.stringify({ textQuery: 'Clayton Properties Group Kansas City', pageSize: 3, regionCode: 'US' }),
         signal: AbortSignal.timeout(10000),
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) return json({ ok: false, googleStatus: r.status, googleSays: body.error?.message || body.error?.status || 'no message' });
-      return json({ ok: true, found: (body.places || []).map((p) => `${p.displayName?.text}: ${p.nationalPhoneNumber || 'no phone'}`) });
+      return json({ ok: true, found: (body.places || []).map((p) => `${p.displayName?.text}: ${placePhone(p) || 'no phone'}${p.websiteUri ? ` · ${p.websiteUri}` : ''}`) });
     }
 
     /* ---- overview ---- */
