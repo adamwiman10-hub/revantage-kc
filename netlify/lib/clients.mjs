@@ -99,9 +99,21 @@ export function renderUnavailable(c) {
 <body><main id="main" class="section"><div class="mid panel" style="max-width:520px;margin:40px auto;text-align:center"><h1>This page is currently unavailable</h1><p>${esc(c.name)} is not taking requests through this page right now.</p><p>Need this kind of work done? We can connect you with other local contractors.</p><p><a class="btn btn-primary" href="/get-quotes.html">Get free quotes</a></p></div></main>${LEGAL_FOOT}</body></html>`;
 }
 
+// The $19 Leads plan has no /c/ lead page; Starter, Professional and Enterprise do.
+// (Pages without a customer, or with a custom plan, are the admin's call.)
+export const planHasPage = (plan) => plan !== 'leads';
+// Why a lead page can't show its form or take leads right now: 'billing', 'plan' or ''.
+// Checked on every visit, form post and call, so a plan change takes effect at once.
+export async function pageBlock(c) {
+  if (!c) return '';
+  if (c.billingHold) return 'billing';
+  const owner = c.customerEmail ? await db().get(`cust:${c.customerEmail}`) : null;
+  return owner && !planHasPage(owner.plan) ? 'plan' : '';
+}
+
 export async function leadPageInfo(c, site) {
   if (!c) return null;
-  return { client: c, stats: await statsFor(c.slug), leads: await leadsFor(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site, twilio: twilioOn(), ringSeconds: ringSeconds() };
+  return { client: c, block: await pageBlock(c), stats: await statsFor(c.slug), leads: await leadsFor(c.slug, 50), page: `${site}/c/${c.slug}/`, dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}`, site, twilio: twilioOn(), ringSeconds: ringSeconds() };
 }
 
 /* ---- numbers ---- */
@@ -321,7 +333,7 @@ export const TIMELINES = ['As soon as possible', 'Within 2 weeks', 'Within a mon
 
 export function renderClientPage(c, { now = Date.now() } = {}) {
   const where = [c.city, c.state].filter(Boolean).join(', ');
-  const niche = c.niche.toLowerCase();
+  const niche = c.niche.split(' ').map((w) => (/^[A-Z]{2,}$/.test(w) ? w : w.toLowerCase())).join(' '); // "HVAC" and "IT" stay capitals
   const headline = c.headline || `${c.city}'s trusted ${niche} company`;
   const intro = c.intro || `Get a free, no-pressure quote from ${c.name}. Tell us what you need and we'll get back to you fast.`;
   const services = [...(c.services.length ? c.services : DEFAULT_NEEDS), 'Something else'];

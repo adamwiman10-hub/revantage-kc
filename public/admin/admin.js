@@ -51,7 +51,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers, enrichment };
+const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers, enrichment, demo };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg, extra] = h.split(':');
@@ -206,7 +206,7 @@ async function customers() {
   const draw = () => {
     const q = $('#q').value.toLowerCase();
     const list = rows.filter((c) => !q || `${c.email} ${c.profile.business_name || ''} ${c.profile.contact_name || ''}`.toLowerCase().includes(q));
-    $('#rows').innerHTML = list.length ? list.map((c) => `<tr><td><strong>${esc(c.profile.business_name || '—')}</strong><br><span class="muted small">${esc(c.profile.contact_name || '')} ${esc(c.email)}</span></td><td>${statusChip(c.status)}${c.lowLead ? ` <span class="chip chip-bad" title="Paying, but no leads in the last 14 days${c.lowLead.lastLeadAt ? '. Last lead ' + esc(fmt(c.lowLead.lastLeadAt)) : ''}">⚠ Low Lead Alert</span>` : ''}${c.due.due ? ' <span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? ' <span class="chip chip-neutral">Cancels at period end</span>' : ''}${c.inactive ? ` <span class="chip chip-bad" title="Set by Stripe ${esc(fmt(c.inactiveAt))}">Inactive</span>` : ''}</td><td>${esc(PLAN[c.plan] || '—')}</td><td>${c.leadPage ? `${c.leadPage.billingHold ? '<span class="chip chip-bad">Paused: not paying</span>' : c.leadPage.active ? (c.leadPage.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : '<span class="chip chip-good">Live</span>') : '<span class="chip chip-neutral">Paused</span>'} <span class="small muted">${c.leadPage.leads} lead${c.leadPage.leads === 1 ? '' : 's'}</span>` : '<span class="muted">—</span>'}</td><td>${esc(ago(c.lastReportAt))}</td><td><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Open</a></td></tr>`).join('')
+    $('#rows').innerHTML = list.length ? list.map((c) => `<tr><td><strong>${esc(c.profile.business_name || '—')}</strong><br><span class="muted small">${esc(c.profile.contact_name || '')} ${esc(c.email)}</span></td><td>${statusChip(c.status)}${c.lowLead ? ` <span class="chip chip-bad" title="Paying, but no leads in the last 14 days${c.lowLead.lastLeadAt ? '. Last lead ' + esc(fmt(c.lowLead.lastLeadAt)) : ''}">⚠ Low Lead Alert</span>` : ''}${c.due.due ? ' <span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? ' <span class="chip chip-neutral">Cancels at period end</span>' : ''}${c.inactive ? ` <span class="chip chip-bad" title="Set by Stripe ${esc(fmt(c.inactiveAt))}">Inactive</span>` : ''}</td><td>${esc(PLAN[c.plan] || '—')}</td><td>${c.leadPage ? `${c.leadPage.planHidden ? '<span class="chip chip-neutral" title="The $19 Leads plan has no lead page">Hidden: $19 plan</span>' : c.leadPage.billingHold ? '<span class="chip chip-bad">Paused: not paying</span>' : c.leadPage.active ? (c.leadPage.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : '<span class="chip chip-good">Live</span>') : '<span class="chip chip-neutral">Paused</span>'} <span class="small muted">${c.leadPage.leads} lead${c.leadPage.leads === 1 ? '' : 's'}</span>` : '<span class="muted">—</span>'}</td><td>${esc(ago(c.lastReportAt))}</td><td><a class="btn btn-secondary btn-sm" href="#customer:${encodeURIComponent(c.email)}">Open</a></td></tr>`).join('')
       : `<tr><td colspan="6">${rows.length ? 'No customers match that search.' : 'No customers yet. They appear when someone requests a free search, fills in a profile or pays.'}</td></tr>`;
   };
   $('#q').addEventListener('input', draw); draw();
@@ -221,7 +221,7 @@ async function customer(email, mode) {
   <p><a href="#customers">← All customers</a></p>
   <div class="page-head"><div><h1>${esc(p.business_name || c.email)}</h1><p class="row">${statusChip(c.status)} <span class="chip">${esc(PLAN[c.plan] || 'No plan')}</span>${c.due.due ? '<span class="chip chip-warn">Report due</span>' : ''}${c.cancelAtPeriodEnd ? `<span class="chip chip-neutral">Cancels ${esc(fmt(c.periodEnd))}</span>` : ''}${c.inactive ? `<span class="chip chip-bad">Inactive: subscription ${esc(c.inactiveReason)} ${esc(fmt(c.inactiveAt))}</span>` : ''}</p></div>
   <div class="row"><a class="btn btn-secondary btn-sm" href="mailto:${esc(c.email)}">Email ${esc(p.contact_name ? p.contact_name.split(' ')[0] : 'them')}</a><a class="btn btn-secondary btn-sm" href="#leads:${encodeURIComponent(c.email)}">Private job matches</a><button class="btn btn-secondary btn-sm" id="edit">Edit profile and plan</button><a class="btn btn-primary btn-sm" href="/portal?as=${encodeURIComponent(c.email)}" target="_blank" rel="noopener">View their dashboard</a></div></div>
-  ${lp ? `<section class="panel" id="lead-page"><div class="row between"><h2 style="margin:0">Lead page ${lp.client.billingHold ? `<span class="chip chip-bad">Paused: subscription ${esc(lp.client.billingHold.reason)}</span>` : lp.client.active ? (lp.client.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : '<span class="chip chip-good">Live</span>') : '<span class="chip chip-neutral">Paused</span>'}</h2><div class="row"><a class="btn btn-secondary btn-sm" href="${esc(lp.page)}" target="_blank" rel="noopener">Open their page</a><button class="btn btn-secondary btn-sm" id="lp-edit">Change lead page</button></div></div>
+  ${lp ? `<section class="panel" id="lead-page"><div class="row between"><h2 style="margin:0">Lead page ${lp.block === 'plan' ? '<span class="chip chip-neutral" title="The $19 Leads plan has no lead page. It comes back on if they move to Starter or up.">Hidden: $19 Leads plan</span>' : lp.client.billingHold ? `<span class="chip chip-bad">Paused: subscription ${esc(lp.client.billingHold.reason)}</span>` : lp.client.active ? (lp.client.hidden ? '<span class="chip chip-neutral">Hidden test</span>' : '<span class="chip chip-good">Live</span>') : '<span class="chip chip-neutral">Paused</span>'}</h2><div class="row"><a class="btn btn-secondary btn-sm" href="${esc(lp.page)}" target="_blank" rel="noopener">Open their page</a><button class="btn btn-secondary btn-sm" id="lp-edit">Change lead page</button></div></div>
     <p class="small muted" style="margin:4px 0 12px">${esc(lp.client.niche)} in ${esc(lp.client.city)}, ${esc(lp.client.state)} · leads emailed to ${esc(lp.client.email || 'nobody yet')}${lp.client.webhook ? ' and sent to their CRM' : ''}</p>
     ${leadPageBody(lp)}</section>`
     : `<p class="hint">No lead page yet. To make one, press <strong>Edit profile and plan</strong> and tick <strong>Lead page</strong>.</p>`}
@@ -387,7 +387,7 @@ function profileForm(c, lp, jump) {
       <div class="grid-2">${f('pref_min', 'Smallest contract ($)', 'inputmode="numeric"')}${f('pref_max', 'Largest contract ($)', 'inputmode="numeric"')}${f('insurance_amount', 'Liability coverage ($)', 'inputmode="numeric"')}${f('bonding_capacity', 'Bonding capacity ($)', 'inputmode="numeric"')}
       <div class="field"><label for="pf-experience">Government experience</label><select id="pf-experience" name="experience">${opt({ none: 'None yet', sub: 'As a subcontractor', some: 'A few contracts', extensive: 'Many contracts' }, p.experience, 'Not given')}</select></div></div></fieldset>
     <fieldset id="lp-set"><legend>Lead page</legend>
-      <label class="check"><input type="checkbox" name="leadOn" id="pf-leadOn" value="1" ${lpOn ? 'checked' : ''}><span><strong>Make a lead page for this customer</strong> — a page that collects job requests from homeowners, plus a private numbers page for the customer</span></label>
+      <label class="check"><input type="checkbox" name="leadOn" id="pf-leadOn" value="1" ${lpOn ? 'checked' : ''}><span><strong>Make a lead page for this customer</strong> — a page that collects job requests from homeowners, plus a private numbers page for the customer. Starter, Professional and Enterprise only: on the $19 Leads plan the page stays hidden.</span></label>
       <div id="lp-fields"><div class="grid-2">
         <div class="field"><label for="pf-lpniche">Niche</label><input id="pf-lpniche" name="lpNiche" value="${esc(L.niche || '')}" placeholder="roofing"><span class="hint">Leave empty to use their main industry.</span></div>
         <div class="field"><label for="pf-lpcity">Target city</label><input id="pf-lpcity" name="lpCity" value="${esc(L.city || '')}" placeholder="Same as their city"></div>
@@ -1005,6 +1005,17 @@ async function prospects(arg) {
 }
 
 /* ---------- winners: who won the bids we sent ---------- */
+/* ---------- Live Demo: the customer dashboard with sample leads, for sales calls ----------
+   Shown in a frame from /portal?demo=live. Its data comes from /api/admin/demo (admin sign-in
+   needed), and nothing in it is saved, emailed or texted. */
+async function demo() {
+  main.innerHTML = `<div class="row between"><h1 style="margin:0">Live Demo</h1><a class="btn btn-primary" id="demo-full" href="/portal?demo=live" target="_blank" rel="noopener">Open full screen ↗</a></div>
+  <p class="hint" style="margin:8px 0 12px">The customer dashboard with sample Kansas City leads, for showing prospects. Type their business name, trade and city in the dark bar and press <strong>Customize for prospect</strong>. Click any lead to move it from New to Contacted, Quoted and Won, and watch the numbers change. Press <strong>⚡ Simulate incoming lead</strong> (or the N key) to show a new quote request arriving. Only signed-in admins can open it, and nothing in it is saved, emailed or texted.</p>
+  <iframe class="demo-frame" id="demo-frame" src="/portal?demo=live" title="Live demo of the customer dashboard"></iframe>`;
+  // Full screen opens the same prospect the frame is showing.
+  $('#demo-full').addEventListener('click', (e) => { try { e.currentTarget.href = $('#demo-frame').contentWindow.location.href; } catch {} });
+}
+
 async function winners() {
   const d = await api('awards');
   main.innerHTML = `

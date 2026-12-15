@@ -16,8 +16,8 @@ import { stripeOn, stripeApi, priceFor, planOfSession } from '../lib/stripe.mjs'
 import { provisionCustomer, CITY_STATE } from '../lib/provision.mjs';
 import { syncCustomer, assignedFor, tradeKnown, ASSIGNED_ID, poolStamp } from '../lib/assign.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
-import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
-import { getClient, saveClient, statsFor, leadsFor as pageLeads } from '../lib/clients.mjs';
+import { INDUSTRY_LABELS, TRADE_CHOICES, score, rankLeads } from '../lib/match.mjs';
+import { getClient, saveClient, statsFor, leadsFor as pageLeads, planHasPage } from '../lib/clients.mjs';
 import { recentAwards, subLeadsFor } from '../lib/awards.mjs';
 
 const DAYS = 30;
@@ -45,8 +45,6 @@ const paid = (c) => !!PLANS[c.plan] && ['active', 'trialing', 'past_due'].includ
 /* ---- first visit after checkout: a short setup (see route 'setup') ----
    Shown to paying customers who haven't finished it and whose profile has no trade or services yet
    (people who filled in the full profile form already are not asked again). */
-const LEGACY = new Set(['facilities', 'professional', 'transportation', 'supplies', 'food', 'health', 'marketing', 'environmental']);
-const TRADE_CHOICES = Object.entries(INDUSTRY_LABELS).filter(([k]) => !LEGACY.has(k));
 const PLAN_49 = new Set(['starter', 'professional', 'enterprise']);
 export const needsSetup = (c) => paid(c) && !c.onboardedAt && !(tradeKnown(c.profile || {}) && String(c.profile?.services || '').trim());
 // "example.com", "https://…", or a Google Business / Maps link. Empty is fine (the question is optional).
@@ -178,18 +176,22 @@ export default async (req) => {
     const s = site(req);
     // Their lead page: quote requests, visits and calls.
     let page = null;
-    const cl = c.clientSlug ? await getClient(c.clientSlug) : null;
+    const cl0 = c.clientSlug ? await getClient(c.clientSlug) : null;
+    // The $19 Leads plan has no lead page: it stays hidden (here and on the web) until they move up.
+    const cl = cl0 && planHasPage(c.plan) ? cl0 : null;
+    // Quote requests and missed calls from their page, newest first (kept in their list even on $19).
+    const fromPage = cl0 ? (await pageLeads(cl0.slug, 5000)).filter((l) => (l.event === 'lead' || l.event === 'missed_call') && !l.test) : [];
+    const pageRequests = fromPage.map((l) => ({ id: l.id, at: l.at, name: l.event === 'missed_call' ? 'Missed call' : l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address || [l.missed?.city, l.missed?.state].filter(Boolean).join(', '), message: l.fields.message, source: l.event === 'missed_call' ? 'Missed call' : 'Your lead page', tag: 'Inbound Quote', status: l.status || 'new', amount: l.amount || '' }));
     if (cl) {
       const st = await statsFor(cl.slug, 30, now);
       const byDay = new Map(st.rows.map((r) => [r.day, r]));
       const series = Array.from({ length: 14 }, (_, i) => { const d = new Date(now - (13 - i) * 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); const r = byDay.get(d) || {}; return { day: d, views: r.views || 0, leads: (r.leads || 0) + (r.calls || 0) }; });
-      // Quote requests and missed calls from their page, newest first.
-      const all = (await pageLeads(cl.slug, 5000)).filter((l) => (l.event === 'lead' || l.event === 'missed_call') && !l.test);
+      const all = fromPage;
       const wk = (a, b) => all.filter((l) => { const t = now - new Date(l.at).getTime(); return t >= a * 86400e3 && t < b * 86400e3; }).length;
       page = {
         url: `${s}/c/${cl.slug}/`, live: cl.active !== false, hidden: !!cl.hidden, crm: !!cl.webhook, sendTo: cl.email || '',
         views: st.views, calls: st.calls, leads30: st.leads, thisWeek: wk(0, 7), lastWeek: wk(7, 14), series,
-        requests: all.map((l) => ({ id: l.id, at: l.at, name: l.event === 'missed_call' ? 'Missed call' : l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address || [l.missed?.city, l.missed?.state].filter(Boolean).join(', '), message: l.fields.message, source: l.event === 'missed_call' ? 'Missed call' : 'Your lead page', tag: 'Inbound Quote', status: l.status || 'new', amount: l.amount || '' })),
+        requests: pageRequests,
       };
     }
     // Every row is tagged: Inbound Quote (a person asked for a quote) or Local Prospect (a lead we found).
@@ -204,7 +206,7 @@ export default async (req) => {
       return { id: a.id, leadId: a.leadId, kind: 'match', at: a.at, name: ct.company || ct.name || companyOf(l)?.name || l.title || l.type || 'Lead', phone: ct.phone || '', email: ct.email || '',
         service: l.type || '', address: l.address || '', url: l.url || '', source: l.source || 'Revantage KC', tag: 'Local Prospect', status: st.status || (st.contacted ? 'called' : 'new'), amount: st.amount || '' };
     });
-    const routed = [...(page?.requests || []), ...homeowners, ...matched].sort((a, b) => b.at.localeCompare(a.at));
+    const routed = [...pageRequests, ...homeowners, ...matched].sort((a, b) => b.at.localeCompare(a.at));
     const requests = routed.slice(0, 300);
     if (page) page.requests = page.requests.slice(0, 50);
     // Top cards: every lead sent to them, this calendar month (Kansas City time), and the ones not called yet.

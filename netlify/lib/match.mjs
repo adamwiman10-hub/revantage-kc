@@ -66,6 +66,10 @@ export const INDUSTRY_LABELS = {
   environmental: 'Waste and environmental services',
 };
 
+// The trades people can pick today (the older choices above are kept only for old profiles).
+const OLD_TRADES = new Set(['facilities', 'professional', 'transportation', 'supplies', 'food', 'health', 'marketing', 'environmental']);
+export const TRADE_CHOICES = Object.entries(INDUSTRY_LABELS).filter(([k]) => !OLD_TRADES.has(k));
+
 // Words that show up in listings for each trade. A customer who wrote only a
 // few words about their services still matches listings that use these.
 export const INDUSTRY_WORDS = {

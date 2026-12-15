@@ -2028,7 +2028,7 @@ test('after checkout: /portal asks a short setup, prefilled from checkout; answe
     const ac = login.headers.get('set-cookie').split(';')[0];
     const view = await (await admin(new Request('https://x.test/api/admin/customer?email=sky%40example.com', { headers: { cookie: ac } }))).json();
     assert.ok(view.customer.onboardedAt); assert.equal(view.customer.profile.service_area, 'Olathe, Lenexa and Shawnee'); assert.equal(view.customer.notify.smsTo, '(913) 204-8899');
-    // 4. Leads only ($19): saved the same way, but its lead page is left as it was; texts stay off without the tick.
+    // 4. Leads only ($19): saved the same way, with no lead page; texts stay off without the tick.
     await webhook(signed({ id: 'evt_t80b', type: 'checkout.session.completed', data: { object: sess('t80b', 'lite-setup@example.com', 'leads', [{ key: 'businessname', text: { value: 'Lite Lawn' } }]) } }));
     const lc = await signIn('lite-setup@example.com');
     d = await get(lc);
@@ -2037,7 +2037,7 @@ test('after checkout: /portal asks a short setup, prefilled from checkout; answe
     assert.equal(lr.page, null);
     const lite = await store.get('cust:lite-setup@example.com');
     assert.equal(lite.notify.sms, false); assert.equal(lite.notify.smsTo, '(816) 204-5544'); assert.equal(lite.profile.industry, 'landscaping');
-    assert.deepEqual((await store.get(`client:${lite.clientSlug}`)).services, [], '$19 lead page not changed');
+    assert.equal(lite.clientSlug, undefined, 'the $19 Leads plan gets no lead page');
     // 5. Someone who already filled in the full profile is not asked; nor is the admin's read-only view.
     await store.set('cust:done@example.com', { email: 'done@example.com', plan: 'professional', status: 'active', profile: { business_name: 'Done Co', industry: 'concrete', services: 'driveways', city: 'Lenexa' }, history: [] });
     assert.equal((await get(await signIn('done@example.com'))).setup, null);
@@ -2052,4 +2052,106 @@ test('after checkout: /portal asks a short setup, prefilled from checkout; answe
   } finally {
     for (const e of emails) { const c = await store.get(`cust:${e}`); if (c?.clientSlug) await store.del(`client:${c.clientSlug}`); await store.del(`cust:${e}`); }
   }
+});
+
+test('lead pages: none on the $19 Leads plan, one on $49+ with a link to copy; moving down hides it at once, moving up makes one', async () => {
+  const store = db();
+  const pageFn = (await import('../netlify/functions/client-page.mjs')).default;
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  const { codeHash } = await import('../netlify/functions/my.mjs');
+  const { provisionCustomer } = await import('../netlify/lib/provision.mjs');
+  const { deleteClient, planHasPage, pageBlock } = await import('../netlify/lib/clients.mjs');
+  const { upsertCustomer } = await import('../netlify/lib/core.mjs');
+  const signIn = async (email) => {
+    await store.set(`mycode:${email}`, { h: codeHash(email, '111222'), exp: Date.now() + 600e3, tries: 0 });
+    const r = await my(new Request('https://x.test/api/my/code', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ email, code: '111222' }) }));
+    return r.headers.get('set-cookie').split(';')[0];
+  };
+  const get = async (cookie) => (await my(new Request('https://x.test/api/my', { headers: { cookie } }))).json();
+  const emails = ['tier19@example.com', 'tier49@example.com'];
+  try {
+    assert.deepEqual(['leads', 'starter', 'professional', 'enterprise'].map(planHasPage), [false, true, true, true]);
+    // $19 checkout: no page, nothing to copy in /portal.
+    const p19 = await provisionCustomer('tier19@example.com', { custom_fields: [{ key: 'businessname', text: { value: 'Tier Nineteen Lawn' } }] }, { plan: 'leads', sendWelcome: false });
+    assert.equal(p19.page, null); assert.equal(p19.noPage, 'plan');
+    assert.equal((await store.get('cust:tier19@example.com')).clientSlug, undefined);
+    assert.equal((await get(await signIn('tier19@example.com'))).page, null);
+    // Starter checkout: the page is made and /portal has its link.
+    const p49 = await provisionCustomer('tier49@example.com', { custom_fields: [{ key: 'businessname', text: { value: 'Tier Fortynine Roofing' } }] }, { plan: 'starter', sendWelcome: false });
+    const slug = p49.page.slug;
+    const c49 = await signIn('tier49@example.com');
+    assert.match((await get(c49)).page.url, /\/c\/tier-fortynine-roofing\/$/);
+    assert.equal((await pageFn(new Request(`https://x.test/c/${slug}/`))).status, 200);
+    const send = () => leadFn(new Request('https://x.test/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: slug, name: 'Kim', phone: '913-204-7788', tcpa_consent: true }) }));
+    assert.equal((await send()).status, 200);
+    // Down to $19: the page shows "currently unavailable" and takes no leads; old requests stay in their list.
+    await upsertCustomer('tier49@example.com', { plan: 'leads' });
+    assert.equal(await pageBlock(await store.get(`client:${slug}`)), 'plan');
+    const gone = await pageFn(new Request(`https://x.test/c/${slug}/`));
+    assert.equal(gone.status, 404); assert.match(await gone.text(), /currently unavailable/);
+    assert.equal((await send()).status, 503);
+    const dd = await get(c49);
+    assert.equal(dd.page, null); assert.ok(dd.requests.some((q) => q.source === 'Your lead page' && q.name === 'Kim'), 'requests from the page stay');
+    // Admin sees why.
+    const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+    const ac = login.headers.get('set-cookie').split(';')[0];
+    const list = await (await admin(new Request('https://x.test/api/admin/customers', { headers: { cookie: ac } }))).json();
+    assert.equal(list.rows.find((r) => r.email === 'tier49@example.com').leadPage.planHidden, true);
+    assert.equal((await (await admin(new Request('https://x.test/api/admin/customer?email=tier49%40example.com', { headers: { cookie: ac } }))).json()).leadPage.block, 'plan');
+    // Back up to Starter: the same page is live again.
+    await upsertCustomer('tier49@example.com', { plan: 'starter' });
+    assert.equal((await pageFn(new Request(`https://x.test/c/${slug}/`))).status, 200);
+    // $19 customer upgrades in Stripe: their page is made then.
+    await store.set('stripe-sub:sub_t81up', { email: 'tier19@example.com' });
+    const up = await webhook(signed({ id: 'evt_t81up', type: 'customer.subscription.updated', data: { object: { id: 'sub_t81up', customer: 'cus_t81up', status: 'active', items: { data: [{ price: { unit_amount: 4900, recurring: { interval: 'month' } }, quantity: 1 }] } } } }));
+    assert.equal(up.status, 200);
+    const t19 = await store.get('cust:tier19@example.com');
+    assert.equal(t19.plan, 'starter'); assert.ok(t19.clientSlug, 'page made on upgrade');
+    assert.equal((await store.get(`client:${t19.clientSlug}`)).name, 'Tier Nineteen Lawn');
+    assert.match((await get(await signIn('tier19@example.com'))).page.url, /\/c\/tier-nineteen-lawn\/$/);
+  } finally {
+    for (const e of emails) { const c = await store.get(`cust:${e}`); if (c?.clientSlug) await deleteClient(c.clientSlug).catch(() => {}); await store.del(`cust:${e}`); }
+    for (const k of ['stripe-sub:sub_t81up', 'stripe-event:evt_t81up']) await store.del(k);
+  }
+});
+
+test('Live Demo: admin only, sample leads made for the prospect, and a /c/ preview that cannot send anything', async () => {
+  const store = db();
+  const { demoData, demoProspect } = await import('../netlify/lib/demo.mjs');
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  // Signed out, or signed in only as a customer: nothing.
+  for (const p of ['demo?business=Sky', 'demo-page?business=Sky']) {
+    assert.equal((await admin(new Request(`https://x.test/api/admin/${p}`))).status, 401);
+    assert.equal((await admin(new Request(`https://x.test/api/admin/${p}`, { headers: { cookie: 'rkc_my=someone' } }))).status, 401);
+  }
+  const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+  const ac = login.headers.get('set-cookie').split(';')[0];
+  const before = (await store.keys('')).length;
+  const x = await (await admin(new Request('https://x.test/api/admin/demo?business=Sky%20Roofing&trade=roofing&city=Olathe&plan=starter', { headers: { cookie: ac } }))).json();
+  assert.deepEqual(x.prospect, { business: 'Sky Roofing', trade: 'roofing', city: 'Olathe', plan: 'starter' });
+  const d = x.data;
+  assert.equal(d.business, 'Sky Roofing'); assert.equal(d.planKey, 'starter'); assert.equal(d.industry, 'Roofing');
+  assert.match(d.page.url, /\/c\/sky-roofing\/$/); assert.match(d.page.preview, /^\/api\/admin\/demo-page\?/);
+  assert.ok(d.requests.some((q) => q.tag === 'Inbound Quote') && d.requests.some((q) => q.tag === 'Local Prospect'));
+  assert.ok(['new', 'called', 'quoted', 'won'].every((s) => d.requests.some((q) => q.status === s)), 'every stage has a lead');
+  const phones = [...d.requests, ...x.incoming].map((q) => q.phone);
+  assert.ok(phones.every((p) => /^\(\d{3}\) 555-01\d\d$/.test(p)), 'fictional 555-01xx numbers only');
+  assert.equal(d.stats.total, d.requests.length); assert.equal(d.stats.newCount, d.requests.filter((q) => q.status === 'new').length);
+  assert.ok(x.incoming.length >= 5 && x.incoming.every((q) => q.tag === 'Inbound Quote'));
+  assert.ok(x.services.includes('Roof replacement'));
+  // The $19 plan in the demo has no lead page and no contracts; bad input is cleaned up; same prospect, same sample.
+  const lite = demoData({ business: 'Lite Lawn', trade: 'landscaping', city: 'Lenexa', plan: 'leads' });
+  assert.equal(lite.data.page, null); assert.deepEqual(lite.data.contracts, []);
+  const odd = demoProspect({ business: '<b>Bad</b>'.repeat(30), trade: 'nope', plan: 'gold' });
+  assert.equal(odd.trade, 'roofing'); assert.equal(odd.plan, 'professional'); assert.ok(odd.business.length <= 80 && !/[<>]/.test(odd.business));
+  const now = Date.now();
+  assert.deepEqual(demoData({ business: 'A', trade: 'hvac', city: 'Liberty' }, { now }).data.requests, demoData({ business: 'A', trade: 'hvac', city: 'Liberty' }, { now }).data.requests);
+  // The /c/ preview: their name and services, not indexed, and its form and call button go nowhere.
+  const pr = await admin(new Request('https://x.test/api/admin/demo-page?business=Sky%20Roofing&trade=roofing&city=Olathe', { headers: { cookie: ac } }));
+  assert.equal(pr.status, 200); assert.match(pr.headers.get('content-type'), /text\/html/); assert.match(pr.headers.get('x-robots-tag'), /noindex/);
+  const html = await pr.text();
+  assert.match(html, /Preview of Sky Roofing's lead page/); assert.match(html, /Roof replacement/);
+  assert.match(html, /action="#"/); assert.match(html, /name="client_id" value=""/); assert.match(html, /sendBeacon=function\(\)\{return true\}/);
+  assert.equal((await leadFn(new Request('https://x.test/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: '', name: 'Kim', phone: '913-204-7788', tcpa_consent: true }) }))).status, 404);
+  assert.equal((await store.keys('')).length, before, 'the demo saves nothing');
 });

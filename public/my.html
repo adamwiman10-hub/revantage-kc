@@ -23,7 +23,9 @@ const daysLeft = (iso) => iso ? Math.ceil((new Date(iso) - Date.now()) / 864e5) 
 const tel = (p) => 'tel:' + String(p || '').replace(/[^\d+]/g, '');
 const money = (n) => n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : `$${n}`;
 const LOGO = '<div class="logo"><i>R</i>Revantage <span>KC</span></div>';
-const post = (p, b) => fetch('/api/my/' + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify(b || {}) }).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong.'); return d; });
+// Admin-only sales demo (/portal?demo=live, from Admin → Live Demo): sample data, nothing is saved.
+const DEMO = new URLSearchParams(location.search).get('demo') === 'live' ? { n: 0, states: {} } : null;
+const post = (p, b) => DEMO ? demoPost(p, b) : fetch('/api/my/' + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify(b || {}) }).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong.'); return d; });
 const STATUS = { new: '🔵 New', called: 'Contacted', quoted: 'Quoted', won: 'Won', lost: 'Lost' };
 const FEED_SHOWN = 25;
 
@@ -53,6 +55,7 @@ function codeStep(email) {
 }
 // "Manage Subscription & Billing": opens Stripe's billing page for this customer.
 async function billing(btn) {
+  if (DEMO) return demoToast('In the real dashboard this opens Stripe\'s secure billing page: change plan, update the card, see invoices.');
   const was = btn.textContent; btn.disabled = true; btn.textContent = 'Opening Stripe...';
   try {
     const r = await fetch('/api/create-portal-session', { method: 'POST', headers: { 'x-rkc': '1' }, credentials: 'same-origin' });
@@ -63,6 +66,10 @@ async function billing(btn) {
 }
 
 /* ---------- pieces ---------- */
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch {}
+  try { const x = document.createElement('textarea'); x.value = t; x.setAttribute('readonly', ''); x.style.cssText = 'position:fixed;top:0;opacity:0'; document.body.append(x); x.select(); const ok = document.execCommand('copy'); x.remove(); return ok; } catch { return false; }
+}
 const fullMoney = (v) => v ? `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '';
 let ownerInfo = null; // { left, perMonth } when owner lookups are on
 function leadCard(l, i) {
@@ -104,12 +111,12 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function quoteRow(q, demo, i = 0) {
   const st = q.status || 'new';
   const where = [q.service, q.address].filter(Boolean);
-  return `<tr data-id="${esc(q.id)}"${i >= FEED_SHOWN ? ' data-more-q hidden' : ''}${st === 'new' ? ' class="is-new"' : ''}><td class="who"><strong>${esc(q.name || 'No name given')}</strong><small class="show-sm">${q.tag ? `<span class="tagp ${tagCls(q.tag)}">${esc(q.tag)}</span> ` : ''}${esc([...where, q.source, when(q.at)].filter(Boolean).join(' · '))}</small>${q.message ? `<span class="msg">“${esc(q.message.slice(0, 140))}”</span>` : ''}</td>
+  return `<tr data-id="${esc(q.id)}" tabindex="0" title="Open this lead"${i >= FEED_SHOWN ? ' data-more-q hidden' : ''} class="rowc${st === 'new' ? ' is-new' : ''}"><td class="who"><strong>${esc(q.name || 'No name given')}</strong><small class="show-sm">${q.tag ? `<span class="tagp ${tagCls(q.tag)}">${esc(q.tag)}</span> ` : ''}${esc([...where, q.source, when(q.at)].filter(Boolean).join(' · '))}</small>${q.message ? `<span class="msg">“${esc(q.message.slice(0, 140))}”</span>` : ''}</td>
   <td>${q.phone ? `<a class="tel" href="${esc(tel(q.phone))}">${esc(q.phone)}</a>` : '<span class="sub" style="margin:0">No phone yet</span>'}${q.email ? `<br><a class="small" href="mailto:${esc(q.email)}" style="font-size:12px">${esc(q.email)}</a>` : ''}</td>
   <td class="hide-sm">${where.length ? `${esc(q.service || 'Quote request')}${q.address ? `<small class="sub" style="display:block;margin:0">${esc(q.address)}</small>` : ''}` : '<span class="sub" style="margin:0">—</span>'}</td>
   <td class="hide-sm">${q.tag ? `<span class="tagp ${tagCls(q.tag)}">${esc(q.tag)}</span><small class="sub" style="display:block;margin:2px 0 0">${esc(q.source || 'Revantage KC')}</small>` : `<span class="srcp">${esc(q.source || 'Revantage KC')}</span>`}</td>
   <td class="hide-sm" style="white-space:nowrap">${esc(when(q.at))}</td>
-  <td style="white-space:nowrap"><select class="st" data-v="${st}" aria-label="Status for ${esc(q.name || q.phone)}"${demo ? ' disabled' : ''}>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === st ? ' selected' : ''}>${v}</option>`).join('')}</select>${['quoted', 'won'].includes(st) ? `<input class="amt" placeholder="$ amount" value="${esc(q.amount)}" aria-label="Amount"${demo ? ' disabled' : ''}>` : ''}</td>
+  <td style="white-space:nowrap"><select class="st" data-v="${st}" aria-label="Status for ${esc(q.name || q.phone)}"${demo === true ? ' disabled' : ''}>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === st ? ' selected' : ''}>${v}</option>`).join('')}</select>${['quoted', 'won'].includes(st) ? `<input class="amt" placeholder="$ amount" value="${esc(q.amount)}" aria-label="Amount"${demo === true ? ' disabled' : ''}>` : ''}</td>
   <td>${q.phone ? `<a class="btn ${st === 'new' ? 'b1' : 'b2'}" href="${esc(tel(q.phone))}">Call</a>` : q.email ? `<a class="btn b2" href="mailto:${esc(q.email)}">Email</a>` : q.url ? `<a class="btn b2" href="${esc(q.url)}" target="_blank" rel="noopener">Details</a>` : ''}</td></tr>`;
 }
 
@@ -133,8 +140,11 @@ function render(d, demo = false) {
   const pk = d.planKey;
   const gov = pk && pk !== 'leads';
   const ask = (s) => `contact.html?subject=${encodeURIComponent(s)}`;
+  // The $19 Leads plan has no /c/ lead page: it comes with Starter and up.
+  const upPage = pk === 'leads';
+  const upBtn = (t, cls = 'b2') => d.portal ? `<button class="btn ${cls}" type="button" data-billing>${t}</button>` : `<a class="btn ${cls}" href="mailto:${esc(d.contact.email)}?subject=${encodeURIComponent('Move me to Starter')}">${t}</a>`;
   const svc = [
-    [!!p, '🌐', 'Your lead page', 'A page that brings homeowners to you, with a quote form and a call button.', 'Ask about it', ask('Lead page for my business')],
+    [!!p, '🌐', 'Your lead page', 'A page that brings homeowners to you, with a quote form and a call button.', upPage ? 'Comes with Starter' : 'Ask about it', upPage ? 'pricing.html' : ask('Lead page for my business')],
     [true, '📍', 'Early job leads', 'New homes, repair orders and storm areas from public records, sent as they come in.'],
     [gov, '🏛️', 'Contract matching', pk === 'starter' ? 'Government jobs that fit you, checked by hand, every week.' : 'Government jobs that fit you, checked by hand, every weekday.', 'Upgrade', 'pricing.html'],
     [!!p?.crm, '🔗', 'CRM hookup', 'Every quote request goes straight into your CRM in seconds.', 'Ask about it', ask('Connect my CRM')],
@@ -152,7 +162,7 @@ function render(d, demo = false) {
 <main>
   <div class="top" id="top">
     <div><h1>${esc(hi)}</h1><p>${esc(d.business || d.email)}${d.industry ? ` · ${esc(d.industry)}` : ''} · <span class="pill p-plan">${esc(d.plan || '')} plan</span>${d.status === 'past_due' ? ' <span class="pill p-due">Payment due</span>' : ''}</p></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">${p ? `<a class="btn b2" href="${esc(p.url)}" target="_blank" rel="noopener">Open your lead page</a>` : ''}${d.portal ? '<button class="btn b3" type="button" data-billing>Manage Subscription &amp; Billing</button>' : ''}<button class="btn b3" type="button" data-out>Sign out</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${p ? `<button class="btn b1" type="button" data-copy="${esc(p.url)}" data-label="📋 Copy link" title="Copy ${esc(p.url)}">📋 Copy link</button><a class="btn b2" href="${esc(p.preview || p.url)}" target="_blank" rel="noopener">Open your lead page</a>` : ''}${d.portal ? '<button class="btn b3" type="button" data-billing>Manage Subscription &amp; Billing</button>' : ''}<button class="btn b3" type="button" data-out>Sign out</button></div>
   </div>
   ${d.setup && !demo ? `<div class="su-note" role="status"><span>📝 <strong>Finish setting up</strong> (about a minute): confirm your trade and city, and tell us where to send lead alerts.</span><button class="btn b1" type="button" data-setup>Finish setup</button></div>` : ''}
   ${d.status === 'past_due' ? `<div class="banner" style="background:linear-gradient(120deg,#7c2d12,#b45309)"><div style="font-size:30px">⚠️</div><div><h2>Your last payment didn't go through</h2><p>Update your card to keep your leads coming.</p></div>${d.portal ? '<button class="btn" type="button" data-billing>Update card</button>' : ''}</div>` : ''}
@@ -169,16 +179,17 @@ function render(d, demo = false) {
 
   <section class="card quick" id="quick" style="margin:0 0 18px">
     <div class="q3">
-      <div><h3>🔗 Your lead page</h3>${p ? `<div class="lp" style="margin-top:6px"><code>${esc(p.url.replace(/^https?:\/\//, ''))}</code><button class="btn b1" type="button" data-copy="${esc(p.url)}" data-label="Copy link">Copy link</button></div>
-        <p class="sub" style="margin:8px 0 0">Share it on Google, Facebook, Nextdoor and your truck. <a href="${esc(p.url)}" target="_blank" rel="noopener">Open it</a></p>`
+      <div><h3>🔗 Your lead page</h3>${p ? `<div class="lp" style="margin-top:6px"><code>${esc(p.url.replace(/^https?:\/\//, ''))}</code><button class="btn b1" type="button" data-copy="${esc(p.url)}" data-label="📋 Copy link">📋 Copy link</button></div>
+        <p class="sub" style="margin:8px 0 0">Share it on Google, Facebook, Nextdoor and your truck. <a href="${esc(p.preview || p.url)}" target="_blank" rel="noopener">Open it</a></p>`
+        : upPage ? `<p class="sub">Your own /c/ lead page comes with Starter and up: homeowners ask for quotes on your page and each request comes straight to you.</p>${upBtn('Move up to Starter')}`
         : `<p class="sub">A page that collects quote requests from homeowners and sends each one to you.</p><a class="btn b2" href="${ask('Lead page for my business')}">Ask about a lead page</a>`}</div>
       <div><h3>🔔 New lead alerts</h3>
         <form id="nf" class="nf">
-          <label><input type="checkbox" name="email"${N.email ? ' checked' : ''}${demo ? ' disabled' : ''}> Email me each new lead <small>${esc(N.emailTo || d.email || '')}</small></label>
-          <label><input type="checkbox" name="sms"${N.sms ? ' checked' : ''}${demo ? ' disabled' : ''}> Text me each new lead</label>
-          <input name="smsTo" value="${esc(N.smsTo || '')}" placeholder="Mobile number" inputmode="tel" autocomplete="tel" maxlength="20" aria-label="Mobile number for texts"${demo ? ' disabled' : ''}>
+          <label><input type="checkbox" name="email"${N.email ? ' checked' : ''}${demo === true ? ' disabled' : ''}> Email me each new lead <small>${esc(N.emailTo || d.email || '')}</small></label>
+          <label><input type="checkbox" name="sms"${N.sms ? ' checked' : ''}${demo === true ? ' disabled' : ''}> Text me each new lead</label>
+          <input name="smsTo" value="${esc(N.smsTo || '')}" placeholder="Mobile number" inputmode="tel" autocomplete="tel" maxlength="20" aria-label="Mobile number for texts"${demo === true ? ' disabled' : ''}>
           <small class="sub" style="margin:0">${N.textingReady ? 'By turning on texts you agree to get lead alert texts at this number. Message and data rates may apply. Reply STOP to stop.' : 'Texts start as soon as texting is switched on for your account. Email alerts work now.'}</small>
-          <div><button class="btn b1" type="submit"${demo ? ' disabled' : ''}>Save alerts</button> <span class="sub" data-nf-msg style="margin:0"></span></div>
+          <div><button class="btn b1" type="submit"${demo === true ? ' disabled' : ''}>Save alerts</button> <span class="sub" data-nf-msg style="margin:0"></span></div>
         </form></div>
       <div><h3>💳 Plan and billing</h3><p style="margin:4px 0 10px"><strong>${esc(d.plan || '')} plan</strong>${d.status === 'past_due' ? ' · <span class="pill p-due">Payment due</span>' : ''}</p>
         ${d.portal ? '<button class="btn b1" type="button" data-billing>Manage Subscription &amp; Billing</button><p class="sub" style="margin:8px 0 0">Change plan, update your card, see invoices or cancel. Opens Stripe\'s secure billing page.</p>'
@@ -189,9 +200,10 @@ function render(d, demo = false) {
     <section class="card" id="quotes" style="margin:0 0 18px">
       <div class="card-h"><h2>Your leads</h2><span class="sub" style="margin:0">${reqs.length} total${reqs.length ? ` · ${plural(reqs.filter((q) => q.tag === 'Inbound Quote').length, 'quote')} · ${plural(reqs.filter((q) => q.tag === 'Local Prospect').length, 'prospect')}` : ''}${p ? ` · <span class="pill ${p.live ? 'p-won' : 'p-possible'}">● ${p.live ? 'Page live' : 'Page paused'}</span>` : ''}</span></div>
       <p class="sub">Every lead sent to you, in two kinds. <span class="tagp tag-q">Inbound Quote</span> someone asked for a quote: ${p ? 'from your lead page (including missed calls) or ' : ''}from Revantage KC, shared with no more than 3 contractors. <span class="tagp tag-p">Local Prospect</span> a business or property that may need your work, from city records and local lists that fit ${d.tradeKnown === false ? 'the Kansas City area' : 'your trade and area'}, added every morning. Mark each one as you go${S.quoted || S.won ? `. <strong>Quoted ${esc(fullMoney(S.quoted) || '$0')} · Won ${esc(fullMoney(S.won) || '$0')}</strong>` : ' and add the amount when you quote or win, to see what your leads are worth'}.</p>
+      ${reqs.length ? pipeline(reqs, S) : ''}
       ${d.tradeKnown === false && !demo ? `<p class="nf-note">📝 <a href="welcome.html">Tell us your trade and city</a> and we'll add leads that fit your work.</p>` : ''}
       ${reqs.length ? `<div style="overflow-x:auto"><table class="feed"><thead><tr><th>Name</th><th>Phone</th><th class="hide-sm">Address / service</th><th class="hide-sm">Type / source</th><th class="hide-sm">Received</th><th>Status</th><th></th></tr></thead><tbody>${reqs.map((q, i) => quoteRow(q, demo, i)).join('')}</tbody></table></div>${reqs.length > FEED_SHOWN ? `<p class="more"><button class="btn b2" type="button" data-more-q-btn>Show all ${reqs.length} leads</button></p>` : ''}`
-        : `<div class="empty">No leads yet. New jobs that fit you are added every morning. When a homeowner near you asks for ${esc((d.industry || 'your kind of').toLowerCase())} work, it shows up here and in your email with their phone number.${p ? '' : `<br><a class="btn b2" href="${ask('Lead page for my business')}">Get your own lead page for more</a>`}</div>`}
+        : `<div class="empty">No leads yet. New jobs that fit you are added every morning. When a homeowner near you asks for ${esc((d.industry || 'your kind of').toLowerCase())} work, it shows up here and in your email with their phone number.${p ? '' : upPage ? `<br>${upBtn('Get your own lead page with Starter')}` : `<br><a class="btn b2" href="${ask('Lead page for my business')}">Get your own lead page for more</a>`}</div>`}
     </section>
     <section class="card" style="margin:0 0 18px">
       <div class="card-h"><h2>Coming up</h2></div>
@@ -218,8 +230,9 @@ function render(d, demo = false) {
       ${p ? `<p class="sub">Visits and quote requests, last 14 days</p>
       <div class="chart">${p.series.map((x) => `<div title="${esc(day(x.day + 'T12:00:00'))}: ${x.views} visits, ${x.leads} requests" style="height:${Math.max(3, Math.round(x.views / max * 100))}%"><i style="height:${x.views ? Math.round(Math.min(x.leads, x.views) / x.views * 100) : 0}%"></i></div>`).join('')}</div>
       ${p.series.some((x) => x.views) ? '' : '<p class="sub" style="margin:-60px 0 46px;text-align:center">No visits yet. Share your link to get started.</p>'}<div class="legend"><span style="--c:#bae6fd">Visits</span><span style="--c:#0369a1">Requests and calls</span></div>
-      <div class="lp"><code>${esc(p.url.replace(/^https?:\/\//, ''))}</code><button class="btn b3" type="button" data-copy="${esc(p.url)}">Copy</button></div>
+      <div class="lp"><code>${esc(p.url.replace(/^https?:\/\//, ''))}</code><button class="btn b1" type="button" data-copy="${esc(p.url)}" data-label="📋 Copy link">📋 Copy link</button></div>
       <p class="sub" style="margin:10px 0 0">Every request is emailed to you${p.sendTo ? ` at ${esc(p.sendTo)}` : ''} right away${p.crm ? ' and sent to your CRM' : ''}. Share this link on Facebook, Nextdoor and your truck.</p>`
+      : upPage ? `<div class="empty">Your own /c/ lead page comes with Starter and up. It collects quote requests from homeowners and sends each one to your phone and email, with a call button and missed-call texts.<br>${upBtn('Move up to Starter')}</div>`
       : `<div class="empty">We can build you a page that collects quote requests from homeowners and sends each one to your phone and email.<br><a class="btn b2" href="${ask('Lead page for my business')}">Ask about a lead page</a></div>`}
     </section>
   </div>
@@ -240,7 +253,7 @@ function render(d, demo = false) {
       <form class="win-form" id="wf"><div><label for="wt">What did you win?</label><input id="wt" name="title" required maxlength="300" placeholder="e.g. Roof for a new home in Raymore"></div>
         <div><label for="wk">Type</label><select id="wk" name="kind"><option value="private">Private job</option><option value="government">Government contract</option></select></div>
         <div><label for="wa">Amount</label><input id="wa" name="amount" maxlength="20" inputmode="decimal" placeholder="$"></div>
-        <button class="btn b1" type="submit"${demo ? ' disabled' : ''}>Add</button></form>
+        <button class="btn b1" type="submit"${demo === true ? ' disabled' : ''}>Add</button></form>
       ${d.wins.length ? `<ul class="wins" style="margin-top:12px">${d.wins.map((w) => `<li>🏆 <strong>${esc(w.title)}</strong>${w.amount ? ` · ${esc(w.amount)}` : ''} <span class="sub" style="margin:0">· ${esc(day(w.at))}</span></li>`).join('')}</ul>` : ''}
     </section>
     <section class="card">
@@ -296,9 +309,12 @@ function locked(d) {
 
 /* ---------- wiring ---------- */
 function wire(d) {
-  root.querySelectorAll('[data-out]').forEach((b) => b.addEventListener('click', async (e) => { e.preventDefault(); await post('logout').catch(() => {}); location.reload(); }));
+  root.querySelectorAll('[data-out]').forEach((b) => b.addEventListener('click', async (e) => { e.preventDefault(); if (DEMO) return demoToast('Sign out is turned off in the demo.'); await post('logout').catch(() => {}); location.reload(); }));
   root.querySelectorAll('[data-billing]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); billing(b); }));
-  root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; setTimeout(() => (b.textContent = b.dataset.label || 'Copy'), 1500); } catch {} }));
+  root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    const t = b.dataset.copy;
+    if (await copyText(t)) { b.textContent = '✓ Copied'; setTimeout(() => (b.textContent = b.dataset.label || 'Copy'), 1600); } else window.prompt('Copy this:', t);
+  }));
   root.querySelector('[data-setup]')?.addEventListener('click', () => setupDialog(d));
   root.querySelector('[data-more-q-btn]')?.addEventListener('click', (e) => { root.querySelectorAll('[data-more-q]').forEach((x) => (x.hidden = false)); e.target.remove(); });
   root.querySelector('#nf')?.addEventListener('submit', async (e) => {
@@ -327,28 +343,82 @@ function wire(d) {
   const nav = [...root.querySelectorAll('.nav a[href^="#"]')];
   nav.forEach((a) => a.addEventListener('click', () => { nav.forEach((x) => x.classList.toggle('on', x === a)); }));
   root.querySelectorAll('tr[data-id]').forEach((tr) => {
-    const save = async () => {
-      const sel = tr.querySelector('.st'); const amt = tr.querySelector('.amt');
-      try {
-        await post('quote-status', { id: tr.dataset.id, status: sel.value, amount: amt?.value });
-        const q = (d.requests || d.page?.requests || []).find((x) => x.id === tr.dataset.id);
-        if (d.stats && q) d.stats.newCount += (sel.value === 'new' ? 1 : 0) - (q.status === 'new' ? 1 : 0);
-        Object.assign(q, { status: sel.value, amount: amt?.value || q.amount || '' });
-        if (sel.value === 'won') return load();
-        const all = d.requests || []; const n = (v) => Number(String(v || '').replace(/[^\d.]/g, '')) || 0;
-        if (d.stats && all.length >= d.stats.total) Object.assign(d.stats, { quoted: all.filter((x) => x.status === 'quoted').reduce((s, x) => s + n(x.amount), 0), won: all.filter((x) => x.status === 'won').reduce((s, x) => s + n(x.amount), 0), wonCount: all.filter((x) => x.status === 'won').length });
-        const y = scrollY; show(d); scrollTo(0, y);
-      }
-      catch (err) { alert(err.message); }
-    };
+    const save = () => saveStatus(d, tr.dataset.id, tr.querySelector('.st').value, tr.querySelector('.amt')?.value);
     tr.querySelector('.st')?.addEventListener('change', save);
     tr.querySelector('.amt')?.addEventListener('change', save);
+    // Click a row (or press Enter on it) to see the whole lead and move it along.
+    tr.addEventListener('click', (e) => { if (!e.target.closest('a, button, select, input, label')) leadDialog(d, tr.dataset.id); });
+    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === tr) leadDialog(d, tr.dataset.id); });
   });
   root.querySelector('#wf')?.addEventListener('submit', async (e) => {
     e.preventDefault(); const f = new FormData(e.target); const b = e.submitter; b.disabled = true;
-    try { await post('win', { title: f.get('title'), kind: f.get('kind'), amount: f.get('amount') }); load(); } catch (err) { alert(err.message); b.disabled = false; }
+    try {
+      await post('win', { title: f.get('title'), kind: f.get('kind'), amount: f.get('amount') });
+      if (DEMO) { d.wins.unshift({ at: new Date().toISOString(), title: f.get('title'), amount: f.get('amount') }); show(d); } else load();
+    } catch (err) { alert(err.message); b.disabled = false; }
   });
 }
+/* ---------- lead status: New → Contacted → Quoted → Won ---------- */
+const amountOf = (v) => Number(String(v || '').replace(/[^\d.]/g, '')) || 0;
+function pipeline(reqs) {
+  const n = (k) => reqs.filter((q) => (q.status || 'new') === k).length;
+  const sum = (k) => reqs.filter((q) => q.status === k).reduce((s, q) => s + amountOf(q.amount), 0);
+  const box = (k, t, cls, v) => `<div class="pp ${cls}"><span>${t}</span><strong>${n(k)}</strong><small>${v ? esc(fullMoney(v)) : '&nbsp;'}</small></div>`;
+  return `<div class="pipe" aria-label="Your pipeline">${box('new', 'New', 'pp-new')}<i aria-hidden="true">›</i>${box('called', 'Contacted', '')}<i aria-hidden="true">›</i>${box('quoted', 'Quoted', '', sum('quoted'))}<i aria-hidden="true">›</i>${box('won', 'Won', 'pp-won', sum('won'))}</div>`;
+}
+function demoStats(rs) {
+  const ym = (t) => new Date(t).toLocaleDateString('en-CA', TZ).slice(0, 7);
+  return { total: rs.length, thisMonth: rs.filter((q) => ym(q.at) === ym(Date.now())).length, newCount: rs.filter((q) => q.status === 'new').length,
+    quoted: rs.filter((q) => q.status === 'quoted').reduce((s, q) => s + amountOf(q.amount), 0), won: rs.filter((q) => q.status === 'won').reduce((s, q) => s + amountOf(q.amount), 0), wonCount: rs.filter((q) => q.status === 'won').length };
+}
+// Saves a lead's status (and amount), then redraws the numbers. Returns false if it failed.
+async function saveStatus(d, id, status, amount) {
+  const q = (d.requests || d.page?.requests || []).find((x) => x.id === id);
+  if (!q || AS) return false;
+  if (DEMO && ['quoted', 'won'].includes(status) && !amount && !q.amount) amount = DEMO.typical;
+  try { await post('quote-status', { id, status, amount }); } catch (err) { alert(err.message); return false; }
+  const was = q.status;
+  if (d.stats) d.stats.newCount += (status === 'new' ? 1 : 0) - (was === 'new' ? 1 : 0);
+  Object.assign(q, { status, amount: amount || q.amount || '' });
+  if (DEMO) {
+    if (status === 'won' && was !== 'won') d.wins.unshift({ at: new Date().toISOString(), title: `${q.service || 'Job'} for ${q.name}`, amount: q.amount });
+    d.stats = demoStats(d.requests);
+  } else {
+    if (status === 'won') { load(); return 'reload'; }
+    const all = d.requests || [];
+    if (d.stats && all.length >= d.stats.total) Object.assign(d.stats, { quoted: all.filter((x) => x.status === 'quoted').reduce((s, x) => s + amountOf(x.amount), 0), won: all.filter((x) => x.status === 'won').reduce((s, x) => s + amountOf(x.amount), 0), wonCount: all.filter((x) => x.status === 'won').length });
+  }
+  const y = scrollY; show(d); scrollTo(0, y);
+  return true;
+}
+// One lead, with call / text / email and the status steps.
+function leadDialog(d, id) {
+  const q = (d.requests || d.page?.requests || []).find((x) => x.id === id); if (!q) return;
+  let dlg = document.getElementById('lead-dlg');
+  if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'lead-dlg'; dlg.className = 'su ld'; dlg.setAttribute('aria-labelledby', 'ld-h'); document.body.append(dlg); dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); }
+  const st = q.status || 'new', ro = !!AS;
+  const digits = String(q.phone || '').replace(/[^\d+]/g, '');
+  dlg.innerHTML = `<div class="su-in">
+    <div class="ld-top">${q.tag ? `<span class="tagp ${tagCls(q.tag)}">${esc(q.tag)}</span>` : ''}<small>${esc([q.source, when(q.at)].filter(Boolean).join(' · '))}</small><button class="ld-x" type="button" data-close aria-label="Close">×</button></div>
+    <h2 id="ld-h">${esc(q.name || 'No name given')}</h2>
+    <p class="ld-what">${esc([q.service, q.address].filter(Boolean).join(' · ') || 'Quote request')}</p>
+    ${q.message ? `<blockquote class="ld-msg">“${esc(q.message)}”</blockquote>` : ''}
+    <div class="ld-act">${q.phone ? `<a class="btn b1" href="${esc(tel(q.phone))}">📞 Call ${esc(q.phone)}</a>` : ''}${q.phone && q.tag === 'Inbound Quote' ? `<a class="btn b2" href="sms:${esc(digits)}">💬 Text</a>` : ''}${q.email ? `<a class="btn b2" href="mailto:${esc(q.email)}">✉️ Email</a>` : ''}${/^https?:/.test(q.url || '') ? `<a class="btn b3" href="${esc(q.url)}" target="_blank" rel="noopener">Details</a>` : ''}</div>
+    <h3 class="ld-h3">Where is this lead?</h3>
+    <div class="ld-steps" role="group" aria-label="Status">${['new', 'called', 'quoted', 'won', 'lost'].map((k) => `<button type="button" class="ld-step ld-${k}${k === st ? ' on' : ''}" data-st="${k}" aria-pressed="${k === st}"${ro ? ' disabled' : ''}>${esc(STATUS[k].replace('🔵 ', ''))}</button>`).join('')}</div>
+    ${['quoted', 'won'].includes(st) ? `<label class="ld-amt">${st === 'won' ? 'Job amount' : 'Quote amount'}<input data-amt inputmode="decimal" value="${esc(q.amount || '')}" placeholder="$"${ro ? ' disabled' : ''}></label>` : ''}
+  </div>`;
+  dlg.querySelector('[data-close]').addEventListener('click', () => dlg.close());
+  dlg.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.st === st) return;
+    dlg.querySelectorAll('[data-st]').forEach((x) => (x.disabled = true));
+    const ok = await saveStatus(d, id, b.dataset.st, dlg.querySelector('[data-amt]')?.value);
+    if (ok === 'reload') dlg.close(); else leadDialog(d, id);
+  }));
+  dlg.querySelector('[data-amt]')?.addEventListener('change', (e) => saveStatus(d, id, st, e.target.value));
+  if (!dlg.open) dlg.showModal();
+}
+
 /* ---------- after checkout: confirm business name, trade and city, plus 4 quick questions ---------- */
 const LATER = 'rkc_setup_later';
 function setupDialog(d) {
@@ -405,11 +475,11 @@ function autoSetup(d) {
   let later = 0; try { later = Number(localStorage.getItem(LATER)) || 0; } catch {}
   if (Date.now() - later > 864e5) setupDialog(d);
 }
-function show(d) { root.innerHTML = render(d); wire(d); }
+function show(d) { root.innerHTML = render(d, DEMO ? 'live' : false); wire(d); }
 // Live lead feed: new leads appear when they come back to this tab, and every 5 minutes while it is open.
 let liveOn = false;
 async function refresh() {
-  if (AS || document.visibilityState !== 'visible' || document.activeElement?.matches('input, select, textarea')) return;
+  if (AS || DEMO || document.visibilityState !== 'visible' || document.activeElement?.matches('input, select, textarea')) return;
   const r = await fetch('/api/my', { credentials: 'same-origin' }).catch(() => null);
   if (!r?.ok) return;
   const nd = await r.json().catch(() => null);
@@ -423,7 +493,101 @@ function adminBar(d) {
   root.insertAdjacentHTML('afterbegin', `<div style="position:sticky;top:0;z-index:9;background:#fef3c7;color:#92400e;border-bottom:1px solid #fcd34d;padding:9px 16px;font-size:13.5px;font-weight:600;display:flex;gap:12px;align-items:center;flex-wrap:wrap">👀 Admin view: this is what <strong>${esc(d.business || d.email || AS)}</strong> sees. Read-only, nothing you click here changes their account.<a href="/admin/#customer:${encodeURIComponent(AS)}" style="margin-left:auto;color:#92400e">← Back to Admin</a></div>`);
   root.querySelectorAll('select, input, textarea, form button, [data-out]').forEach((x) => { x.disabled = true; });
 }
+/* ---------- admin-only live demo (/portal?demo=live, opened from Admin → Live Demo) ----------
+   The sample data comes from /api/admin/demo, which needs an admin sign-in. Every click stays in
+   this browser tab: nothing is saved, emailed or texted. */
+function demoPost(p, b) {
+  if (p === 'notify') return Promise.resolve({ notify: { ...b, textingReady: true } });
+  if (p === 'lead-state') { DEMO.states[b.id] = { ...DEMO.states[b.id], ...b }; return Promise.resolve({ state: DEMO.states[b.id] }); }
+  return Promise.resolve({ ok: true });
+}
+function demoToast(m) {
+  let t = document.querySelector('.dm-toast');
+  if (!t) { t = document.createElement('div'); t.className = 'dm-toast'; t.setAttribute('role', 'status'); document.body.append(t); }
+  t.textContent = m; t.classList.add('on'); clearTimeout(DEMO.tt); DEMO.tt = setTimeout(() => t.classList.remove('on'), 3400);
+}
+async function loadDemo(q) {
+  const qs = new URLSearchParams(location.search);
+  q ||= Object.fromEntries(['business', 'trade', 'city', 'plan'].map((k) => [k, qs.get(k) || '']));
+  const r = await fetch('/api/admin/demo?' + new URLSearchParams(q), { credentials: 'same-origin' }).catch(() => null);
+  if (!r || r.status === 401) { document.getElementById('demo-bar')?.remove(); root.innerHTML = '<div class="dm-locked"><h1>🔒 Admins only</h1><p>The live demo opens from Revantage KC Admin. <a href="/admin/">Sign in to Admin</a>, then choose <strong>Live Demo</strong>.</p></div>'; return; }
+  if (!r.ok) { root.innerHTML = '<p style="padding:40px;text-align:center">The demo could not load. Reload the page to try again.</p>'; return; }
+  const x = await r.json();
+  Object.assign(DEMO, { d: x.data, start: JSON.stringify(x.data), queue: x.incoming, typical: x.typical, n: 0, states: {}, title: `${x.prospect.business} | Revantage KC` });
+  history.replaceState(null, '', '/portal?' + new URLSearchParams({ demo: 'live', ...x.prospect }));
+  clearInterval(DEMO.blink); document.title = DEMO.title;
+  demoBar(x);
+  show(DEMO.d);
+}
+function demoBar(x) {
+  const P = x.prospect;
+  let bar = document.getElementById('demo-bar');
+  if (!bar) {
+    bar = document.createElement('div'); bar.id = 'demo-bar'; bar.className = 'dm-bar'; root.before(bar);
+    const fab = document.createElement('div'); fab.className = 'dm-fab';
+    fab.innerHTML = '<button class="btn dm-ghost" type="button" data-show hidden>🎬 Demo bar</button><button class="btn dm-sim" type="button" data-sim title="Simulate an incoming lead (press N)">⚡ New lead</button>';
+    document.body.append(fab);
+    fab.querySelector('[data-sim]').addEventListener('click', simulate);
+    fab.querySelector('[data-show]').addEventListener('click', (e) => { bar.hidden = false; e.currentTarget.hidden = true; });
+    // Keys while presenting: N = a new lead comes in.
+    document.addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest('input, select, textarea, [contenteditable]') && !document.querySelector('dialog[open]')) simulate(); });
+    // Links would leave the demo (or start a real call): say what they do instead.
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('a[href]'); if (!a) return;
+      const h = a.getAttribute('href');
+      if (h.startsWith('#') || h.startsWith('/api/admin/demo-page')) return;
+      e.preventDefault();
+      demoToast(h.startsWith('tel:') ? `📞 On their phone, this calls ${h.slice(4).replace(/^\+?1?(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3')}.` : h.startsWith('sms:') ? '💬 On their phone, this opens a text to the customer.' : h.startsWith('mailto:') ? '✉️ This opens an email to them.' : 'In the real dashboard this opens another page.');
+    }, true);
+  }
+  bar.innerHTML = `<form class="dm-form" aria-label="Customize the demo for a prospect">
+    <span class="dm-tag">🎬 Live demo</span>
+    <label>Business name<input name="business" value="${esc(P.business === 'Your Business' ? '' : P.business)}" placeholder="Prospect's business" maxlength="80"></label>
+    <label>Trade<select name="trade">${x.trades.map(([k, v]) => `<option value="${esc(k)}"${k === P.trade ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+    <label>City<input name="city" value="${esc(P.city)}" placeholder="City" maxlength="40"></label>
+    <label>Plan<select name="plan">${x.plans.map(([k, v]) => `<option value="${esc(k)}"${k === P.plan ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+    <button class="btn b1" type="submit">Customize for prospect</button>
+    <span class="dm-sp"></span>
+    <button class="btn dm-sim" type="button" data-sim>⚡ Simulate incoming lead</button>
+    <button class="btn dm-ghost" type="button" data-reset title="Undo the clicks and start over">↺ Reset</button>
+    <button class="btn dm-ghost" type="button" data-hide title="Hide this bar while you present">Hide bar</button>
+  </form>
+  <p class="dm-note">Only admins can open this. Sample leads with 555 numbers: nothing here is saved, emailed or texted. Tip: press <kbd>N</kbd> for a new lead.</p>`;
+  const f = bar.querySelector('form');
+  f.addEventListener('submit', (e) => { e.preventDefault(); const b = f.querySelector('[type=submit]'); b.disabled = true; b.textContent = 'Updating…'; loadDemo(Object.fromEntries(new FormData(f))); });
+  f.querySelectorAll('select').forEach((x) => x.addEventListener('change', () => f.requestSubmit()));
+  f.querySelector('[data-sim]').addEventListener('click', simulate);
+  f.querySelector('[data-reset]').addEventListener('click', () => { DEMO.d = JSON.parse(DEMO.start); DEMO.n = 0; DEMO.states = {}; document.querySelector('.dm-alert')?.remove(); show(DEMO.d); scrollTo(0, 0); demoToast('Back to the starting sample.'); });
+  f.querySelector('[data-hide]').addEventListener('click', () => { bar.hidden = true; document.querySelector('.dm-fab [data-show]').hidden = false; });
+}
+// A homeowner asks for a quote right now: a text-style alert pops up and the lead lands at the top of the list.
+function simulate() {
+  const d = DEMO?.d; if (!d) return;
+  const base = DEMO.queue[DEMO.n++ % DEMO.queue.length];
+  const q = { ...base, id: `sim-${Date.now()}`, at: new Date().toISOString(), status: 'new', amount: '' };
+  d.requests.unshift(q);
+  d.stats = demoStats(d.requests);
+  d.month.homeowners++;
+  if (d.page && q.source === 'Your lead page') { d.page.leads30++; d.page.thisWeek++; }
+  const y = scrollY; show(d); scrollTo(0, y);
+  root.querySelector(`tr[data-id="${q.id}"]`)?.classList.add('dm-flash');
+  document.querySelector('.dm-alert')?.remove();
+  const el = document.createElement('div'); el.className = 'dm-alert'; el.setAttribute('role', 'status');
+  const city = (q.address.split(',')[1] || q.address).trim();
+  el.innerHTML = `<div class="dm-a-h"><span>💬 Text message · now</span><button type="button" aria-label="Close" data-x>×</button></div>
+    <strong>Revantage KC: new quote request</strong>
+    <p>${esc(q.name)} in ${esc(city)}: ${esc(q.service)}. “${esc(q.message.slice(0, 90))}” Call ${esc(q.phone)}</p>
+    <div class="dm-a-b"><button class="btn b1" type="button" data-view>View lead</button><span>Also emailed to ${esc(d.notify?.emailTo || 'you')}</span></div>`;
+  document.body.append(el);
+  el.querySelector('[data-x]').addEventListener('click', () => el.remove());
+  el.querySelector('[data-view]').addEventListener('click', () => { el.remove(); leadDialog(d, q.id); });
+  requestAnimationFrame(() => el.classList.add('on'));
+  setTimeout(() => el.remove(), 12000);
+  let k = 0; clearInterval(DEMO.blink);
+  DEMO.blink = setInterval(() => { document.title = k++ % 2 ? DEMO.title : `(1) New lead: ${q.name}`; if (k > 8) { clearInterval(DEMO.blink); document.title = DEMO.title; } }, 900);
+}
 async function load() {
+  if (DEMO) return loadDemo();
   // Straight back from Stripe Checkout: sign in with the checkout session.
   const qs = new URLSearchParams(location.search);
   if (qs.get('session_id') && !AS) { location.replace('/api/my/checkout?session_id=' + encodeURIComponent(qs.get('session_id'))); return; }
@@ -442,7 +606,7 @@ async function load() {
   }
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
 }
-load().catch(() => login());
+load().catch(() => (DEMO ? (root.innerHTML = '<p style="padding:40px;text-align:center">The demo could not load. Reload the page to try again.</p>') : login()));
 }
 </script>
 <footer class="no-print" style="text-align:center;font-size:.85rem;color:#64748b;padding:20px 12px 28px"><a href="/" style="color:inherit">Revantage KC</a> · <a href="/privacy" style="color:inherit">Privacy Policy</a> · <a href="/terms" style="color:inherit">Terms of Service</a></footer>

@@ -2,6 +2,7 @@
 // signed session cookie; every change also needs the x-rkc header, which a
 // form on another website cannot send.
 import { db, getAll, json, isAdmin, sessionCookie, clearCookie, safeEqual, normEmail, validEmail, upsertCustomer, dueInfo, id, PROFILE_FIELDS, PLANS, refCode } from '../lib/core.mjs';
+import { demoData, demoPage } from '../lib/demo.mjs';
 import { rank, rankLeads, INDUSTRY_LABELS } from '../lib/match.mjs';
 import { allOpps, refreshFederal, manualOpp } from '../lib/opps.mjs';
 import { refreshLocal } from '../lib/local.mjs';
@@ -19,7 +20,7 @@ import { twilioOn, ringSeconds } from '../lib/twilio.mjs';
 import { lookupOwner, saveOwner, parseAddress, addrKey, skipCost } from '../lib/skiptrace.mjs';
 import { stripeOn, priceFor, PLAN_KEYS } from '../lib/stripe.mjs';
 import { summary, lowLeadFlags, loadLeadData } from '../lib/metrics.mjs';
-import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed } from '../lib/clients.mjs';
+import { getClient, saveClient, deleteClient, leadPageInfo, statsFor, leadsFor as clientLeads, captureLead, resendFailed, planHasPage } from '../lib/clients.mjs';
 import { hasContact, contractHasContact } from '../lib/enrich.mjs';
 import { publishableLeads, providers, getCfg, setEnabled, loadStats, costOf, budget, loadContacts, attachContacts, leadPublishable, contractPublishable, researchable, companyKey, normPhone as bizPhone, validBizEmail, googleFind, scrapeWebsite } from '../lib/enrich.mjs';
 import { createPartner, photoUrl } from '../lib/intake.mjs';
@@ -250,6 +251,17 @@ export default async (req) => {
       return json({ ok: true });
     }
 
+    /* ---- LIVE DEMO (sales): sample data only, nothing saved. See lib/demo.mjs ---- */
+    if (route === 'demo' && m === 'GET') {
+      const site = (process.env.SITE_URL || url.origin).replace(/\/$/, '');
+      const contact = { name: process.env.SENDER_NAME || 'Adam', phone: process.env.CONTACT_PHONE || '', email: process.env.CONTACT_EMAIL || 'revantagekc@gmail.com' };
+      return json(demoData(Object.fromEntries(url.searchParams), { site, contact }));
+    }
+    if (route === 'demo-page' && m === 'GET') {
+      const site = (process.env.SITE_URL || url.origin).replace(/\/$/, '');
+      return new Response(demoPage(Object.fromEntries(url.searchParams), { site }), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' } });
+    }
+
     /* ---- customers ---- */
     if (route === 'summary' && m === 'GET') return json(await summary());
     if (route === 'customers' && m === 'GET') {
@@ -261,7 +273,7 @@ export default async (req) => {
       const rows = [];
       for (const c of custs.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''))) {
         const cl = c.clientSlug && bySlug.get(c.clientSlug);
-        rows.push({ ...c, due: dueInfo(c), lowLead: flags.get(c.email) || null, leadPage: cl ? { slug: cl.slug, active: cl.active, hidden: cl.hidden, billingHold: cl.billingHold || null, leads: (await statsFor(cl.slug)).leads } : null });
+        rows.push({ ...c, due: dueInfo(c), lowLead: flags.get(c.email) || null, leadPage: cl ? { slug: cl.slug, active: cl.active, hidden: cl.hidden, billingHold: cl.billingHold || null, planHidden: !planHasPage(c.plan), leads: (await statsFor(cl.slug)).leads } : null });
       }
       // Lead pages made before Customers and Clients were merged.
       const unlinked = clients.filter((cl) => !linked.has(cl.slug)).map((cl) => ({ slug: cl.slug, name: cl.name, niche: cl.niche, city: cl.city, active: cl.active, hidden: cl.hidden }));

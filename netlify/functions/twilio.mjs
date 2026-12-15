@@ -7,7 +7,7 @@
 //     Saves the caller's text reply on their lead and emails it to the client.
 // Every request must carry a valid Twilio signature.
 import { db, esc } from '../lib/core.mjs';
-import { clientByNumber, logMissedCall, logTextReply, emailClient, normPhone } from '../lib/clients.mjs';
+import { clientByNumber, logMissedCall, logTextReply, emailClient, normPhone, pageBlock } from '../lib/clients.mjs';
 import { twilioOn, validSignature, sendSms, twiml, say, dial, ringSeconds } from '../lib/twilio.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { notifyPrefs, ownerOfPage, textContractor } from '../lib/leadnotify.mjs';
@@ -39,9 +39,9 @@ export default async (req, { fetchFn } = {}) => {
     return twiml();
   }
 
-  // Unknown number, or the page is paused or on a billing hold: just pass the call through.
+  // Unknown number, or the page is paused, on a billing hold or on the $19 plan: just pass the call through.
   const ring = c && (c.forwardTo || c.phone);
-  const live = c && c.active && !c.billingHold;
+  const live = c && c.active && !(await pageBlock(c));
   if (url.searchParams.get('step') !== 'done') {
     if (!c) return twiml(say('Sorry, this number is not in service.'));
     if (!ring) return live ? missed(c, params, site, fetchFn) : twiml(say('Sorry, no one is available right now.'));
