@@ -963,11 +963,14 @@ async function leads(pick) {
   uploadPanel();
   $('#lm-form').addEventListener('submit', (e) => { e.preventDefault(); if (!$('#lm-cust').value) return toast('Choose a customer first.', true); leadMatches($('#lm-cust').value); });
   if (pick) leadMatches(pick);
+  let shown = 200; // rows on screen; "Show all" lifts it
   const draw = () => {
     const q = $('#lq2').value.toLowerCase();
     const list = items.filter((i) => (!leadTrade || i.trades.includes(leadTrade)) && (!leadStrengthFilter || strengthOf(i) === leadStrengthFilter) && (!q || `${i.title} ${i.address} ${i.detail}`.toLowerCase().includes(q)));
-    $('#lcount2').textContent = `Showing ${Math.min(list.length, 200)} of ${list.length}`;
-    $('#leadrows').innerHTML = list.slice(0, 200).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td>${i.uploaded ? '<span class="chip chip-neutral">Local Prospect</span> ' : strengthChip(i)} <strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
+    $('#lcount2').innerHTML = `Showing ${Math.min(list.length, shown)} of ${list.length}${list.length > shown ? ` · <button class="btn btn-secondary btn-sm" type="button" id="l-more">Show 200 more</button> <button class="btn btn-secondary btn-sm" type="button" id="l-all">Show all ${list.length}</button>` : ''}`;
+    $('#l-more')?.addEventListener('click', () => { shown += 200; draw(); });
+    $('#l-all')?.addEventListener('click', () => { shown = Infinity; draw(); });
+    $('#leadrows').innerHTML = list.slice(0, shown).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td>${i.uploaded ? '<span class="chip chip-neutral">Local Prospect</span> ' : strengthChip(i)} <strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
     wire();
   };
   const wire = () => {
