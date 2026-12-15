@@ -51,7 +51,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers, enrichment, demo };
+const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers, enrichment, bulk, demo };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg, extra] = h.split(':');
@@ -76,7 +76,12 @@ async function badges() {
 }
 
 async function start() {
-  try { await api('me'); } catch { return; }
+  try { await api('me'); }
+  catch (err) {
+    // Never leave a blank page: show the sign-in box with the reason.
+    if (err.message !== 'Signed out') { showLogin(); $('#login-err').textContent = `Admin could not load: ${err.message}. Wait a minute, then reload or sign in again.`; }
+    return;
+  }
   $('#login').hidden = true; $('#app').hidden = false;
   route();
 }
@@ -555,6 +560,94 @@ function oppForm(o = {}, parsed = null) {
     for (const k of ['deadline', 'meetingDate']) b[k] = b[k] ? new Date(b[k]).toISOString() : '';
     if (o.id) b.id = o.id;
     try { await api('opps', { method: 'POST', body: b }); toast('Listing saved.'); opportunities(); } catch (err) { toast(err.message, true); }
+  });
+}
+
+/* ---------- Bulk Pull KC Leads (Google Places Text Search, inside the free tier) ---------- */
+function usagePanel(u, d) {
+  const meter = (n, cap, free) => { const pct = Math.min(100, Math.round((100 * n) / free)); const bad = n >= cap; return `<div class="gmeter" role="img" aria-label="${n} of ${free}"><span style="width:${pct}%" class="${bad ? 'bad' : pct >= 75 ? 'warn' : ''}"></span><i style="left:${Math.min(100, Math.round((100 * cap) / free))}%" title="Your limit: ${cap}"></i></div>`; };
+  const row = (label, n, left, sub) => `<div class="gu"><div class="row between"><strong>${esc(label)}</strong><span><b>${esc(n)}</b> / ${esc(u.free.toLocaleString())} free</span></div>${meter(n, u.cap, u.free)}<p class="small muted" style="margin:4px 0 0">${left ? `${esc(left)} left before your limit of ${esc(u.cap)}` : `<span class="err">Limit of ${esc(u.cap)} reached: paused until next month</span>`} · ${esc(sub)}</p></div>`;
+  const day = new Date().toISOString().slice(0, 10), today = u.byDay?.[day] || { text: 0, added: 0 };
+  return `<section class="panel" id="gusage" aria-live="polite"><h2>Google lookups this month</h2>
+    ${row('Searches (Text Search, up to 20 businesses each)', u.text, u.textLeft, `bulk pulls ${u.bulkText}, contact finder ${u.enrichText}`)}
+    ${row('Phone renewals (Place Details)', u.details, u.detailsLeft, 'used by the contact finder to keep Google phones current')}
+    <p class="small" style="margin:8px 0 0">Today: ${esc(today.text)} search${today.text === 1 ? '' : 'es'}, ${esc(today.added)} new business${today.added === 1 ? '' : 'es'}. This month: ${esc(u.added)} businesses added. Resets in ${esc(u.daysLeft)} day${u.daysLeft === 1 ? '' : 's'}.</p>
+    ${d ? `<p class="small muted" style="margin:4px 0 0">Morning pull (about 5:36 a.m., before the daily lead pull): ${d.target ? `up to ${esc(d.target)} new businesses a day using at most ${esc(d.requests)} searches (about ${esc(d.requests * 30)} a month)` : 'off'}. ${d.last ? `Last run ${esc(fmt(d.last.at, true))}: ${d.last.ok ? `${esc(d.last.added || 0)} new from ${esc(d.last.requests || 0)} search${d.last.requests === 1 ? '' : 'es'}${d.last.capped ? ' (limit reached)' : ''}${d.last.off ? ' (off)' : ''}` : `<span class="err">${esc(d.last.error || 'failed')}</span>`}.` : 'Has not run yet.'} Change these in Settings.</p>` : ''}
+  </section>`;
+}
+async function bulk() {
+  const d = await api('bulk');
+  let running = false, stop = false;
+  main.innerHTML = `
+  <div class="page-head"><h1>Bulk Pull KC Leads</h1><p class="muted">Commercial businesses with phone numbers, straight from Google, inside the free 1,000 searches a month. <span id="b-pulled">${esc(d.pulled)}</span> pulled so far.</p></div>
+  ${d.keySet ? '' : '<div class="flash flash-error">Add GOOGLE_PLACES_API_KEY in Netlify first.</div>'}
+  <div id="gusage-wrap">${usagePanel(d.usage, d.daily)}</div>
+  <section class="panel"><h2>Pull now</h2>
+    <form id="bulk-form" class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">
+      <div class="field" style="margin:0"><label for="b-cat">Category</label><select id="b-cat">${d.categories.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}</select></div>
+      <div class="field" style="margin:0"><label for="b-area">City</label><select id="b-area">${d.areas.map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join('')}<option value="zip">ZIP code…</option></select></div>
+      <div class="field" style="margin:0" id="b-zip-f" hidden><label for="b-zip">ZIP code</label><input id="b-zip" inputmode="numeric" maxlength="5" placeholder="64081" style="width:90px"></div>
+      <div class="field" style="margin:0"><label for="b-target">How many</label><select id="b-target"><option value="60">60</option><option value="100" selected>100</option><option value="150">150</option></select></div>
+      <button class="btn btn-primary" id="b-go" type="submit">BULK PULL KC LEADS</button>
+      <button class="btn btn-secondary" id="b-stop" type="button" hidden>Stop</button>
+    </form>
+    <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="b-force"> Run searches again even if they ran in the last ${esc(d.rotateDays)} days (usually finds only businesses you already have)</label>
+    <p class="hint">One press uses at most ${esc(d.perClick)} searches (Google looks at up to 20 businesses per search). Only businesses with a phone, open, in the KC metro and not already in your database are added. They become Local Prospect leads, and customers whose trade fits get them in the next morning's lead pull. Google's phone shows for ${esc(d.keepHours)} hours (Google's rule), then the lead links to the Google listing.</p>
+    <div id="b-combos" class="small"></div>
+    <div id="b-log" class="small" style="margin-top:10px"></div>
+    <div id="b-results"></div>
+  </section>`;
+  const $cat = $('#b-cat'), $area = $('#b-area'), $zip = $('#b-zip');
+  const areaVal = () => ($area.value === 'zip' ? `zip-${$zip.value.trim()}` : $area.value);
+  const showUsage = (u) => { $('#gusage-wrap').innerHTML = usagePanel(u, d.daily); };
+  const combos = async () => {
+    if ($area.value === 'zip' && !/^\d{5}$/.test($zip.value.trim())) { $('#b-combos').innerHTML = ''; return; }
+    try {
+      const r = await api(`bulk?cat=${encodeURIComponent($cat.value)}&area=${encodeURIComponent(areaVal())}`);
+      $('#b-combos').innerHTML = r.combos.length ? `<p style="margin:6px 0 2px"><strong>Searches for this pick:</strong></p><ul class="plain">${r.combos.map((c) => `<li>"${esc(c.query)}": ${c.at ? `ran ${esc(ago(c.at))}, ${esc(c.added || 0)} added` : 'not run yet'}${c.lastError ? ` · <span class="err">last try failed: ${esc(c.lastError)}</span>` : ''}</li>`).join('')}</ul>` : '';
+    } catch (e) { $('#b-combos').textContent = e.message; }
+  };
+  $area.addEventListener('change', () => { $('#b-zip-f').hidden = $area.value !== 'zip'; combos(); });
+  $cat.addEventListener('change', combos); $zip.addEventListener('input', combos);
+  combos();
+  $('#b-stop').addEventListener('click', () => { stop = true; });
+  $('#bulk-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (running) return;
+    const cat = d.categories.find((c) => c.id === $cat.value), area = areaVal(), target = Number($('#b-target').value), force = $('#b-force').checked;
+    if ($area.value === 'zip' && !/^\d{5}$/.test($zip.value.trim())) { toast('Type a 5-digit ZIP code.', true); return; }
+    running = true; stop = false; $('#b-go').disabled = true; $('#b-stop').hidden = false;
+    const log = $('#b-log'), out = $('#b-results');
+    const say = (html) => { log.insertAdjacentHTML('beforeend', `<div>${html}</div>`); };
+    log.innerHTML = ''; out.innerHTML = '';
+    const added = []; let requests = 0, end = '';
+    const table = () => { out.innerHTML = added.length ? `<h3 style="margin-top:14px">${added.length} new business${added.length === 1 ? '' : 'es'} added</h3><div class="table-wrap"><table class="table"><thead><tr><th>Business</th><th>Phone</th><th>Category</th><th>Address</th></tr></thead><tbody>${added.map((p) => `<tr><td>${p.website ? `<a href="${esc(p.website)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}</td><td><a href="tel:${esc(p.phone.replace(/\D/g, ''))}">${esc(p.phone)}</a></td><td>${esc(p.category)}</td><td>${esc(p.address)}</td></tr>`).join('')}</tbody></table></div>` : ''; };
+    try {
+      outer: for (let v = 0; v < cat.queries.length; v++) {
+        let token = '';
+        for (let page = 0; page < 3; page++) {
+          if (stop) { end = 'Stopped.'; break outer; }
+          if (added.length >= target) { end = `Reached ${target}.`; break outer; }
+          if (requests >= d.perClick) { end = `Used the ${d.perClick} searches one press may use. Press again to keep going.`; break outer; }
+          say(`<span class="muted">Searching Google: "${esc(`${cat.queries[v]}`)}"${page ? `, page ${page + 1}` : ''}…</span>`);
+          const r = await api('bulk/pull', { method: 'POST', body: { cat: cat.id, area, v, pageToken: token, force } });
+          log.lastElementChild.remove();
+          if (r.usage) showUsage(r.usage);
+          if (r.skipped) { say(`Skipped "${esc(r.query)}": already ran ${esc(ago(r.lastAt))} (${esc(r.lastAdded)} added). No search used.`); break; }
+          if (r.capped) { end = `<span class="err">Your monthly Google limit is reached, so nothing was sent to Google.</span> It resets next month, or raise the limit in Settings.`; break outer; }
+          requests++;
+          added.push(...r.added); table(); $('#b-pulled').textContent = d.pulled + added.length;
+          say(`"${esc(r.query)}"${page ? ` page ${page + 1}` : ''}: <strong>${esc(r.added.length)} new</strong>${r.dupes ? ` · ${esc(r.dupes)} already had` : ''}${r.noPhone ? ` · ${esc(r.noPhone)} no phone` : ''}${r.outside ? ` · ${esc(r.outside)} outside KC` : ''}${r.closed ? ` · ${esc(r.closed)} closed` : ''}`);
+          if (r.error) { end = `<span class="err">${esc(r.error)}</span>`; break outer; }
+          if (!r.next) break;
+          token = r.next;
+        }
+      }
+      if (!end) end = `That was every search for ${esc(cat.label)} here. For more, pick another city or a ZIP code.`;
+      say(`<strong>Done:</strong> ${esc(added.length)} new business${added.length === 1 ? '' : 'es'} with phones from ${esc(requests)} search${requests === 1 ? '' : 'es'}. ${end}`);
+    } catch (err) { say(`<span class="err">${esc(err.message)}</span>`); }
+    running = false; $('#b-go').disabled = false; $('#b-stop').hidden = true;
+    combos();
   });
 }
 

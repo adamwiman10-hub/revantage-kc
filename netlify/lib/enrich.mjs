@@ -119,6 +119,8 @@ export function costOf(stats) {
 import { skipOn, skipProvider, skipCost, skipDailyMax, showDnc, addrKey, parseAddress, bestPhone } from './skiptrace.mjs';
 export { addrKey, parseAddress };
 export const budget = () => Number(env('ENRICH_MONTHLY_BUDGET')) || 10;
+// Google Text Search and Place Details each have 1,000 free Enterprise events a month. Lookups stop at this many of each.
+export const googleCap = () => { const v = Number(env('GOOGLE_MONTHLY_CAP')); return v > 0 ? Math.min(v, 100000) : 950; };
 
 /* ---------- 3. Google Places ---------- */
 const PLACES = 'https://places.googleapis.com/v1';
@@ -356,7 +358,7 @@ export async function refreshListing(rec, { stats = {}, fetchFn = fetch } = {}) 
   return rec;
 }
 
-export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force = false, fetchFn = fetch, want = 'both', spent = 0, oscWaitMs = 45000 } = {}) {
+export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force = false, fetchFn = fetch, want = 'both', spent = 0, oscWaitMs = 45000, googleRoom = () => true } = {}) {
   const store = db();
   const key = companyKey(co.name);
   if (!key) return null;
@@ -396,7 +398,7 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
   // 2. website we already know
   await scrape();
   // 3. Google Places: listing phone and the official website
-  if (on('google') && (need() || force || rec.phoneSrc === 'google') && paidOk()) {
+  if (on('google') && (need() || force || rec.phoneSrc === 'google') && paidOk() && googleRoom(rec.placeId && !force ? 'details' : 'text')) {
     tried.add('google');
     try {
       g = rec.placeId && !force ? await googleDetails(rec.placeId, { fetchFn }) : await googleFind(rec.name, rec.area, { fetchFn });

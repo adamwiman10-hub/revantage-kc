@@ -85,8 +85,9 @@ function leadCard(l, i) {
   const st = l.state || {};
   const phoneHref = c.phone ? `tel:+1${c.phone.replace(/\D/g, '').slice(-10)}` : '';
   const value = l.value || l.valuation || '';
-  const record = /^https?:/.test(c.sourceUrl || '') ? c.sourceUrl : /^https?:/.test(l.caseUrl || l.url || '') ? l.caseUrl || l.url : '';
-  const recordLabel = c.method === 'planning' ? 'View planning agenda' : /permit/i.test(`${l.source} ${c.method}`) ? 'View original permit' : 'View original record';
+  const listing = /^gp-/.test(l.id || '') && /^https:\/\/www\.google\.com\/maps\//.test(l.url || ''); // a business pulled from Google (bulkpull.mjs)
+  const record = listing ? l.url : /^https?:/.test(c.sourceUrl || '') ? c.sourceUrl : /^https?:/.test(l.caseUrl || l.url || '') ? l.caseUrl || l.url : '';
+  const recordLabel = listing ? 'View Google listing' : c.method === 'planning' ? 'View planning agenda' : /permit/i.test(`${l.source} ${c.method}`) ? 'View original permit' : 'View original record';
   const conf = CONF[c.confidence];
   const data = `data-phone="${c.phone ? 1 : 0}" data-email="${c.email ? 1 : 0}" data-verified="${leadVerified(c) ? 1 : 0}" data-dm="${c.decision && (c.phone || c.email) ? 1 : 0}" data-value="${esc(Number(value) || 0)}" data-trades="${esc((l.trades || []).join(' '))}" data-city="${esc(cityOfAddr(l.address))}" data-date="${esc(l.date || '')}"`;
   return `<div class="lead${st.contacted ? ' done' : ''}" data-lead="${esc(l.id || '')}" ${data}${i >= 9 ? ' data-more hidden' : ''}>

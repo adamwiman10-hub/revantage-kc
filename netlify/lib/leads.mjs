@@ -500,9 +500,11 @@ export async function refreshLeads() {
   const data = await updatePool((latest) => {
     const have = new Set(items.map((i) => i.id));
     const cutoff = new Date(Date.now() - UPLOAD_DAYS * 864e5).toISOString();
-    const kept = (latest.items || []).filter((i) => i.uploaded && !have.has(i.id) && (i.seen || i.date || '') >= cutoff);
+    const kept = (latest.items || []).filter((i) => (i.uploaded || i.pulled) && !have.has(i.id) && (i.seen || i.date || '') >= cutoff);
     const all = [...items, ...kept].sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    if (kept.length) sources.uploads = { name: 'Uploaded lead lists', ok: true, count: kept.length };
+    const up = kept.filter((i) => i.uploaded).length, pulled = kept.length - up;
+    if (up) sources.uploads = { name: 'Uploaded lead lists', ok: true, count: up };
+    if (pulled) sources.gplaces = { name: 'Google business listings', ok: true, count: pulled }; // bulkpull.mjs
     return { fetchedAt: nowIso, changedAt: nowIso, items: all, sources };
   });
   // New leads go straight into the dashboards of the paying customers they fit (assign.mjs).
