@@ -2155,3 +2155,88 @@ test('Live Demo: admin only, sample leads made for the prospect, and a /c/ previ
   assert.equal((await leadFn(new Request('https://x.test/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: '', name: 'Kim', phone: '913-204-7788', tcpa_consent: true }) }))).status, 404);
   assert.equal((await store.keys('')).length, before, 'the demo saves nothing');
 });
+
+test('Google Places: phone and website always asked for; the phone is on the lead in /portal; renewed before it expires', async () => {
+  const en = await import('../netlify/lib/enrich.mjs');
+  const job = await import('../netlify/lib/enrichjob.mjs');
+  const s = db();
+  process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+  const realFetch = globalThis.fetch;
+  const hits = []; const masks = [];
+  let details = { id: 'pl-r', displayName: { text: 'Riverside Builders' }, nationalPhoneNumber: '(816) 204-5511', websiteUri: 'https://riverside.test/' };
+  const fetchFn = async (u, o = {}) => {
+    u = String(u); hits.push(u);
+    if (u.includes('places.googleapis.com')) masks.push(o.headers['x-goog-fieldmask']);
+    if (u.includes('places:searchText')) {
+      const q = JSON.parse(o.body).textQuery;
+      if (q.startsWith('Riverside')) return Response.json({ places: [{ id: 'pl-r', displayName: { text: 'Riverside Builders' }, internationalPhoneNumber: '+1 816-204-5500', websiteUri: 'https://riverside.test/' }] });
+      if (q.startsWith('Clayton')) return Response.json({ places: [{ id: 'pl-c', displayName: { text: 'Clayton Properties Group' }, nationalPhoneNumber: '(816) 204-3300', websiteUri: 'https://clayton.test/' }] });
+      if (q.startsWith('300 SE Main')) return Response.json({ places: [{ id: 'pl-b', displayName: { text: 'Main Street Dental' }, types: ['dentist', 'establishment'], businessStatus: 'OPERATIONAL', nationalPhoneNumber: '(816) 204-6600', websiteUri: 'https://dental.test/', formattedAddress: "300 SE Main St, Lee's Summit, MO 64063, USA" }] });
+      return Response.json({ places: [] });
+    }
+    if (u.includes('/places/pl-r')) return Response.json(details);
+    return new Response('not found', { status: 404 });
+  };
+  const key = en.companyKey('Riverside Builders LLC');
+  const hoursAgo = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  try {
+    // 1. Every lookup asks Google for nationalPhoneNumber and websiteUri.
+    const f = await en.googleFind('Riverside Builders LLC', "Lee's Summit, MO", { fetchFn });
+    assert.equal(f.phone, '(816) 204-5500', 'the international number is a fallback'); assert.equal(f.website, 'https://riverside.test/');
+    assert.equal((await en.googleDetails('pl-r', { fetchFn })).phone, '(816) 204-5511');
+    assert.equal((await en.googleAtAddress("300 SE Main St, Lee's Summit, MO 64063", { fetchFn })).phone, '(816) 204-6600');
+    const ac = (await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }))).headers.get('set-cookie').split(';')[0];
+    globalThis.fetch = fetchFn;
+    const t = await (await call('places-test', { cookie: ac })).json();
+    assert.equal(t.ok, true); assert.equal(t.found[0], 'Clayton Properties Group: (816) 204-3300 · https://clayton.test/');
+    globalThis.fetch = realFetch;
+    assert.equal(masks.length, 4);
+    for (const m of masks) { assert.match(m, /(^|,)(places\.)?nationalPhoneNumber(,|$)/); assert.match(m, /(^|,)(places\.)?websiteUri(,|$)/); }
+
+    // 2. The number is on the lead itself (lead.phone), from the saved listing.
+    await s.set(`contact:${key}`, { key, name: 'Riverside Builders LLC', phone: '(816) 204-5500', phoneSrc: 'google', placeId: 'pl-r', googleAt: hoursAgo(20), lastTry: hoursAgo(20), website: 'https://riverside.test/', status: 'found', tries: 1, verified: 'From their Google business listing' });
+    const today = new Date().toISOString().slice(0, 10);
+    const lead = { id: 'gp1', type: 'Commercial construction', title: 'Commercial construction: Riverside Builders LLC', address: '9 Main St, Raymore, MO', trades: ['construction'], date: today };
+    const [l] = en.attachContacts([lead], await en.loadContacts());
+    assert.equal(l.phone, '(816) 204-5500'); assert.equal(l.website, 'https://riverside.test/'); assert.equal(l.contact.phone, l.phone);
+    assert.equal(en.attachContacts([{ id: 'x', title: 'Pool going in', address: '1 A St, Raymore, MO' }], await en.loadContacts())[0].phone, undefined, 'no number, no phone field');
+
+    // 3. A 20-hour-old Google number is renewed today, before it would be hidden at 24 hours; a fresh one is left alone.
+    const rec = await s.get(`contact:${key}`);
+    assert.deepEqual(job.pick('daily', [{ name: 'Riverside Builders LLC', leads: 1 }], new Map([[key, rec]])).map((c) => c.name), ['Riverside Builders LLC']);
+    assert.equal(job.pick('daily', [{ name: 'Riverside Builders LLC', leads: 1 }], new Map([[key, { ...rec, googleAt: hoursAgo(1) }]])).length, 0);
+    const prev = await s.get('leads:public');
+    await s.set('leads:public', { fetchedAt: new Date().toISOString(), items: [lead] });
+    hits.length = 0;
+    const r = await job.runEnrichment('daily', { fetchFn });
+    const after = await s.get(`contact:${key}`);
+    assert.equal(after.phone, '(816) 204-5511'); assert.ok(Date.now() - new Date(after.googleAt).getTime() < 60e3);
+    assert.equal(hits.filter((u) => u.includes('/places/pl-r')).length, 1, 'one Place Details call');
+    assert.ok(!hits.some((u) => u.includes('riverside.test')), 'no website visits for a renewal');
+    assert.ok(r.log.some((x) => /Google listing renewed/.test(x)), r.log.join('\n'));
+    // a day later it is still shown, because it was renewed
+    assert.equal(en.attachContacts([lead], await en.loadContacts(), Date.now() + 23 * 3600e3)[0].phone, '(816) 204-5511');
+
+    // 4. /portal: the matched lead row and the lead card both carry the tap-to-call number.
+    await s.set('cust:gp@x.com', { email: 'gp@x.com', plan: 'professional', status: 'active', profile: { industry: 'construction', city: 'Raymore', state: 'MO' } });
+    const { codeHash } = await import('../netlify/functions/my.mjs');
+    await s.set('mycode:gp@x.com', { h: codeHash('gp@x.com', '111222'), exp: Date.now() + 60e3, tries: 0 });
+    const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://x.test/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+    const cookie = (await req('/code', { method: 'POST', body: { email: 'gp@x.com', code: '111222' } })).headers.get('set-cookie').split(';')[0];
+    const d = await (await req('', { cookie })).json();
+    assert.equal(d.leads.find((x) => x.id === 'gp1').phone, '(816) 204-5511');
+    assert.equal(d.requests.find((x) => x.leadId === 'gp1').phone, '(816) 204-5511');
+
+    // 5. The listing drops its phone: it is removed. A Google error keeps the saved number.
+    const keep = { ...after, googleAt: hoursAgo(20) };
+    const failed = await en.refreshListing({ ...keep }, { fetchFn: async () => new Response(JSON.stringify({ error: { message: 'API key not valid' } }), { status: 400 }) });
+    assert.equal(failed.phone, '(816) 204-5511'); assert.ok(failed.googleFailedAt); assert.equal(failed.googleAt, keep.googleAt);
+    details = { id: 'pl-r', displayName: { text: 'Riverside Builders' } };
+    const gone = await en.refreshListing({ ...keep }, { fetchFn });
+    assert.equal(gone.phone, ''); assert.equal(gone.phoneSrc, ''); assert.equal(gone.status, 'missing');
+    await s.set('leads:public', prev || { items: [], sources: {} });
+  } finally {
+    globalThis.fetch = realFetch; delete process.env.GOOGLE_PLACES_API_KEY;
+    for (const k of ['cust:gp@x.com', `contact:${key}`]) await s.del(k);
+  }
+});

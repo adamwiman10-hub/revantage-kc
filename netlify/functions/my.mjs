@@ -203,7 +203,7 @@ export default async (req) => {
       const l = poolById.get(a.leadId) || a.lead || {};
       const ct = l.contact || a.lead?.contact || {};
       const st = states.get(a.leadId) || {};
-      return { id: a.id, leadId: a.leadId, kind: 'match', at: a.at, name: ct.company || ct.name || companyOf(l)?.name || l.title || l.type || 'Lead', phone: ct.phone || '', email: ct.email || '',
+      return { id: a.id, leadId: a.leadId, kind: 'match', at: a.at, name: ct.company || ct.name || companyOf(l)?.name || l.title || l.type || 'Lead', phone: l.phone || ct.phone || '', email: ct.email || '',
         service: l.type || '', address: l.address || '', url: l.url || '', source: l.source || 'Revantage KC', tag: 'Local Prospect', status: st.status || (st.contacted ? 'called' : 'new'), amount: st.amount || '' };
     });
     const routed = [...pageRequests, ...homeowners, ...matched].sort((a, b) => b.at.localeCompare(a.at));
