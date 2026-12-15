@@ -6,6 +6,8 @@
 import { db, getAll, upsertCustomer, validEmail, PLANS } from './core.mjs';
 import { tradesFor, buildQuoteLead } from './emails.mjs';
 import { canSendGmail, sendGmail } from './mailer.mjs';
+import { notifyPrefs, textContractor } from './leadnotify.mjs';
+import { getClient } from './clients.mjs';
 
 export const MAX_SEND = 3;
 // Quote form trades that customers list under a different industry.
@@ -30,7 +32,7 @@ export function pickCustomers(customers, quote, recent = new Map()) {
     .map((x) => x.c);
 }
 
-export async function routeQuote(sub, { tradeLabel = '', send = sendGmail, canSend = canSendGmail } = {}) {
+export async function routeQuote(sub, { tradeLabel = '', send = sendGmail, canSend = canSendGmail, site = (process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, ''), fetchFn } = {}) {
   const store = db();
   const monthAgo = Date.now() - 30 * 86400e3;
   const recent = new Map();
@@ -40,12 +42,14 @@ export async function routeQuote(sub, { tradeLabel = '', send = sendGmail, canSe
   for (const c of picked) {
     const mail = buildQuoteLead({ customer: c, quote: sub, tradeLabel });
     let email = { ok: false, error: 'Email sending is not set up' };
-    if (canSend()) {
+    if (!notifyPrefs(c).email) email = { ok: false, skipped: true, error: 'Email alerts turned off in their dashboard' };
+    else if (canSend()) {
       try { await send({ to: c.email, subject: mail.subject, html: mail.html, text: mail.text, ...(validEmail(sub.fields?.email || '') ? { replyTo: sub.fields.email } : {}) }); email = { ok: true }; }
       catch (e) { email = { ok: false, error: String(e.message || e).slice(0, 200) }; }
     }
     const at = new Date().toISOString();
-    await store.set(`quotelead:${c.email}:${sub.id}`, { id: sub.id, to: c.email, at, fields: sub.fields, trade: tradeLabel, status: 'new', email });
+    const text = notifyPrefs(c).sms ? await textContractor(c, c.clientSlug ? await getClient(c.clientSlug) : null, { event: 'lead', fields: { ...sub.fields, service: sub.fields?.service || tradeLabel } }, { dashboard: `${site}/portal`, fetchFn }) : { ok: false, skipped: true };
+    await store.set(`quotelead:${c.email}:${sub.id}`, { id: sub.id, to: c.email, at, fields: sub.fields, trade: tradeLabel, status: 'new', email, text });
     await upsertCustomer(c.email, { event: `Homeowner quote request sent: ${tradeLabel || 'job'} in ${sub.fields?.address || ''}` });
     sent.push({ email: c.email, name: c.profile?.business_name || c.email, ok: email.ok });
   }

@@ -1,9 +1,46 @@
 // Small Stripe API client (no SDK): checkout sessions, the hosted billing
 // portal, and reading a finished checkout. Needs STRIPE_SECRET_KEY.
-// Prices come from STRIPE_PRICE_LEADS / _STARTER / _PROFESSIONAL / _ENTERPRISE.
+// Prices come from STRIPE_PRICE_LEADS / _STARTER / _PROFESSIONAL / _ENTERPRISE,
+// or, when those are not set, from the price on each plan's Stripe payment link.
+import { db } from './core.mjs';
 export const stripeOn = () => !!process.env.STRIPE_SECRET_KEY;
 export const PLAN_KEYS = ['leads', 'starter', 'professional', 'enterprise'];
 export const priceFor = (plan) => (PLAN_KEYS.includes(plan) && process.env[`STRIPE_PRICE_${plan.toUpperCase()}`]) || '';
+const linkFor = (plan) => (PLAN_KEYS.includes(plan) && process.env[`STRIPE_LINK_${plan.toUpperCase()}`]) || '';
+// Pricing buttons use our own checkout (which lands on /portal) when this is true.
+export const checkoutReady = (plan) => stripeOn() && (!!priceFor(plan) || !!linkFor(plan));
+
+// The price for a plan: STRIPE_PRICE_<PLAN>, or else the price on that plan's
+// payment link (matched by STRIPE_LINK_<PLAN> or the link's metadata.plan),
+// looked up once a week and saved (stripe:price:{plan}).
+export async function resolvePrice(plan, { fetchFn } = {}) {
+  const set = priceFor(plan);
+  if (set || !stripeOn() || !PLAN_KEYS.includes(plan)) return set;
+  const key = `stripe:price:${plan}`;
+  const hit = await db().get(key);
+  if (hit?.price && Date.now() - hit.t < 7 * 864e5) return hit.price;
+  const want = linkFor(plan).split('?')[0];
+  const links = (await stripeApi('GET', 'payment_links', { active: 'true', limit: 100 }, { fetchFn })).data || [];
+  const link = links.find((l) => want && l.url === want) || links.find((l) => l.metadata?.plan === plan);
+  if (!link) return '';
+  const items = await stripeApi('GET', `payment_links/${link.id}/line_items`, { limit: 1 }, { fetchFn });
+  const price = items.data?.[0]?.price?.id || '';
+  if (price) await db().set(key, { price, t: Date.now(), link: link.id });
+  return price;
+}
+
+// Monthly amounts in cents for each plan (full price and the founding half price).
+export const AMOUNTS = { 1900: 'leads', 4900: 'starter', 9900: 'professional', 24900: 'enterprise', 950: 'leads', 2450: 'starter', 4950: 'professional', 12450: 'enterprise' };
+
+// The plan a finished checkout was for: our checkout puts it in metadata.plan;
+// a Stripe payment link carries it on the link itself.
+export async function planOfSession(s, { fetchFn } = {}) {
+  if (PLAN_KEYS.includes(s?.metadata?.plan)) return s.metadata.plan;
+  if (s?.payment_link) {
+    try { const l = await stripeApi('GET', `payment_links/${s.payment_link}`, null, { fetchFn }); if (PLAN_KEYS.includes(l.metadata?.plan)) return l.metadata.plan; } catch {}
+  }
+  return AMOUNTS[s?.amount_total] || '';
+}
 
 // Stripe takes nested form fields: a[b][0][c]=v
 function form(obj, pre = '', out = new URLSearchParams()) {
@@ -34,8 +71,9 @@ const customFields = () => [
 ];
 
 export async function createCheckout({ plan, site, email = '', ref = '' }, { fetchFn } = {}) {
-  const price = priceFor(plan);
-  if (!stripeOn() || !price) return null;
+  if (!stripeOn()) return null;
+  const price = await resolvePrice(plan, { fetchFn });
+  if (!price) return null;
   const params = {
     mode: 'subscription',
     line_items: [{ price, quantity: 1 }],

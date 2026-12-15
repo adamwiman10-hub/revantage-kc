@@ -10,6 +10,7 @@ import { db, esc } from '../lib/core.mjs';
 import { clientByNumber, logMissedCall, logTextReply, emailClient, normPhone } from '../lib/clients.mjs';
 import { twilioOn, validSignature, sendSms, twiml, say, dial, ringSeconds } from '../lib/twilio.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
+import { notifyPrefs, ownerOfPage, textContractor } from '../lib/leadnotify.mjs';
 import { sendGmail, canSendGmail } from '../lib/mailer.mjs';
 
 const MISSED = new Set(['no-answer', 'busy', 'failed', 'canceled']);
@@ -29,7 +30,7 @@ export default async (req, { fetchFn } = {}) => {
   if (url.pathname.endsWith('/sms')) {
     if (!c) return twiml();
     const lead = await logTextReply(c, { from: params.From, body: params.Body });
-    if (lead && c.email && canSendGmail()) {
+    if (lead && c.email && canSendGmail() && notifyPrefs(await ownerOfPage(c)).email) {
       const who = lead.fields.phone;
       await sendGmail({ to: c.email, subject: `Text reply from ${who}`.slice(0, 150),
         text: `${who} replied to your missed-call text:\n\n"${params.Body}"\n\nCall or text them back: ${who}\n\nSent by Revantage KC`,
@@ -55,7 +56,9 @@ async function missed(c, params, site, fetchFn) {
   const { lead, repeat } = await logMissedCall(c, { from: params.From, city: params.FromCity, state: params.FromState, callSid: params.CallSid, status: params.DialCallStatus || 'no-ring-number' },
     { fetchFn, sendText: (to, body) => sendSms(normPhone(c.trackingNumber).e164, to, body, fetchFn) });
   if (!repeat) {
-    lead.clientEmail = await emailClient(c, lead, { dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}` });
+    const cust = await ownerOfPage(c);
+    lead.clientEmail = notifyPrefs(cust).email ? await emailClient(c, lead, { dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}` }) : { ok: false, skipped: true, error: 'Email alerts turned off in their dashboard' };
+    lead.clientText = await textContractor(cust, c, lead, { dashboard: `${site}/portal`, fetchFn });
     await db().set(`clientlead:${c.slug}:${lead.id}`, lead);
     await notifyOwner(`Missed call for ${c.name}${lead.missed.text.ok ? ', texted back' : ''}`,
       [['Client', c.name], ['Caller', lead.fields.phone], ['Text sent', lead.missed.text.ok ? 'Yes' : lead.missed.text.error], ['Sent to CRM', c.webhook ? (lead.crm.ok ? 'Yes' : lead.crm.error) : 'No CRM'], ['Emailed to client', lead.clientEmail.ok ? `Yes, to ${c.email}` : lead.clientEmail.error]],

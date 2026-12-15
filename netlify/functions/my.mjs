@@ -9,8 +9,10 @@ import { reachFor, contactRank, companyOf } from '../lib/reach.mjs';
 import { loadContacts, attachContacts, leadPublishable, contractPublishable, hiringStatus, usable, companyKey, getCfg, loadStats, costOf, budget, month as statMonth } from '../lib/enrich.mjs';
 import { skipOn, ownerPerCustomer, lookupOwner, saveOwner, addrKey, parseAddress } from '../lib/skiptrace.mjs';
 import { applySettings } from '../lib/settings.mjs';
+import { notifyPrefs, textingReady } from '../lib/leadnotify.mjs';
+import { normPhone } from '../lib/clients.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
-import { stripeOn, stripeApi, priceFor } from '../lib/stripe.mjs';
+import { stripeOn, stripeApi, priceFor, planOfSession } from '../lib/stripe.mjs';
 import { provisionCustomer } from '../lib/provision.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
@@ -101,10 +103,12 @@ export default async (req) => {
     if (s.status !== 'complete' || !validEmail(email) || Date.now() / 1000 - s.created > 2 * 3600) return back('?paid=1');
     await store.set(`checkoutlogin:${sid}`, { at: new Date().toISOString(), email });
     // If Stripe's webhook hasn't arrived yet, set them up now (it is safe to run twice).
+    // Works for our own checkout and for Stripe payment links (the plan is on the link).
+    const plan = await planOfSession(s);
     const cur = await store.get(`cust:${email}`);
-    if (!cur?.clientSlug) {
-      if (!cur || !['active', 'trialing', 'past_due'].includes(cur.status)) await upsertCustomer(email, { status: 'active', stripeCustomer: s.customer || null, stripeSubscription: s.subscription || null, paidSince: new Date().toISOString(), ...(['leads', 'starter', 'professional', 'enterprise'].includes(s.metadata?.plan) ? { plan: s.metadata.plan } : {}), event: 'Paid through Stripe Checkout' });
-      await provisionCustomer(email, s, { site: site(req), plan: s.metadata?.plan }).catch((e) => console.error('provision', e.message));
+    if (!cur?.clientSlug || !['active', 'trialing', 'past_due'].includes(cur?.status)) {
+      if (!cur || !['active', 'trialing', 'past_due'].includes(cur.status)) await upsertCustomer(email, { status: 'active', stripeCustomer: s.customer || null, stripeSubscription: s.subscription || null, paidSince: new Date().toISOString(), ...(plan ? { plan } : {}), event: 'Paid through Stripe Checkout' });
+      await provisionCustomer(email, s, { site: site(req), plan }).catch((e) => console.error('provision', e.message));
     }
     return new Response(null, { status: 303, headers: { location: '/portal?welcome=1', 'set-cookie': makeCookie(req, email) } });
   }
@@ -157,17 +161,30 @@ export default async (req) => {
       const st = await statsFor(cl.slug, 30, now);
       const byDay = new Map(st.rows.map((r) => [r.day, r]));
       const series = Array.from({ length: 14 }, (_, i) => { const d = new Date(now - (13 - i) * 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); const r = byDay.get(d) || {}; return { day: d, views: r.views || 0, leads: (r.leads || 0) + (r.calls || 0) }; });
-      const all = (await pageLeads(cl.slug, 200)).filter((l) => l.event === 'lead' && !l.test);
+      // Quote requests and missed calls from their page, newest first.
+      const all = (await pageLeads(cl.slug, 5000)).filter((l) => (l.event === 'lead' || l.event === 'missed_call') && !l.test);
       const wk = (a, b) => all.filter((l) => { const t = now - new Date(l.at).getTime(); return t >= a * 86400e3 && t < b * 86400e3; }).length;
       page = {
         url: `${s}/c/${cl.slug}/`, live: cl.active !== false, hidden: !!cl.hidden, crm: !!cl.webhook, sendTo: cl.email || '',
         views: st.views, calls: st.calls, leads30: st.leads, thisWeek: wk(0, 7), lastWeek: wk(7, 14), series,
-        requests: all.slice(0, 50).map((l) => ({ id: l.id, at: l.at, name: l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address, message: l.fields.message, source: 'Your lead page', status: l.status || 'new', amount: l.amount || '' })),
+        requests: all.map((l) => ({ id: l.id, at: l.at, name: l.event === 'missed_call' ? 'Missed call' : l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address || [l.missed?.city, l.missed?.state].filter(Boolean).join(', '), message: l.fields.message, source: l.event === 'missed_call' ? 'Missed call' : 'Your lead page', status: l.status || 'new', amount: l.amount || '' })),
       };
     }
     // Homeowners who asked Revantage KC for quotes and were sent to this customer.
     const homeowners = (await getAll(`quotelead:${email}:`)).map((q) => ({ id: q.id, at: q.at, name: q.fields?.name, phone: q.fields?.phone, email: q.fields?.email, service: q.trade || q.fields?.trade, address: q.fields?.address, message: q.fields?.details, source: 'Revantage KC', status: q.status || 'new', amount: q.amount || '' }));
-    const requests = [...(page?.requests || []), ...homeowners].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60);
+    const routed = [...(page?.requests || []), ...homeowners].sort((a, b) => b.at.localeCompare(a.at));
+    const requests = routed.slice(0, 300);
+    if (page) page.requests = page.requests.slice(0, 50);
+    // Top cards: every lead sent to them, this calendar month (Kansas City time), and the ones not called yet.
+    const ym = (t) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }).slice(0, 7);
+    const amt = (v) => Number(String(v || '').replace(/[^\d.]/g, '')) || 0;
+    const stats = {
+      total: routed.length, thisMonth: routed.filter((q) => ym(q.at) === ym(now)).length, newCount: routed.filter((q) => q.status === 'new').length,
+      quoted: routed.filter((q) => q.status === 'quoted').reduce((n, q) => n + amt(q.amount), 0), won: routed.filter((q) => q.status === 'won').reduce((n, q) => n + amt(q.amount), 0),
+      wonCount: routed.filter((q) => q.status === 'won').length,
+    };
+    const np = notifyPrefs(c);
+    const notify = { email: np.email, emailTo: cl?.email || email, sms: np.sms, smsTo: np.smsTo || c.profile?.phone || '', textingReady: textingReady(cl) };
     const ranked = rankLeads(c.profile || {}, mine, now).map((r) => ({ ...r, contact: contactRank(r.lead) })).sort((a, b) => b.contact - a.contact || b.score - a.score);
     const monthAgo = now - 30 * 86400e3;
     const recentLeads = mine.filter((l) => l.date && new Date(l.date).getTime() >= monthAgo);
@@ -179,7 +196,7 @@ export default async (req) => {
       homeowners: (await getAll(`quotelead:${email}:`)).filter((q) => new Date(q.at).getTime() >= monthAgo).length,
     };
     return json({
-      contact, month, page, requests, planKey: c.plan,
+      contact, month, page, requests, stats, notify, planKey: c.plan,
       email, business: c.profile?.business_name || '', name: c.profile?.contact_name || '',
       plan: PLANS[c.plan]?.label || null, status: c.status, paid: paid(c),
       industry: INDUSTRY_LABELS[c.profile?.industry] || '',
@@ -199,6 +216,19 @@ export default async (req) => {
         return biz && { winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state, phone: biz.phone, email: biz.email, website: biz.website, person: biz.person, jobTitle: biz.title, verified: biz.verified, verifiedAt: biz.verifiedAt };
       }).filter(Boolean).slice(0, 10) : [],
     });
+  }
+
+  /* ---- how they hear about new leads: email and/or text ---- */
+  if (route === 'notify' && m === 'POST') {
+    if (!paid(c)) return json({ error: 'Not found' }, 404);
+    const b = await body(req);
+    const sms = !!b.sms;
+    const ph = normPhone(b.smsTo);
+    if (sms && !ph) return json({ error: 'Enter a 10-digit mobile number for texts.' }, 400);
+    const prev = c.notify || {};
+    const notify = { email: b.email !== false, sms, smsTo: ph ? ph.pretty : (prev.smsTo || ''), smsConsentAt: sms ? (prev.sms && prev.smsTo === ph.pretty ? prev.smsConsentAt : new Date().toISOString()) : prev.smsConsentAt || null };
+    await upsertCustomer(email, { notify, event: `Lead alerts: email ${notify.email ? 'on' : 'off'}, texts ${notify.sms ? `on to ${notify.smsTo}` : 'off'}` });
+    return json({ ok: true, notify: { email: notify.email, sms: notify.sms, smsTo: notify.smsTo } });
   }
 
   /* ---- "Get owner's phone": one property owner lookup, paid per click ---- */

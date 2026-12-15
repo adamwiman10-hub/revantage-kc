@@ -60,6 +60,15 @@
   to = "/terms.html"
   status = 200
 
+# Back from Stripe Checkout (/portal?session_id=cs_...): sign in on the server
+# first, so the dashboard opens without a page flash.
+[[redirects]]
+  from = "/portal"
+  to = "/api/my/checkout?session_id=:sid"
+  query = { session_id = ":sid" }
+  status = 302
+  force = true
+
 # Customer dashboard and sign-in (Stripe Checkout sends new customers here).
 [[redirects]]
   from = "/portal"

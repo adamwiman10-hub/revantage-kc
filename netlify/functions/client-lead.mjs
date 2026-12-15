@@ -5,6 +5,7 @@ import { json, redirect } from '../lib/core.mjs';
 import { db } from '../lib/core.mjs';
 import { getClient, captureLead, emailClient } from '../lib/clients.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
+import { notifyPrefs, ownerOfPage, textContractor } from '../lib/leadnotify.mjs';
 
 export default async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
@@ -25,10 +26,13 @@ export default async (req) => {
       userAgent: req.headers.get('user-agent') || '', page: req.headers.get('referer') || '' } });
     if (lead.event === 'lead') {
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
-      lead.clientEmail = await emailClient(c, lead, { dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}` });
+      // Email and/or text the contractor, as they chose in their dashboard.
+      const cust = await ownerOfPage(c);
+      lead.clientEmail = notifyPrefs(cust).email ? await emailClient(c, lead, { dashboard: `${site}/c/${c.slug}/dashboard?key=${c.key}` }) : { ok: false, skipped: true, error: 'Email alerts turned off in their dashboard' };
+      lead.clientText = await textContractor(cust, c, lead, { dashboard: `${site}/portal` });
       await db().set(`clientlead:${c.slug}:${lead.id}`, lead);
-      await notifyOwner(`New lead for ${c.name}${c.webhook && !lead.crm.ok ? ' (CRM did not get it)' : ''}${c.email && !lead.clientEmail.ok ? ' (client email failed)' : ''}`,
-        [['Client', c.name], ['Name', lead.fields.name], ['Phone', lead.fields.phone], ['Email', lead.fields.email], ['Needs', lead.fields.service], ['Message', lead.fields.message], ['Address', lead.fields.address], ['Source', lead.source], ['Sent to CRM', c.webhook ? (lead.crm.ok ? `Yes, in ${(lead.crm.ms / 1000).toFixed(1)} sec` : lead.crm.error) : 'No CRM'], ['Emailed to client', lead.clientEmail.ok ? `Yes, to ${c.email}` : lead.clientEmail.error]],
+      await notifyOwner(`New lead for ${c.name}${c.webhook && !lead.crm.ok ? ' (CRM did not get it)' : ''}${c.email && !lead.clientEmail.ok && !lead.clientEmail.skipped ? ' (client email failed)' : ''}`,
+        [['Client', c.name], ['Name', lead.fields.name], ['Phone', lead.fields.phone], ['Email', lead.fields.email], ['Needs', lead.fields.service], ['Message', lead.fields.message], ['Address', lead.fields.address], ['Source', lead.source], ['Sent to CRM', c.webhook ? (lead.crm.ok ? `Yes, in ${(lead.crm.ms / 1000).toFixed(1)} sec` : lead.crm.error) : 'No CRM'], ['Emailed to client', lead.clientEmail.ok ? `Yes, to ${c.email}` : lead.clientEmail.error], ...(lead.clientText.skipped ? [] : [['Texted to client', lead.clientText.ok ? 'Yes' : lead.clientText.error]])],
         `${site}/admin/#client:${c.slug}`).catch(() => {});
     }
     return back({ ok: true, lead_id: lead.id, event: lead.event, crm: { ok: lead.crm.ok, status: lead.crm.status, ms: lead.crm.ms, error: lead.crm.error }, client_email: lead.clientEmail ? { ok: lead.clientEmail.ok, error: lead.clientEmail.error } : undefined });

@@ -1644,3 +1644,83 @@ test('settings in Admin change limits without a deploy; customers click "Get own
     assert.equal((await import('../netlify/lib/enrich.mjs')).budget(), 10, 'back to the default');
   }
 });
+
+test('payment link checkout signs in at /portal; command center counts every lead; alerts by email and/or text', async () => {
+  const realFetch = globalThis.fetch; const calls = [];
+  const SID = 'cs_test_linkpaidabcdefghij';
+  const SESSION = { id: SID, object: 'checkout.session', mode: 'subscription', status: 'complete', created: Math.floor(Date.now() / 1000) - 30,
+    customer: 'cus_link', subscription: 'sub_link', amount_total: 9900, metadata: {}, payment_link: 'plink_pro', custom_fields: [],
+    customer_details: { email: 'Link@Example.com', name: 'Robin Diaz', phone: '+18162040150' } };
+  globalThis.fetch = async (u, o = {}) => {
+    const url = String(u); calls.push({ url, method: o.method || 'GET', body: o.body ? String(o.body) : '' });
+    if (url.includes('/payment_links/plink_pro/line_items')) return Response.json({ data: [{ price: { id: 'price_pro_from_link' } }] });
+    if (url.includes('/payment_links/plink_pro')) return Response.json({ id: 'plink_pro', metadata: { plan: 'professional' } });
+    if (url.includes('/payment_links')) return Response.json({ data: [{ id: 'plink_other', url: 'https://buy.stripe.com/test_other', metadata: { plan: 'starter' } }, { id: 'plink_pro', url: 'https://buy.stripe.com/test_pro', metadata: { plan: 'professional' } }] });
+    if (url.includes(`/checkout/sessions/${SID}`)) return Response.json(SESSION);
+    if (url.includes('/checkout/sessions')) return Response.json({ id: 'cs_new2', url: 'https://checkout.stripe.com/c/pay/cs_new2' });
+    if (url.includes('api.twilio.com')) return Response.json({ sid: 'SM_alert_1' });
+    return new Response('{}', { status: 404 });
+  };
+  process.env.STRIPE_SECRET_KEY = 'sk_test_x'; process.env.STRIPE_LINK_PROFESSIONAL = 'https://buy.stripe.com/test_pro';
+  delete process.env.STRIPE_PRICE_PROFESSIONAL;
+  try {
+    // Only the secret key is needed: the price comes from the plan's payment link.
+    const cfg = await (await (await import('../netlify/functions/config.mjs')).default()).json();
+    assert.equal(cfg.checkout.professional, true); assert.equal(cfg.checkout.enterprise, false);
+    const co = (await import('../netlify/functions/checkout.mjs')).default;
+    const r = await co(new Request('https://revantagekc.netlify.app/api/checkout?plan=professional'));
+    assert.equal(r.headers.get('location'), 'https://checkout.stripe.com/c/pay/cs_new2');
+    assert.match(decodeURIComponent(calls.at(-1).body), /line_items\[0\]\[price\]=price_pro_from_link/);
+    assert.match(decodeURIComponent(calls.at(-1).body), /success_url=https:\/\/revantagekc.netlify.app\/portal\?session_id=\{CHECKOUT_SESSION_ID\}/);
+
+    // Back from a payment link: signed in, account and lead page made, no webhook needed.
+    const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://revantagekc.netlify.app/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+    const back = await req(`/checkout?session_id=${SID}`);
+    assert.equal(back.status, 303); assert.equal(back.headers.get('location'), '/portal?welcome=1');
+    const cookie = back.headers.get('set-cookie').split(';')[0];
+    const cust = await db().get('cust:link@example.com');
+    assert.equal(cust.plan, 'professional'); assert.equal(cust.status, 'active'); assert.ok(cust.clientSlug, 'lead page made');
+    assert.equal((await req(`/checkout?session_id=${SID}`)).headers.get('location'), '/portal?paid=1', 'the session signs in once');
+
+    // Alerts: email off, texts on.
+    assert.equal((await req('/notify', { method: 'POST', cookie, body: { email: true, sms: true, smsTo: '12' } })).status, 400);
+    process.env.TWILIO_ACCOUNT_SID = 'AC_test'; process.env.TWILIO_AUTH_TOKEN = 'tok'; process.env.TWILIO_NOTIFY_FROM = '+18162049999';
+    const n = await (await req('/notify', { method: 'POST', cookie, body: { email: false, sms: true, smsTo: '816-204-7000' } })).json();
+    assert.deepEqual(n.notify, { email: false, sms: true, smsTo: '(816) 204-7000' });
+
+    // Three leads arrive: a quote request on their page, a missed call, and one sent by Revantage KC.
+    const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+    const lr = await leadFn(new Request('https://revantagekc.netlify.app/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: cust.clientSlug, name: 'Sam Ortiz', phone: '816-204-3131', service: 'Driveway', address: '12 Elm St, Olathe, KS', tcpa_consent: true }) }));
+    const lj = await lr.json();
+    assert.equal(lj.client_email.ok, false);
+    const saved = await db().get(`clientlead:${cust.clientSlug}:${lj.lead_id}`);
+    assert.equal(saved.clientEmail.skipped, true, 'email alert turned off');
+    assert.equal(saved.clientText.ok, true, 'texted the contractor');
+    const sms = calls.find((x) => x.url.includes('api.twilio.com'));
+    assert.match(decodeURIComponent(sms.body.replace(/\+/g, ' ')), /To=\+18162047000/); assert.match(decodeURIComponent(sms.body.replace(/\+/g, ' ')), /New lead: Sam Ortiz, \(816\) 204-3131, Driveway/);
+    const { logMissedCall, getClient } = await import('../netlify/lib/clients.mjs');
+    await logMissedCall(await getClient(cust.clientSlug), { from: '+18162045151', city: 'Lenexa', state: 'KS' });
+    await db().set(`quotelead:link@example.com:q1`, { id: 'q1', to: 'link@example.com', at: new Date().toISOString(), fields: { name: 'Lee Park', phone: '(913) 204-7777', address: 'Overland Park' }, trade: 'Concrete', status: 'new' });
+
+    let d = await (await req('', { cookie })).json();
+    assert.deepEqual({ total: d.stats.total, thisMonth: d.stats.thisMonth, newCount: d.stats.newCount }, { total: 3, thisMonth: 3, newCount: 3 });
+    assert.ok(d.requests.some((q) => q.source === 'Missed call' && q.phone === '(816) 204-5151' && q.address === 'Lenexa, KS'));
+    assert.ok(d.requests.some((q) => q.source === 'Revantage KC' && q.name === 'Lee Park'));
+    assert.equal(d.notify.textingReady, true); assert.equal(d.notify.email, false); assert.equal(d.page.url.endsWith(`/c/${cust.clientSlug}/`), true);
+    assert.equal(d.plan, 'Professional');
+    // Track ROI: quoted with an amount.
+    assert.equal((await req('/quote-status', { method: 'POST', cookie, body: { id: lj.lead_id, status: 'quoted', amount: '$4,800' } })).status, 200);
+    d = await (await req('', { cookie })).json();
+    assert.equal(d.stats.newCount, 2); assert.equal(d.stats.quoted, 4800);
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const k of ['STRIPE_SECRET_KEY', 'STRIPE_LINK_PROFESSIONAL', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_NOTIFY_FROM']) delete process.env[k];
+  }
+});
+
+test('old thank-you page forwards a checkout session to /portal; /portal?session_id signs in on the server', async () => {
+  const w = await fs.readFile(new URL('../public/welcome.html', import.meta.url), 'utf8');
+  assert.match(w, /location\.replace\('\/portal\?session_id='/);
+  const toml = await fs.readFile(new URL('../netlify.toml', import.meta.url), 'utf8');
+  assert.match(toml, /from = "\/portal"\s+to = "\/api\/my\/checkout\?session_id=:sid"\s+query = \{ session_id = ":sid" \}/);
+});
