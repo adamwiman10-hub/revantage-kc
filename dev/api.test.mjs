@@ -1703,7 +1703,8 @@ test('payment link checkout signs in at /portal; command center counts every lea
     await db().set(`quotelead:link@example.com:q1`, { id: 'q1', to: 'link@example.com', at: new Date().toISOString(), fields: { name: 'Lee Park', phone: '(913) 204-7777', address: 'Overland Park' }, trade: 'Concrete', status: 'new' });
 
     let d = await (await req('', { cookie })).json();
-    assert.deepEqual({ total: d.stats.total, thisMonth: d.stats.thisMonth, newCount: d.stats.newCount }, { total: 3, thisMonth: 3, newCount: 3 });
+    const auto = d.requests.filter((q) => q.kind === 'match').length; // leads matched automatically (test 77)
+    assert.deepEqual({ total: d.stats.total, thisMonth: d.stats.thisMonth, newCount: d.stats.newCount }, { total: 3 + auto, thisMonth: 3 + auto, newCount: 3 + auto });
     assert.ok(d.requests.some((q) => q.source === 'Missed call' && q.phone === '(816) 204-5151' && q.address === 'Lenexa, KS'));
     assert.ok(d.requests.some((q) => q.source === 'Revantage KC' && q.name === 'Lee Park'));
     assert.equal(d.notify.textingReady, true); assert.equal(d.notify.email, false); assert.equal(d.page.url.endsWith(`/c/${cust.clientSlug}/`), true);
@@ -1711,7 +1712,7 @@ test('payment link checkout signs in at /portal; command center counts every lea
     // Track ROI: quoted with an amount.
     assert.equal((await req('/quote-status', { method: 'POST', cookie, body: { id: lj.lead_id, status: 'quoted', amount: '$4,800' } })).status, 200);
     d = await (await req('', { cookie })).json();
-    assert.equal(d.stats.newCount, 2); assert.equal(d.stats.quoted, 4800);
+    assert.equal(d.stats.newCount, 2 + auto); assert.equal(d.stats.quoted, 4800);
   } finally {
     globalThis.fetch = realFetch;
     for (const k of ['STRIPE_SECRET_KEY', 'STRIPE_LINK_PROFESSIONAL', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_NOTIFY_FROM']) delete process.env[k];
@@ -1723,4 +1724,92 @@ test('old thank-you page forwards a checkout session to /portal; /portal?session
   assert.match(w, /location\.replace\('\/portal\?session_id='/);
   const toml = await fs.readFile(new URL('../netlify.toml', import.meta.url), 'utf8');
   assert.match(toml, /from = "\/portal"\s+to = "\/api\/my\/checkout\?session_id=:sid"\s+query = \{ session_id = ":sid" \}/);
+});
+
+test('every plan gets matching leads in /portal right after checkout; new leads from the daily pull are added as they come in', async () => {
+  const store = db();
+  const { assignNewLeads } = await import('../netlify/lib/assign.mjs');
+  const { codeHash } = await import('../netlify/functions/my.mjs');
+  const oldPool = await store.get('leads:public');
+  const day = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  const L = (id, trades, address, type = 'New home being built') => ({ id, title: type, type, address, date: day(1), source: 'KCMO permits', trades, tip: '', url: `https://example.com/${id}` });
+  await store.set('leads:public', { fetchedAt: day(0), sources: {}, items: [
+    L('t77-roof-1', ['roofing', 'concrete'], '100 Elm St, Olathe, KS'),
+    L('t77-roof-2', ['roofing'], '200 Oak St, Kansas City, MO', 'Hail reported'),
+    L('t77-clean-1', ['cleaning'], '5 Pine St, Kansas City, MO', 'New short-term rental'),
+    L('t77-far-1', ['cleaning'], '1 Main St, Wichita, KS', 'New short-term rental'),
+  ] });
+  // Strict contact rules are on in these tests: give every test lead a builder phone.
+  let n = 0;
+  for (const id of ['t77-roof-1', 't77-roof-2', 't77-clean-1', 't77-far-1', 't77-roof-3', 't77-clean-2', 't77-roof-4']) await store.set(`leadcontact:${id}`, { leadId: id, company: `Builder ${id}`, phone: `(913) 204-${String(2100 + n++)}`, at: day(0) });
+  // A homeowner asked for roofing 2 days ago and it went to 1 contractor: 2 spots left.
+  await store.set('sub:t77quote1', { id: 't77quote1', kind: 'quote-request', created: day(2), status: 'new', consent: { text: 'x', at: day(2) },
+    fields: { name: 'Ann Roof', phone: '(913) 204-6161', trade: 'roofing', address: '9 Maple St, Olathe, KS' }, sentTo: [{ email: 'other@example.com', name: 'Other Co', ok: true }] });
+  process.env.AUTO_LEADS_CAP_LEADS = '2';
+  const sess = (email, plan, fields, amount) => ({ id: `cs_test_${plan}t77xxxxxxxx`, object: 'checkout.session', mode: 'subscription', status: 'complete', customer: `cus_t77${plan}`, subscription: `sub_t77${plan}`,
+    amount_total: amount, metadata: { plan }, customer_details: { email, name: 'Pat Owner' }, custom_fields: fields });
+  const ev = (id, s) => ({ id, type: 'checkout.session.completed', data: { object: s } });
+  const signIn = async (email) => {
+    await store.set(`mycode:${email}`, { h: codeHash(email, '111222'), exp: Date.now() + 600e3, tries: 0 });
+    const r = await my(new Request('https://x.test/api/my/code', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ email, code: '111222' }) }));
+    return r.headers.get('set-cookie').split(';')[0];
+  };
+  const get = async (cookie) => (await my(new Request('https://x.test/api/my', { headers: { cookie, 'x-rkc': '1' } }))).json();
+  try {
+    // 1. Starter, trade and city filled in at checkout: the webhook fills their dashboard.
+    assert.equal((await webhook(signed(ev('evt_t77a', sess('roofer@example.com', 'starter', [{ key: 'businessname', text: { value: 'Top Roofing' } }, { key: 'trade', dropdown: { value: 'roofing' } }, { key: 'city', text: { value: 'Olathe' } }], 4900))))).status, 200);
+    const idx = await store.get('assignidx:roofer@example.com');
+    assert.deepEqual([...idx.ids].sort(), ['t77-roof-1', 't77-roof-2'], 'roofing leads only');
+    assert.equal(idx.seed.quotes, 1, 'the homeowner request with room left was added');
+    assert.ok(await store.get('quotelead:roofer@example.com:t77quote1'));
+    assert.equal((await store.get('sub:t77quote1')).sentTo.length, 2);
+    // First dashboard load: all of them, each with a status.
+    let cookie = await signIn('roofer@example.com');
+    let d = await get(cookie);
+    const m = d.requests.filter((q) => q.kind === 'match');
+    assert.equal(m.length, 2); assert.equal(d.stats.total, 3); assert.equal(d.stats.newCount, 3); assert.equal(d.tradeKnown, true);
+    assert.ok(m.every((q) => q.source === 'KCMO permits' && q.status === 'new' && q.address && q.url && /^\(913\) 204-21/.test(q.phone) && q.name.startsWith('Builder')));
+    assert.ok(d.requests.some((q) => q.name === 'Ann Roof' && q.source === 'Revantage KC'));
+    // Mark one quoted: saved, and the "new" count drops.
+    const st = await my(new Request('https://x.test/api/my/quote-status', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ id: m[0].id, status: 'quoted', amount: '$9,000' }) }));
+    assert.equal(st.status, 200);
+    d = await get(cookie);
+    assert.equal(d.stats.newCount, 2); assert.equal(d.stats.quoted, 9000);
+    assert.equal(d.requests.find((q) => q.id === m[0].id).status, 'quoted');
+    assert.equal(d.requests.filter((q) => q.kind === 'match').length, 2, 'reloading adds nothing twice');
+
+    // 2. Leads only plan through a payment link, no trade given: Kansas City area leads, capped at 2 a month.
+    assert.equal((await webhook(signed(ev('evt_t77b', sess('newbie@example.com', 'leads', [], 1900))))).status, 200);
+    const ni = await store.get('assignidx:newbie@example.com');
+    assert.equal(ni.ids.length, 2, 'cap of 2 for the Leads only plan');
+    assert.ok(!ni.ids.includes('t77-far-1'), 'nothing outside the Kansas City area');
+    d = await get(await signIn('newbie@example.com'));
+    assert.equal(d.tradeKnown, false); assert.equal(d.requests.filter((q) => q.kind === 'match').length, 2);
+
+    // 3. The next morning's pull brings new leads: each goes to the paying customers it fits.
+    const later = (ms) => new Date(Date.now() + ms).toISOString();
+    const pub = await store.get('leads:public');
+    const t1 = later(1000);
+    const next = { ...pub, fetchedAt: t1, items: [...pub.items, { ...L('t77-roof-3', ['roofing'], '300 Ash St, Overland Park, KS'), seen: t1 }, { ...L('t77-clean-2', ['cleaning'], '7 Elm St, Lenexa, KS', 'New short-term rental'), seen: t1 }] };
+    await store.set('leads:public', next);
+    const r = await assignNewLeads(next);
+    assert.ok(r.added >= 1);
+    const ri = await store.get('assignidx:roofer@example.com');
+    assert.ok(ri.ids.includes('t77-roof-3')); assert.ok(!ri.ids.includes('t77-clean-2')); assert.equal(ri.ids.length, 3, 'old leads not added again');
+    assert.equal((await store.get('assignidx:newbie@example.com')).ids.length, 2, 'still capped this month');
+    d = await get(cookie);
+    assert.ok(d.requests.some((q) => q.leadId === 't77-roof-3' && q.status === 'new'));
+    assert.equal(d.stats.newCount, 3);
+
+    // 4. A pull whose run was cut short before reaching them: just opening the dashboard catches them up.
+    const t2 = later(2000);
+    await store.set('leads:public', { ...next, fetchedAt: t2, items: [...next.items, { ...L('t77-roof-4', ['roofing'], '400 Birch St, Lenexa, KS'), seen: t2 }] });
+    d = await get(cookie);
+    assert.ok(d.requests.some((q) => q.leadId === 't77-roof-4'), 'caught up on the next dashboard load');
+    assert.equal(d.requests.filter((q) => q.kind === 'match').length, 4);
+  } finally {
+    delete process.env.AUTO_LEADS_CAP_LEADS;
+    await store.set('leads:public', oldPool || { items: [], sources: {} });
+    for (const k of await store.keys('leadcontact:t77-')) await store.del(k);
+  }
 });

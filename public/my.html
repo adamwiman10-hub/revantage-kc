@@ -102,12 +102,12 @@ function quoteRow(q, demo, i = 0) {
   const st = q.status || 'new';
   const where = [q.service, q.address].filter(Boolean);
   return `<tr data-id="${esc(q.id)}"${i >= FEED_SHOWN ? ' data-more-q hidden' : ''}${st === 'new' ? ' class="is-new"' : ''}><td class="who"><strong>${esc(q.name || 'No name given')}</strong><small class="show-sm">${esc([...where, q.source, when(q.at)].filter(Boolean).join(' · '))}</small>${q.message ? `<span class="msg">“${esc(q.message.slice(0, 140))}”</span>` : ''}</td>
-  <td><a class="tel" href="${esc(tel(q.phone))}">${esc(q.phone)}</a>${q.email ? `<br><a class="small" href="mailto:${esc(q.email)}" style="font-size:12px">${esc(q.email)}</a>` : ''}</td>
+  <td>${q.phone ? `<a class="tel" href="${esc(tel(q.phone))}">${esc(q.phone)}</a>` : '<span class="sub" style="margin:0">No phone yet</span>'}${q.email ? `<br><a class="small" href="mailto:${esc(q.email)}" style="font-size:12px">${esc(q.email)}</a>` : ''}</td>
   <td class="hide-sm">${where.length ? `${esc(q.service || 'Quote request')}${q.address ? `<small class="sub" style="display:block;margin:0">${esc(q.address)}</small>` : ''}` : '<span class="sub" style="margin:0">—</span>'}</td>
   <td class="hide-sm"><span class="srcp">${esc(q.source || 'Revantage KC')}</span></td>
   <td class="hide-sm" style="white-space:nowrap">${esc(when(q.at))}</td>
   <td style="white-space:nowrap"><select class="st" data-v="${st}" aria-label="Status for ${esc(q.name || q.phone)}"${demo ? ' disabled' : ''}>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === st ? ' selected' : ''}>${v}</option>`).join('')}</select>${['quoted', 'won'].includes(st) ? `<input class="amt" placeholder="$ amount" value="${esc(q.amount)}" aria-label="Amount"${demo ? ' disabled' : ''}>` : ''}</td>
-  <td><a class="btn ${st === 'new' ? 'b1' : 'b2'}" href="${esc(tel(q.phone))}">Call</a></td></tr>`;
+  <td>${q.phone ? `<a class="btn ${st === 'new' ? 'b1' : 'b2'}" href="${esc(tel(q.phone))}">Call</a>` : q.email ? `<a class="btn b2" href="mailto:${esc(q.email)}">Email</a>` : q.url ? `<a class="btn b2" href="${esc(q.url)}" target="_blank" rel="noopener">Details</a>` : ''}</td></tr>`;
 }
 
 function render(d, demo = false) {
@@ -120,6 +120,7 @@ function render(d, demo = false) {
   const S = d.stats || { total: reqs.length, thisMonth: 0, newCount: reqs.filter((q) => q.status === 'new').length, quoted: 0, won: 0, wonCount: 0 };
   const N = d.notify || { email: true, sms: false, smsTo: '', textingReady: false };
   const fresh = reqs.filter((q) => q.status === 'new');
+  const people = fresh.filter((q) => q.kind !== 'match');
   const now = Date.now();
   const open = d.contracts.filter((c) => !c.deadline || new Date(c.deadline) > now);
   const soon = open.filter((c) => c.deadline && daysLeft(c.deadline) <= 7);
@@ -151,7 +152,8 @@ function render(d, demo = false) {
     <div style="display:flex;gap:8px;flex-wrap:wrap">${p ? `<a class="btn b2" href="${esc(p.url)}" target="_blank" rel="noopener">Open your lead page</a>` : ''}${d.portal ? '<button class="btn b3" type="button" data-billing>Manage Subscription &amp; Billing</button>' : ''}<button class="btn b3" type="button" data-out>Sign out</button></div>
   </div>
   ${d.status === 'past_due' ? `<div class="banner" style="background:linear-gradient(120deg,#7c2d12,#b45309)"><div style="font-size:30px">⚠️</div><div><h2>Your last payment didn't go through</h2><p>Update your card to keep your leads coming.</p></div>${d.portal ? '<button class="btn" type="button" data-billing>Update card</button>' : ''}</div>` : ''}
-  ${fresh.length ? `<div class="banner"><div style="font-size:30px">📞</div><div><h2>${fresh.length} ${fresh.length === 1 ? 'person is' : 'people are'} waiting for your call</h2><p>Call them back fast. Most homeowners hire whoever calls first.</p></div><a class="btn" href="#quotes">See your leads</a></div>`
+  ${people.length ? `<div class="banner"><div style="font-size:30px">📞</div><div><h2>${people.length} ${people.length === 1 ? 'person is' : 'people are'} waiting for your call</h2><p>Call them back fast. Most homeowners hire whoever calls first.</p></div><a class="btn" href="#quotes">See your leads</a></div>`
+    : fresh.length ? `<div class="banner"><div style="font-size:30px">📍</div><div><h2>${fresh.length} new ${fresh.length === 1 ? 'lead fits' : 'leads fit'} your business</h2><p>${d.tradeKnown === false ? 'Kansas City area jobs from city records. Tell us your trade to get leads that fit it.' : 'Matched to your trade and area. Reach out before other contractors do.'}</p></div><a class="btn" href="#quotes">See your leads</a></div>`
     : `<div class="banner"><div style="font-size:30px">📍</div><div><h2>${d.leads.length} builders and contacts to call</h2><p>From Kansas City area public records, with who to call or email. Reach out before anyone else does.</p></div><a class="btn" href="#leads">See who to call</a></div>`}
 
   <div class="kpis">
@@ -182,9 +184,10 @@ function render(d, demo = false) {
 
     <section class="card" id="quotes" style="margin:0 0 18px">
       <div class="card-h"><h2>Your leads</h2><span class="sub" style="margin:0">${reqs.length} total${p ? ` · <span class="pill ${p.live ? 'p-won' : 'p-possible'}">● ${p.live ? 'Page live' : 'Page paused'}</span>` : ''}</span></div>
-      <p class="sub">Every homeowner sent to you${p ? ': quote requests and missed calls from your lead page, and requests from Revantage KC' : ''}. Mark each one as you go${S.quoted || S.won ? `. <strong>Quoted ${esc(fullMoney(S.quoted) || '$0')} · Won ${esc(fullMoney(S.won) || '$0')}</strong>` : ' and add the amount when you quote or win, to see what your leads are worth'}.</p>
+      <p class="sub">Every lead sent to you: ${p ? 'quote requests and missed calls from your lead page, ' : ''}homeowner requests from Revantage KC, and new jobs from city records that fit ${d.tradeKnown === false ? 'the Kansas City area' : 'your trade and area'}, added automatically. Mark each one as you go${S.quoted || S.won ? `. <strong>Quoted ${esc(fullMoney(S.quoted) || '$0')} · Won ${esc(fullMoney(S.won) || '$0')}</strong>` : ' and add the amount when you quote or win, to see what your leads are worth'}.</p>
+      ${d.tradeKnown === false && !demo ? `<p class="nf-note">📝 <a href="welcome.html">Tell us your trade and city</a> and we'll add leads that fit your work.</p>` : ''}
       ${reqs.length ? `<div style="overflow-x:auto"><table class="feed"><thead><tr><th>Name</th><th>Phone</th><th class="hide-sm">Address / service</th><th class="hide-sm">Source</th><th class="hide-sm">Received</th><th>Status</th><th></th></tr></thead><tbody>${reqs.map((q, i) => quoteRow(q, demo, i)).join('')}</tbody></table></div>${reqs.length > FEED_SHOWN ? `<p class="more"><button class="btn b2" type="button" data-more-q-btn>Show all ${reqs.length} leads</button></p>` : ''}`
-        : `<div class="empty">No requests yet. When a homeowner near you asks for ${esc((d.industry || 'your kind of').toLowerCase())} work, it shows up here and in your email with their phone number.${p ? '' : `<br><a class="btn b2" href="${ask('Lead page for my business')}">Get your own lead page for more</a>`}</div>`}
+        : `<div class="empty">No leads yet. New jobs that fit you are added every morning. When a homeowner near you asks for ${esc((d.industry || 'your kind of').toLowerCase())} work, it shows up here and in your email with their phone number.${p ? '' : `<br><a class="btn b2" href="${ask('Lead page for my business')}">Get your own lead page for more</a>`}</div>`}
     </section>
     <section class="card" style="margin:0 0 18px">
       <div class="card-h"><h2>Coming up</h2></div>

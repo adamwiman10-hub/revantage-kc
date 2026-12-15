@@ -32,27 +32,37 @@ export function pickCustomers(customers, quote, recent = new Map()) {
     .map((x) => x.c);
 }
 
-export async function routeQuote(sub, { tradeLabel = '', send = sendGmail, canSend = canSendGmail, site = (process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, ''), fetchFn } = {}) {
-  const store = db();
+export async function routeQuote(sub, opts = {}) {
   const monthAgo = Date.now() - 30 * 86400e3;
   const recent = new Map();
   for (const q of await getAll('quotelead:')) if (new Date(q.at).getTime() >= monthAgo) recent.set(q.to, (recent.get(q.to) || 0) + 1);
   const picked = pickCustomers(await getAll('cust:'), sub, recent);
   const sent = [];
-  for (const c of picked) {
-    const mail = buildQuoteLead({ customer: c, quote: sub, tradeLabel });
-    let email = { ok: false, error: 'Email sending is not set up' };
-    if (!notifyPrefs(c).email) email = { ok: false, skipped: true, error: 'Email alerts turned off in their dashboard' };
-    else if (canSend()) {
-      try { await send({ to: c.email, subject: mail.subject, html: mail.html, text: mail.text, ...(validEmail(sub.fields?.email || '') ? { replyTo: sub.fields.email } : {}) }); email = { ok: true }; }
-      catch (e) { email = { ok: false, error: String(e.message || e).slice(0, 200) }; }
-    }
-    const at = new Date().toISOString();
-    const text = notifyPrefs(c).sms ? await textContractor(c, c.clientSlug ? await getClient(c.clientSlug) : null, { event: 'lead', fields: { ...sub.fields, service: sub.fields?.service || tradeLabel } }, { dashboard: `${site}/portal`, fetchFn }) : { ok: false, skipped: true };
-    await store.set(`quotelead:${c.email}:${sub.id}`, { id: sub.id, to: c.email, at, fields: sub.fields, trade: tradeLabel, status: 'new', email, text });
-    await upsertCustomer(c.email, { event: `Homeowner quote request sent: ${tradeLabel || 'job'} in ${sub.fields?.address || ''}` });
-    sent.push({ email: c.email, name: c.profile?.business_name || c.email, ok: email.ok });
-  }
-  if (sent.length) await store.set(`leadmark:${sub.id}`, { id: sub.id, sentTo: sent.map((s) => s.name).join(', '), note: 'Sent automatically to matching customers', at: new Date().toISOString() });
+  for (const c of picked) sent.push(await deliverQuote(c, sub, opts));
+  if (sent.length) await markSent(sub.id, sent, 'Sent automatically to matching customers');
   return sent;
+}
+
+// One homeowner request to one customer: email and/or text (their choice) and
+// a row in their dashboard's lead list.
+export async function deliverQuote(c, sub, { tradeLabel = '', send = sendGmail, canSend = canSendGmail, site = (process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, ''), fetchFn } = {}) {
+  const mail = buildQuoteLead({ customer: c, quote: sub, tradeLabel });
+  let email = { ok: false, error: 'Email sending is not set up' };
+  if (!notifyPrefs(c).email) email = { ok: false, skipped: true, error: 'Email alerts turned off in their dashboard' };
+  else if (canSend()) {
+    try { await send({ to: c.email, subject: mail.subject, html: mail.html, text: mail.text, ...(validEmail(sub.fields?.email || '') ? { replyTo: sub.fields.email } : {}) }); email = { ok: true }; }
+    catch (e) { email = { ok: false, error: String(e.message || e).slice(0, 200) }; }
+  }
+  const at = new Date().toISOString();
+  const text = notifyPrefs(c).sms ? await textContractor(c, c.clientSlug ? await getClient(c.clientSlug) : null, { event: 'lead', fields: { ...sub.fields, service: sub.fields?.service || tradeLabel } }, { dashboard: `${site}/portal`, fetchFn }) : { ok: false, skipped: true };
+  await db().set(`quotelead:${c.email}:${sub.id}`, { id: sub.id, to: c.email, at, fields: sub.fields, trade: tradeLabel, status: 'new', email, text });
+  await upsertCustomer(c.email, { event: `Homeowner quote request sent: ${tradeLabel || 'job'} in ${sub.fields?.address || ''}` });
+  return { email: c.email, name: c.profile?.business_name || c.email, ok: email.ok };
+}
+
+// Admin's Leads page shows who each request went to.
+export async function markSent(id, sent, note) {
+  const prev = await db().get(`leadmark:${id}`);
+  const sentTo = [...new Set([...String(prev?.sentTo || '').split(', ').filter(Boolean), ...sent.map((s) => s.name)])].join(', ');
+  await db().set(`leadmark:${id}`, { id, sentTo, note, at: new Date().toISOString() });
 }

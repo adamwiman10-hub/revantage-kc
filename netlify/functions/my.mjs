@@ -14,6 +14,7 @@ import { normPhone } from '../lib/clients.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { stripeOn, stripeApi, priceFor, planOfSession } from '../lib/stripe.mjs';
 import { provisionCustomer } from '../lib/provision.mjs';
+import { syncCustomer, assignedFor, tradeKnown, ASSIGNED_ID } from '../lib/assign.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
 import { getClient, statsFor, leadsFor as pageLeads } from '../lib/clients.mjs';
@@ -149,7 +150,12 @@ export default async (req) => {
     const ownerOn = skipOn() && !(await getCfg()).off?.skiptrace;
     const ownerable = (l) => ownerOn && !l.contact?.phone && !companyOf(l) && !!parseAddress(l.address) && !contactBook.byOwner.has(addrKey(l.address));
     // Leads with a phone or email are shown; with strict rules on, so are leads whose owner can still be looked up.
-    const items = attachContacts((await store.get('leads:public'))?.items || [], contactBook).filter((l) => leadPublishable(l) || ownerable(l));
+    const pub = (await store.get('leads:public')) || {};
+    const pool = attachContacts(pub.items || [], contactBook);
+    const items = pool.filter((l) => leadPublishable(l) || ownerable(l));
+    // Their lead list is kept up to date: a first batch on the first visit after checkout (usually the
+    // webhook did it already), then new leads that fit them as they come in.
+    if (!as) await syncCustomer(email, { pool: { items: pool, fetchedAt: pub.fetchedAt || '' } }).catch((e) => console.error('assign', e.message));
     const ownerUsed = (await store.get(`ownerclicks:${email}:${statMonth()}`))?.n || 0;
     const states = new Map((await getAll(`leadstate:${email}:`)).map((x) => [x.id, x]));
     const mine = leadsFor(c.profile, items).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
@@ -172,7 +178,16 @@ export default async (req) => {
     }
     // Homeowners who asked Revantage KC for quotes and were sent to this customer.
     const homeowners = (await getAll(`quotelead:${email}:`)).map((q) => ({ id: q.id, at: q.at, name: q.fields?.name, phone: q.fields?.phone, email: q.fields?.email, service: q.trade || q.fields?.trade, address: q.fields?.address, message: q.fields?.details, source: 'Revantage KC', status: q.status || 'new', amount: q.amount || '' }));
-    const routed = [...(page?.requests || []), ...homeowners].sort((a, b) => b.at.localeCompare(a.at));
+    // Leads we matched to them automatically (assign.mjs). Phone and email are the latest we have.
+    const poolById = new Map(pool.map((l) => [l.id, l]));
+    const matched = (await assignedFor(email)).items.map((a) => {
+      const l = poolById.get(a.leadId) || a.lead || {};
+      const ct = l.contact || a.lead?.contact || {};
+      const st = states.get(a.leadId) || {};
+      return { id: a.id, leadId: a.leadId, kind: 'match', at: a.at, name: ct.company || ct.name || companyOf(l)?.name || l.title || l.type || 'Lead', phone: ct.phone || '', email: ct.email || '',
+        service: l.type || '', address: l.address || '', url: l.url || '', source: l.source || 'Revantage KC', status: st.status || (st.contacted ? 'called' : 'new'), amount: st.amount || '' };
+    });
+    const routed = [...(page?.requests || []), ...homeowners, ...matched].sort((a, b) => b.at.localeCompare(a.at));
     const requests = routed.slice(0, 300);
     if (page) page.requests = page.requests.slice(0, 50);
     // Top cards: every lead sent to them, this calendar month (Kansas City time), and the ones not called yet.
@@ -196,7 +211,7 @@ export default async (req) => {
       homeowners: (await getAll(`quotelead:${email}:`)).filter((q) => new Date(q.at).getTime() >= monthAgo).length,
     };
     return json({
-      contact, month, page, requests, stats, notify, planKey: c.plan,
+      contact, month, page, requests, stats, notify, planKey: c.plan, tradeKnown: tradeKnown(c.profile || {}),
       email, business: c.profile?.business_name || '', name: c.profile?.contact_name || '',
       plan: PLANS[c.plan]?.label || null, status: c.status, paid: paid(c),
       industry: INDUSTRY_LABELS[c.profile?.industry] || '',
@@ -277,6 +292,19 @@ export default async (req) => {
     let k = ok && c.clientSlug ? `clientlead:${c.clientSlug}:${id}` : '';
     let lead = k ? await store.get(k) : null;
     if (!lead && ok) { k = `quotelead:${email}:${id}`; lead = await store.get(k); }
+    const am = !lead && id.match(ASSIGNED_ID);
+    if (am) {
+      const a = ((await store.get(`assigned:${email}:${am[1]}-${am[2]}`))?.items || []).find((x) => x.id === id);
+      if (!a) return json({ error: 'That lead was not found.' }, 404);
+      const status = ['new', 'called', 'quoted', 'won', 'lost'].includes(b.status) ? b.status : 'new';
+      const sk = `leadstate:${email}:${a.leadId}`;
+      const cur = (await store.get(sk)) || { id: a.leadId };
+      const amount = String(b.amount ?? cur.amount ?? '').replace(/[^\d.,$]/g, '').slice(0, 20);
+      const at = new Date().toISOString();
+      await store.set(sk, { ...cur, status, amount, statusAt: at, contacted: status !== 'new', contactedAt: status !== 'new' ? cur.contactedAt || at : null, at });
+      if (status === 'won' && cur.status !== 'won') await store.set(`win:${email}:${at}`, { at, email, business: c.profile?.business_name || '', title: `${a.lead?.type || 'Job'} at ${a.lead?.address || 'a matched lead'} (matched by Revantage KC)`, kind: 'private', amount, quote: '', share: false });
+      return json({ ok: true, status, amount });
+    }
     if (!lead) return json({ error: 'That request was not found.' }, 404);
     lead.fields ||= {};
     const status = ['new', 'called', 'quoted', 'won', 'lost'].includes(b.status) ? b.status : 'new';
