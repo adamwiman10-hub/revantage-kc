@@ -76,7 +76,12 @@ async function badges() {
 }
 
 async function start() {
-  try { await api('me'); } catch { return; }
+  try { await api('me'); }
+  catch (err) {
+    // Never leave a blank page: show the sign-in box with the reason.
+    if (err.message !== 'Signed out') { showLogin(); $('#login-err').textContent = `Admin could not load: ${err.message}. Wait a minute, then reload or sign in again.`; }
+    return;
+  }
   $('#login').hidden = true; $('#app').hidden = false;
   route();
 }
