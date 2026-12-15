@@ -1515,3 +1515,212 @@ test('street-address leads: Google Places finds a business listed at the exact a
     assert.deepEqual((await job.addressesToCheck('daily', later)).map((l) => l.id), ['p1']);
   } finally { globalThis.fetch = realFetch; for (const k of await s.keys('cust:')) await s.del(k); }
 });
+
+test('a failed Google search (bad key) keeps a saved number; fake planner numbers are hidden', async () => {
+  const en = await import('../netlify/lib/enrich.mjs');
+  const { reachFor, plannerPhone } = await import('../netlify/lib/reach.mjs');
+  const s = db();
+  await s.set(`contact:${en.companyKey('Keepme Homes LLC')}`, { key: en.companyKey('Keepme Homes LLC'), name: 'Keepme Homes LLC', phone: '(816) 204-7777', phoneSrc: 'google', placeId: 'pl-k', googleAt: new Date().toISOString(), status: 'found', tries: 1 });
+  process.env.GOOGLE_PLACES_API_KEY = 'bad-key';
+  const bad = async () => new Response(JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.' } }), { status: 400 });
+  const r = await en.enrichCompany({ name: 'Keepme Homes LLC', area: 'Olathe, KS' }, { stats: {}, fetchFn: bad, force: true });
+  assert.equal(r.phone, '(816) 204-7777', 'the saved number survives a Google error'); assert.equal(r.status, 'found'); assert.ok(r.googleFailedAt);
+  // Google answers and the listing has no phone any more: then it is removed.
+  const none = async () => Response.json({ places: [{ id: 'pl-k', displayName: { text: 'Keepme Homes' } }] });
+  const r2 = await en.enrichCompany({ name: 'Keepme Homes LLC', area: 'Olathe, KS' }, { stats: {}, fetchFn: none, force: true });
+  assert.equal(r2.phone, '');
+  assert.equal(plannerPhone('999-9999'), ''); assert.equal(plannerPhone('000-0000'), '');
+  assert.equal(plannerPhone('971-9060'), '(913) 971-9060'); assert.equal(plannerPhone('913-971-9060'), '(913) 971-9060');
+  const lead = (phone) => ({ id: 'pp', title: 'New subdivision: Test Plat', source: 'Olathe development plans', ref: 'FP26-1', address: '1 A St, Olathe, KS', planner: { name: 'Pat Planner', email: 'pat@olatheks.org', phone, office: 'Olathe Planning' } });
+  assert.ok(!reachFor(lead('999-9999')).buttons.some((b) => /^Call/.test(b.label)), 'no Call button for 999-9999');
+  assert.equal(reachFor(lead('971-9060')).buttons.find((b) => /^Call/.test(b.label)).url, 'tel:+19139719060');
+});
+
+test('property owner lookup: street-address leads only, DNC and litigator numbers hidden, daily cap, opt-out', async () => {
+  const st = await import('../netlify/lib/skiptrace.mjs');
+  const en = await import('../netlify/lib/enrich.mjs');
+  const job = await import('../netlify/lib/enrichjob.mjs');
+  assert.deepEqual(st.parseAddress('1013 Camelback Trl, Raymore, MO'), { street: '1013 Camelback Trl', city: 'Raymore', state: 'MO', zip: '' });
+  assert.deepEqual(st.parseAddress('16704 Garnett St, Overland Park, KS 66221'), { street: '16704 Garnett St', city: 'Overland Park', state: 'KS', zip: '66221' });
+  assert.equal(st.parseAddress('Corner Plaza, Olathe, KS'), null, 'needs a house number');
+  // BatchData-style answer
+  const answer = { status: { code: 200 }, results: { persons: [{ name: { first: 'Jordan', last: 'Smith', full: 'Jordan Smith' },
+    phoneNumbers: [{ number: '8162041111', type: 'Mobile', dnc: true, tcpa: false, score: 90 }, { number: '8162042222', type: 'Land Line', dnc: false, tcpa: false, score: 60 }, { number: '8162043333', type: 'Mobile', dnc: false, tcpa: true, score: 99 }] }] } };
+  const people = st.parsePersons(answer);
+  assert.equal(people[0].name, 'Jordan Smith'); assert.equal(people[0].phones.length, 3);
+  const best = st.bestPhone({ people });
+  assert.equal(best.pick.number, '(816) 204-2222', 'DNC and litigator numbers are skipped'); assert.equal(best.hidden, 2);
+
+  const s = db();
+  for (const k of [...await s.keys('cust:'), ...await s.keys('owner:'), ...await s.keys('enrich:skipday:')]) await s.del(k);
+  const today = new Date().toISOString().slice(0, 10);
+  await s.set('cust:roof@x.com', { email: 'roof@x.com', plan: 'professional', status: 'active', profile: { industry: 'construction', city: 'Raymore', state: 'MO' } });
+  const items = [
+    { id: 'h1', type: 'New home being built', title: 'New home being built', address: '1013 Camelback Trl, Raymore, MO', trades: ['construction'], date: today },
+    { id: 'h2', type: 'New home being built', title: 'New home being built', address: '1330 Sendera Trl, Raymore, MO', trades: ['construction'], date: today },
+    { id: 'b1', type: 'New home being built', title: 'New home being built: Clayton Properties Group Inc', detail: 'builder Clayton Properties Group Inc', address: '1 A St, Raymore, MO', trades: ['construction'], date: today },
+  ];
+  await s.set('leads:public', { items });
+  const due = await job.ownersToCheck();
+  assert.deepEqual(due.map((l) => l.id).sort(), ['h1', 'h2'], 'only street-address leads with no company');
+
+  const realFetch = globalThis.fetch; const calls = [];
+  globalThis.fetch = async (u, o = {}) => { calls.push({ url: String(u), body: o.body, auth: o.headers?.authorization }); return String(u).includes('batchdata') ? Response.json(answer) : new Response('{}', { status: 404 }); };
+  process.env.SKIPTRACE_API_KEY = 'bd_test'; process.env.SKIPTRACE_DAILY_MAX = '1';
+  try {
+    const r = await job.runEnrichment('owners');
+    const bd = calls.filter((c) => c.url.includes('batchdata'));
+    assert.equal(bd.length, 1, 'daily cap of 1');
+    assert.equal(bd[0].auth, 'Bearer bd_test');
+    const sent = JSON.parse(bd[0].body).requests[0].propertyAddress;
+    assert.ok(['1013 Camelback Trl', '1330 Sendera Trl'].includes(sent.street)); assert.deepEqual({ ...sent, street: '' }, { street: '', city: 'Raymore', state: 'MO', zip: '' });
+    assert.equal(r.found, 1);
+    const shown = en.attachContacts(items, await en.loadContacts());
+    const h = shown.find((l) => l.contact?.residential);
+    assert.equal(h.contact.name, 'Jordan Smith'); assert.equal(h.contact.phone, '(816) 204-2222'); assert.equal(h.contact.title, 'Property owner');
+    await job.runEnrichment('owners');
+    assert.equal(calls.filter((c) => c.url.includes('batchdata')).length, 1, 'cap holds for the day');
+    // Opt-out by phone: removed from the lead and never shown again.
+    const admin = (await import('../netlify/functions/admin.mjs')).default;
+    const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ password: 'correct horse' }) }));
+    const ck = login.headers.get('set-cookie').split(';')[0];
+    const rm = await admin(new Request('https://x.test/api/admin/enrichment/owner-remove', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1', cookie: ck }, body: JSON.stringify({ phone: '816-204-2222' }) }));
+    assert.equal((await rm.json()).removed, 1);
+    assert.equal(en.attachContacts(items, await en.loadContacts()).some((l) => l.contact?.residential), false);
+  } finally { globalThis.fetch = realFetch; delete process.env.SKIPTRACE_API_KEY; delete process.env.SKIPTRACE_DAILY_MAX; }
+});
+
+test('settings in Admin change limits without a deploy; customers click "Get owner\'s phone" (paid per click, monthly limit)', async () => {
+  const s = db();
+  for (const k of [...await s.keys('cust:'), ...await s.keys('owner:'), ...await s.keys('ownerclicks:'), ...await s.keys('addrbiz:'), ...await s.keys('enrich:stats:'), ...await s.keys('settings:'), ...await s.keys('mycode:')]) await s.del(k);
+  const ok = await call('login', { method: 'POST', body: { password: 'correct horse' } });
+  const ac = ok.headers.get('set-cookie').split(';')[0];
+  // settings: saved values win over Netlify's; empty goes back
+  let r = await call('settings', { method: 'POST', cookie: ac, body: { OWNER_LOOKUPS_PER_CUSTOMER: '1', ENRICH_MONTHLY_BUDGET: '50' } });
+  assert.equal(r.status, 200);
+  const view = (await r.json()).settings;
+  assert.equal(view.find((x) => x.key === 'OWNER_LOOKUPS_PER_CUSTOMER').value, 1);
+  assert.equal((await import('../netlify/lib/enrich.mjs')).budget(), 50);
+  assert.equal((await call('settings', { method: 'POST', cookie: ac, body: { ENRICH_MONTHLY_BUDGET: 'lots' } })).status, 400);
+  assert.equal((await call('settings', { cookie: 'rkc_admin=nope' })).status, 401);
+
+  const today = new Date().toISOString().slice(0, 10);
+  await s.set('cust:click@x.com', { email: 'click@x.com', plan: 'professional', status: 'active', profile: { industry: 'construction', city: 'Raymore', state: 'MO' } });
+  await s.set('leads:public', { items: [
+    { id: 'o1', type: 'New home being built', title: 'New home being built', address: '1013 Camelback Trl, Raymore, MO', trades: ['construction'], date: today },
+    { id: 'o2', type: 'New home being built', title: 'New home being built', address: '1330 Sendera Trl, Raymore, MO', trades: ['construction'], date: today }] });
+  const { codeHash } = await import('../netlify/functions/my.mjs');
+  await s.set('mycode:click@x.com', { h: codeHash('click@x.com', '111222'), exp: Date.now() + 60e3, tries: 0 });
+  const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://x.test/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+  const cookie = (await req('/code', { method: 'POST', body: { email: 'click@x.com', code: '111222' } })).headers.get('set-cookie').split(';')[0];
+
+  // off until the key is set
+  let d = await (await req('', { cookie })).json();
+  assert.equal(d.owner, null); assert.equal((await req('/owner', { method: 'POST', cookie, body: { id: 'o1' } })).status, 503);
+
+  process.env.SKIPTRACE_API_KEY = 'bd_test';
+  const realFetch = globalThis.fetch; let calls = 0;
+  globalThis.fetch = async (u) => { calls++; assert.match(String(u), /batchdata/); return Response.json({ results: { persons: [{ name: { full: 'Jordan Smith' }, phoneNumbers: [{ number: '8162043434', type: 'Mobile', dnc: false, tcpa: false }] }] } }); };
+  try {
+    d = await (await req('', { cookie })).json();
+    assert.deepEqual(d.owner, { left: 1, perMonth: 1 });
+    assert.equal(d.leads.filter((l) => l.canOwner).length, 2);
+    r = await req('/owner', { method: 'POST', cookie, body: { id: 'o1' } });
+    const b = await r.json();
+    assert.equal(r.status, 200); assert.equal(b.found, true); assert.equal(b.left, 0);
+    assert.equal(b.lead.contact.phone, '(816) 204-3434'); assert.equal(b.lead.contact.residential, true); assert.equal(b.lead.canOwner, false);
+    // monthly limit reached; looking up the same address again is free
+    assert.equal((await req('/owner', { method: 'POST', cookie, body: { id: 'o2' } })).status, 429);
+    assert.equal((await req('/owner', { method: 'POST', cookie, body: { id: 'o1' } })).status, 200);
+    assert.equal(calls, 1, 'one paid lookup');
+    const st = await s.get(`enrich:stats:${new Date().toISOString().slice(0, 7)}`);
+    assert.equal(st.skiptrace.calls, 1);
+    // the dashboard now shows the owner's number on that lead
+    d = await (await req('', { cookie })).json();
+    assert.equal(d.leads.find((l) => l.id === 'o1').contact.phone, '(816) 204-3434');
+  } finally {
+    globalThis.fetch = realFetch; delete process.env.SKIPTRACE_API_KEY;
+    await call('settings', { method: 'POST', cookie: ac, body: { OWNER_LOOKUPS_PER_CUSTOMER: '', ENRICH_MONTHLY_BUDGET: '' } });
+    assert.equal((await import('../netlify/lib/enrich.mjs')).budget(), 10, 'back to the default');
+  }
+});
+
+test('payment link checkout signs in at /portal; command center counts every lead; alerts by email and/or text', async () => {
+  const realFetch = globalThis.fetch; const calls = [];
+  const SID = 'cs_test_linkpaidabcdefghij';
+  const SESSION = { id: SID, object: 'checkout.session', mode: 'subscription', status: 'complete', created: Math.floor(Date.now() / 1000) - 30,
+    customer: 'cus_link', subscription: 'sub_link', amount_total: 9900, metadata: {}, payment_link: 'plink_pro', custom_fields: [],
+    customer_details: { email: 'Link@Example.com', name: 'Robin Diaz', phone: '+18162040150' } };
+  globalThis.fetch = async (u, o = {}) => {
+    const url = String(u); calls.push({ url, method: o.method || 'GET', body: o.body ? String(o.body) : '' });
+    if (url.includes('/payment_links/plink_pro/line_items')) return Response.json({ data: [{ price: { id: 'price_pro_from_link' } }] });
+    if (url.includes('/payment_links/plink_pro')) return Response.json({ id: 'plink_pro', metadata: { plan: 'professional' } });
+    if (url.includes('/payment_links')) return Response.json({ data: [{ id: 'plink_other', url: 'https://buy.stripe.com/test_other', metadata: { plan: 'starter' } }, { id: 'plink_pro', url: 'https://buy.stripe.com/test_pro', metadata: { plan: 'professional' } }] });
+    if (url.includes(`/checkout/sessions/${SID}`)) return Response.json(SESSION);
+    if (url.includes('/checkout/sessions')) return Response.json({ id: 'cs_new2', url: 'https://checkout.stripe.com/c/pay/cs_new2' });
+    if (url.includes('api.twilio.com')) return Response.json({ sid: 'SM_alert_1' });
+    return new Response('{}', { status: 404 });
+  };
+  process.env.STRIPE_SECRET_KEY = 'sk_test_x'; process.env.STRIPE_LINK_PROFESSIONAL = 'https://buy.stripe.com/test_pro';
+  delete process.env.STRIPE_PRICE_PROFESSIONAL;
+  try {
+    // Only the secret key is needed: the price comes from the plan's payment link.
+    const cfg = await (await (await import('../netlify/functions/config.mjs')).default()).json();
+    assert.equal(cfg.checkout.professional, true); assert.equal(cfg.checkout.enterprise, false);
+    const co = (await import('../netlify/functions/checkout.mjs')).default;
+    const r = await co(new Request('https://revantagekc.netlify.app/api/checkout?plan=professional'));
+    assert.equal(r.headers.get('location'), 'https://checkout.stripe.com/c/pay/cs_new2');
+    assert.match(decodeURIComponent(calls.at(-1).body), /line_items\[0\]\[price\]=price_pro_from_link/);
+    assert.match(decodeURIComponent(calls.at(-1).body), /success_url=https:\/\/revantagekc.netlify.app\/portal\?session_id=\{CHECKOUT_SESSION_ID\}/);
+
+    // Back from a payment link: signed in, account and lead page made, no webhook needed.
+    const req = (p, { method = 'GET', body, cookie } = {}) => my(new Request('https://revantagekc.netlify.app/api/my' + p, { method, headers: { 'content-type': 'application/json', 'x-rkc': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }));
+    const back = await req(`/checkout?session_id=${SID}`);
+    assert.equal(back.status, 303); assert.equal(back.headers.get('location'), '/portal?welcome=1');
+    const cookie = back.headers.get('set-cookie').split(';')[0];
+    const cust = await db().get('cust:link@example.com');
+    assert.equal(cust.plan, 'professional'); assert.equal(cust.status, 'active'); assert.ok(cust.clientSlug, 'lead page made');
+    assert.equal((await req(`/checkout?session_id=${SID}`)).headers.get('location'), '/portal?paid=1', 'the session signs in once');
+
+    // Alerts: email off, texts on.
+    assert.equal((await req('/notify', { method: 'POST', cookie, body: { email: true, sms: true, smsTo: '12' } })).status, 400);
+    process.env.TWILIO_ACCOUNT_SID = 'AC_test'; process.env.TWILIO_AUTH_TOKEN = 'tok'; process.env.TWILIO_NOTIFY_FROM = '+18162049999';
+    const n = await (await req('/notify', { method: 'POST', cookie, body: { email: false, sms: true, smsTo: '816-204-7000' } })).json();
+    assert.deepEqual(n.notify, { email: false, sms: true, smsTo: '(816) 204-7000' });
+
+    // Three leads arrive: a quote request on their page, a missed call, and one sent by Revantage KC.
+    const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+    const lr = await leadFn(new Request('https://revantagekc.netlify.app/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: cust.clientSlug, name: 'Sam Ortiz', phone: '816-204-3131', service: 'Driveway', address: '12 Elm St, Olathe, KS', tcpa_consent: true }) }));
+    const lj = await lr.json();
+    assert.equal(lj.client_email.ok, false);
+    const saved = await db().get(`clientlead:${cust.clientSlug}:${lj.lead_id}`);
+    assert.equal(saved.clientEmail.skipped, true, 'email alert turned off');
+    assert.equal(saved.clientText.ok, true, 'texted the contractor');
+    const sms = calls.find((x) => x.url.includes('api.twilio.com'));
+    assert.match(decodeURIComponent(sms.body.replace(/\+/g, ' ')), /To=\+18162047000/); assert.match(decodeURIComponent(sms.body.replace(/\+/g, ' ')), /New lead: Sam Ortiz, \(816\) 204-3131, Driveway/);
+    const { logMissedCall, getClient } = await import('../netlify/lib/clients.mjs');
+    await logMissedCall(await getClient(cust.clientSlug), { from: '+18162045151', city: 'Lenexa', state: 'KS' });
+    await db().set(`quotelead:link@example.com:q1`, { id: 'q1', to: 'link@example.com', at: new Date().toISOString(), fields: { name: 'Lee Park', phone: '(913) 204-7777', address: 'Overland Park' }, trade: 'Concrete', status: 'new' });
+
+    let d = await (await req('', { cookie })).json();
+    assert.deepEqual({ total: d.stats.total, thisMonth: d.stats.thisMonth, newCount: d.stats.newCount }, { total: 3, thisMonth: 3, newCount: 3 });
+    assert.ok(d.requests.some((q) => q.source === 'Missed call' && q.phone === '(816) 204-5151' && q.address === 'Lenexa, KS'));
+    assert.ok(d.requests.some((q) => q.source === 'Revantage KC' && q.name === 'Lee Park'));
+    assert.equal(d.notify.textingReady, true); assert.equal(d.notify.email, false); assert.equal(d.page.url.endsWith(`/c/${cust.clientSlug}/`), true);
+    assert.equal(d.plan, 'Professional');
+    // Track ROI: quoted with an amount.
+    assert.equal((await req('/quote-status', { method: 'POST', cookie, body: { id: lj.lead_id, status: 'quoted', amount: '$4,800' } })).status, 200);
+    d = await (await req('', { cookie })).json();
+    assert.equal(d.stats.newCount, 2); assert.equal(d.stats.quoted, 4800);
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const k of ['STRIPE_SECRET_KEY', 'STRIPE_LINK_PROFESSIONAL', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_NOTIFY_FROM']) delete process.env[k];
+  }
+});
+
+test('old thank-you page forwards a checkout session to /portal; /portal?session_id signs in on the server', async () => {
+  const w = await fs.readFile(new URL('../public/welcome.html', import.meta.url), 'utf8');
+  assert.match(w, /location\.replace\('\/portal\?session_id='/);
+  const toml = await fs.readFile(new URL('../netlify.toml', import.meta.url), 'utf8');
+  assert.match(toml, /from = "\/portal"\s+to = "\/api\/my\/checkout\?session_id=:sid"\s+query = \{ session_id = ":sid" \}/);
+});

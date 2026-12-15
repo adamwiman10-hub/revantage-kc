@@ -11,12 +11,14 @@
 //      added through CONTACT_API_n_* environment variables)
 //   6. the admin research queue (a person checks it by hand)
 //
-// Leads with no company name: Google Places Text Search for the exact street
-// address. If Google lists an operating business with a phone at that same
-// address, its name and phone are shown on the lead. Plain homes have no
-// business listing, so they get nothing (addrbiz:{addressKey}).
+// Leads with no company name (street address only):
+//   1. Google Places Text Search for the exact address. If Google lists an
+//      operating business with a phone at that same address, it is shown.
+//   2. Otherwise the property owner, from the owner lookup in skiptrace.mjs
+//      (BatchData), when SKIPTRACE_API_KEY is set. Do Not Call and litigator
+//      numbers are hidden; contractors are told to call only, never text.
 //
-// Rules: businesses only. Private homeowners are never looked up. Nothing is
+// Rules: nothing is
 // ever made up: every phone and email saved here was read from a document, a
 // company website, a business listing, a licensed API or typed in by the admin.
 //
@@ -27,6 +29,7 @@
 //   enrich:cfg             providers the admin switched off
 import { db, getAll } from './core.mjs';
 import { companyOf } from './reach.mjs';
+import { applySettings } from './settings.mjs';
 
 const UA = 'RevantageKC/1.0 (business contact finder; +https://revantagekc.netlify.app)';
 const env = (k) => process.env[k] || '';
@@ -67,6 +70,10 @@ export function providers() {
       terms: 'Only switch on after Hunter confirms in writing that you may show its data to your paying customers. Then set HUNTER_TERMS_OK=yes.',
       signup: 'https://hunter.io/users/sign_up' },
   ];
+  list.push({ id: 'skiptrace', name: `Property owner lookup (${skipProvider() === 'batchdata' ? 'BatchData' : skipProvider()}), for street addresses with no company`, kind: 'residential', cost: skipCost(), free: 0,
+    needs: 'SKIPTRACE_API_KEY', configured: skipOn(),
+    terms: `Homeowner numbers: Do Not Call and TCPA-litigator numbers are hidden${showDnc() ? ' (turned off by SKIPTRACE_SHOW_DNC)' : ''}. Calls only, no texts or autodialers. At most ${skipDailyMax()} lookups a day.`,
+    signup: 'https://batchdata.io' });
   for (let n = 1; n <= 5; n++) {
     const url = env(`CONTACT_API_${n}_URL`);
     if (!url) continue;
@@ -98,6 +105,8 @@ export function costOf(stats) {
   }
   return { by, total: Math.round(total * 100) / 100 };
 }
+import { skipOn, skipProvider, skipCost, skipDailyMax, showDnc, addrKey, parseAddress, bestPhone } from './skiptrace.mjs';
+export { addrKey, parseAddress };
 export const budget = () => Number(env('ENRICH_MONTHLY_BUDGET')) || 10;
 
 /* ---------- 3. Google Places ---------- */
@@ -125,19 +134,6 @@ export async function googleDetails(placeId, { key = env('GOOGLE_PLACES_API_KEY'
 }
 
 /* ---------- 3b. a business at a street address (leads with no company name) ---------- */
-// Splits "1013 Camelback Trl, Raymore, MO 64083" into parts. Needs a house number.
-export function parseAddress(a) {
-  const parts = String(a || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (parts.length < 2 || !/^\d+[a-z]?\s+\S/i.test(parts[0])) return null;
-  const last = parts[parts.length - 1];
-  const m = last.match(/^([A-Za-z]{2})(?:\s+(\d{5}))?(?:-\d{4})?$/);
-  const state = m ? m[1].toUpperCase() : '';
-  const zip = m?.[2] || (String(a).match(/\b(\d{5})\b(?!.*\d{5})/) || [])[1] || '';
-  const city = m ? parts[parts.length - 2] : parts[1];
-  if (!state || !city || parts[0] === city) return null;
-  return { street: parts[0].replace(/\s+/g, ' '), city, state, zip };
-}
-export const addrKey = (a) => { const p = typeof a === 'string' ? parseAddress(a) : a; return p ? `${p.street} ${p.city} ${p.state}`.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 120) : ''; };
 const DIR = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'north', 'south', 'east', 'west']);
 const streetId = (street) => { const w = String(street || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean); const num = w.shift() || ''; return { num, word: w.find((x) => !DIR.has(x)) || '' }; };
 // Google answers an address search with the address itself (a "premise"). Only real businesses count.
@@ -348,7 +344,7 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
   if (rec.adminAt) return rec;
 
   let site = rec.website || co.website || '';
-  let g = null;
+  let g = null; let googleAnswered = false;
   const scrape = async () => {
     if (!site || tried.has('website') || !on('website')) return;
     tried.add('website');
@@ -374,6 +370,7 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
       if (g?.phone) phones.push({ v: g.phone, src: 'google' });
       if (g?.website && !site) site = g.website;
       if (g) rec.googleAt = nowIso();
+      googleAnswered = true;
     } catch (e) { bump(stats, 'google', 'fail', e.message); }
   }
   // 4. official website found through the listing
@@ -409,13 +406,14 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
     rec.phone = best[0];
     rec.phoneSrc = srcs.includes('docs') ? 'docs' : srcs.includes('website') ? 'website' : srcs[0];
     rec.verified = srcs.length > 1 ? 'Verified by 2 sources' : { docs: 'From the project documents', website: "From the company's website", google: 'From their Google business listing', hunter: 'From Hunter.io' }[srcs[0]] || `From ${providers().find((p) => p.id === srcs[0])?.name || srcs[0]}`;
-  } else if (rec.phoneSrc === 'google' && tried.has('google')) { rec.phone = ''; rec.phoneSrc = ''; }
+  } else if (rec.phoneSrc === 'google' && googleAnswered) { rec.phone = ''; rec.phoneSrc = ''; } // Google says the listing has no phone now; an error (bad key, outage) keeps the saved number
   if (em && (!rec.email || rec.emailSrc !== 'admin')) { rec.email = em.email; rec.emailSrc = em.src; rec.person = em.person || rec.person || ''; rec.title = em.title || rec.title || ''; }
   if (site && /^https?:\/\//i.test(site)) rec.website = site;
   rec.tries = (rec.tries || 0) + 1;
   rec.lastTry = nowIso();
   rec.sourcesTried = [...tried];
   rec.status = rec.phone || rec.email ? 'found' : 'missing';
+  if (tried.has('google') && !googleAnswered) rec.googleFailedAt = nowIso();
   if (rec.status === 'found' && (best || em)) rec.verifiedAt = nowIso();
   if (!rec.verified && rec.email) rec.verified = { website: "From the company's website", hunter: 'From Hunter.io', docs: 'From the project documents' }[rec.emailSrc] || 'Found by a contact provider';
   await store.set(`contact:${key}`, rec);
@@ -424,19 +422,28 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
 
 /* ---------- applying contacts to leads ---------- */
 export async function loadContacts() {
-  const [recs, manual, addrs] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:')]);
-  return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byAddr: new Map(addrs.map((r) => [r.key, r])) };
+  await applySettings();
+  const [recs, manual, addrs, owners] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:'), getAll('owner:')]);
+  return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byAddr: new Map(addrs.map((r) => [r.key, r])), byOwner: new Map(owners.map((o) => [o.key, o])) };
 }
 // Adds what we know to each lead: lead.contact = { name, company, title, phone, email, website, verified, verifiedAt, source }.
-export function attachContacts(items, { byKey, byLead, byAddr = new Map() }, now = Date.now()) {
+export function attachContacts(items, { byKey, byLead, byAddr = new Map(), byOwner = new Map() }, now = Date.now()) {
   return items.map((l) => {
     const m = byLead.get(l.id);
     if (m) return { ...l, contact: { company: m.company || companyOf(l)?.name || '', name: m.name || '', title: m.title || '', phone: m.phone || '', email: m.email || '', website: m.website || '', verified: 'Checked by Revantage KC', verifiedAt: m.at, source: 'admin' } };
     const co = companyOf(l);
     if (!co) {
-      // No company named: show the business Google lists at this exact address, if there is one.
+      // No company named: first a business Google lists at this exact address.
       const b = usableAddr(byAddr.get(addrKey(l.address)), now);
-      return b ? { ...l, contact: { company: b.name, name: '', title: 'Business at this address', phone: b.phone, email: '', website: b.website || '', verified: 'Business listed at this address on Google Maps', verifiedAt: b.googleAt, source: 'google', listing: true, atAddress: true } } : l;
+      if (b) return { ...l, contact: { company: b.name, name: '', title: 'Business at this address', phone: b.phone, email: '', website: b.website || '', verified: 'Business listed at this address on Google Maps', verifiedAt: b.googleAt, source: 'google', listing: true, atAddress: true } };
+      // Then the property owner, from the owner lookup.
+      const o = byOwner.get(addrKey(l.address));
+      if (!o || o.removed || !o.found) return l;
+      const { pick, hidden } = bestPhone(o);
+      const name = pick?.name || o.people?.[0]?.name || '';
+      if (!pick && !name) return l;
+      return { ...l, contact: { company: '', name, title: 'Property owner', phone: pick?.number || '', phoneType: pick?.type || '', dnc: !!pick?.dnc, email: '', website: '',
+        residential: true, hiddenNumbers: hidden, verified: `Property owner record (${o.provider === 'batchdata' ? 'BatchData' : o.provider})`, verifiedAt: o.at, source: 'skiptrace' } };
     }
     const u = usable(byKey.get(companyKey(co.name)), now);
     if (!u) return { ...l, company: co };

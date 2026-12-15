@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { db, json, normEmail, upsertCustomer, safeEqual, id, getAll } from '../lib/core.mjs';
 import { setBillingHold, HOLD_STATUSES } from '../lib/clients.mjs';
 import { provisionCustomer } from '../lib/provision.mjs';
+import { AMOUNTS } from '../lib/stripe.mjs';
 import { findByRef } from '../lib/core.mjs';
 
 export function verify(raw, header, secret, now = Date.now()) {
@@ -21,7 +22,6 @@ export function verify(raw, header, secret, now = Date.now()) {
 }
 
 // Regular prices, plus the half-price founding-customer prices.
-const AMOUNTS = { 1900: 'leads', 4900: 'starter', 9900: 'professional', 24900: 'enterprise', 950: 'leads', 2450: 'starter', 4950: 'professional', 12450: 'enterprise' };
 // What a subscription bills each month, after an active coupon (founding price).
 // Yearly prices are divided by 12. null when Stripe did not send a price.
 function monthly(sub, item) {
