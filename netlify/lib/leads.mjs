@@ -15,7 +15,7 @@
 //     demolitions, short-term rental registrations and site development.
 // Each lead lists the trades it fits so it can be passed to the right
 // customer. These are public records with no names or phone numbers.
-import { db } from './core.mjs';
+import { db, withLock } from './core.mjs';
 import { leadStrength } from './emails.mjs';
 
 const UA = 'RevantageKC/1.0 (leads for Kansas City small businesses; +https://revantagekc.netlify.app)';
@@ -401,6 +401,17 @@ export function opRentalLeads(features) {
   }));
 }
 
+export const UPLOAD_DAYS = 30;
+// Changes the lead pool one writer at a time (the daily pull and uploaded lists).
+// fn gets the current pool and returns the new one, which is saved and returned.
+export async function updatePool(fn) {
+  return withLock('poollock', async () => {
+    const data = await fn((await db().get('leads:public')) || { items: [], sources: {} });
+    await db().set('leads:public', data);
+    return data;
+  });
+}
+
 export async function refreshLeads() {
   const since = day(DAYS);
   const sources = {};
@@ -474,11 +485,19 @@ export async function refreshLeads() {
   const prevSeen = new Map(prev.items.map((i) => [i.id, i.seen || prev.fetchedAt || i.date || '']));
   for (const i of items) i.seen = prevSeen.get(i.id) || nowIso;
   // Phones and emails are added by the contact enrichment job (enrich.mjs), not here.
-  const data = { fetchedAt: nowIso, items, sources };
-  await db().set('leads:public', data);
+  // Leads we uploaded ourselves (ingest.mjs) are in no public source: they stay for 30 days.
+  // Read the pool again here, so a list uploaded while this pull was running is kept.
+  const data = await updatePool((latest) => {
+    const have = new Set(items.map((i) => i.id));
+    const cutoff = new Date(Date.now() - UPLOAD_DAYS * 864e5).toISOString();
+    const kept = (latest.items || []).filter((i) => i.uploaded && !have.has(i.id) && (i.seen || i.date || '') >= cutoff);
+    const all = [...items, ...kept].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (kept.length) sources.uploads = { name: 'Uploaded lead lists', ok: true, count: kept.length };
+    return { fetchedAt: nowIso, changedAt: nowIso, items: all, sources };
+  });
   // New leads go straight into the dashboards of the paying customers they fit (assign.mjs).
   let assigned;
   try { assigned = await (await import('./assign.mjs')).assignNewLeads(data); }
   catch (e) { assigned = { error: String(e.message || e).slice(0, 300) }; }
-  return { count: items.length, sources, assigned };
+  return { count: data.items.length, sources, assigned };
 }

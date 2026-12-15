@@ -3,7 +3,7 @@
 import { notifyOwner } from '../lib/notify.mjs';
 import crypto from 'node:crypto';
 import { db, json, normEmail, upsertCustomer, safeEqual, id, getAll } from '../lib/core.mjs';
-import { setBillingHold, HOLD_STATUSES } from '../lib/clients.mjs';
+import { setBillingHold, HOLD_STATUSES, planHasPage, getClient } from '../lib/clients.mjs';
 import { provisionCustomer } from '../lib/provision.mjs';
 import { AMOUNTS } from '../lib/stripe.mjs';
 import { seedCustomer } from '../lib/assign.mjs';
@@ -85,7 +85,7 @@ export default async (req) => {
       await store.set(`sub:${sid}`, { id: sid, kind: 'payment', label: 'New subscription', created: new Date().toISOString(), status: 'new', email, fields: { plan, amount: (o.amount_total || 0) / 100 } });
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
       const dollars = (o.amount_total || 0) / 100;
-      await notifyOwner(`New paying customer: ${plan || 'unknown'} plan, $${dollars} a month`, [['Email', email], ['Name', o.customer_details?.name], ['Plan', plan], ['Amount', `$${dollars} per month`], ['Lead page', prov.page ? `${site}/c/${prov.page.slug}/ (made automatically)` : `Not made: ${prov.error || 'unknown'}`], ['Welcome email', prov.welcome?.ok ? 'Sent' : prov.welcome?.error || 'Not sent (Gmail not set up)'], ['Leads in their dashboard', 'Added automatically: leads that fit their trade and city, then new ones every morning']], `${site}/admin/#customer:${encodeURIComponent(email)}`);
+      await notifyOwner(`New paying customer: ${plan || 'unknown'} plan, $${dollars} a month`, [['Email', email], ['Name', o.customer_details?.name], ['Plan', plan], ['Amount', `$${dollars} per month`], ['Lead page', prov.page ? `${site}/c/${prov.page.slug}/ (made automatically)` : prov.noPage ? 'None: the $19 Leads plan has no lead page' : `Not made: ${prov.error || 'unknown'}`], ['Welcome email', prov.welcome?.ok ? 'Sent' : prov.welcome?.error || 'Not sent (Gmail not set up)'], ['Leads in their dashboard', 'Added automatically: leads that fit their trade and city, then new ones every morning']], `${site}/admin/#customer:${encodeURIComponent(email)}`);
     }
   } else if (SUB_EVENTS.has(event.type)) {
     // Find the customer by subscription, or by their Stripe customer id.
@@ -100,7 +100,15 @@ export default async (req) => {
         cancelAtPeriodEnd: !!o.cancel_at_period_end, periodEnd: end ? new Date(end * 1000).toISOString() : null,
         event: status === 'canceled' ? 'Subscription ended' : o.cancel_at_period_end ? 'Cancellation scheduled for end of period' : `Subscription ${status}`,
       });
-      await billingState(link.email, status, (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''));
+      const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
+      await billingState(link.email, status, site);
+      // Moved up from the $19 Leads plan to Starter or higher: their lead page is made now.
+      const c = await store.get(`cust:${link.email}`);
+      if (c && planHasPage(c.plan) && ['active', 'trialing'].includes(status) && !(c.clientSlug && await getClient(c.clientSlug))) {
+        const prov = await provisionCustomer(link.email, null, { site, sendWelcome: false }).catch((e) => ({ error: String(e.message || e) }));
+        if (status === 'trialing') await upsertCustomer(link.email, { status }); // making the page marks them active; keep the trial
+        if (prov.page) await notifyOwner(`Plan upgrade: ${c.profile?.business_name || link.email} is now on ${c.plan}`, [['Email', link.email], ['Plan', c.plan], ['Lead page', `${site}/c/${prov.page.slug}/ (made automatically)`]], `${site}/admin/#customer:${encodeURIComponent(link.email)}`).catch(() => {});
+      }
     }
   }
   await store.set(`stripe-event:${event.id}`, { at: new Date().toISOString(), type: event.type });

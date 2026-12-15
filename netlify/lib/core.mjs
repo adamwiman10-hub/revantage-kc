@@ -33,6 +33,14 @@ export function db() {
   if (!_db) _db = process.env.RKC_LOCAL_STORE ? localStore(process.env.RKC_LOCAL_STORE) : blobStore();
   return _db;
 }
+// One writer at a time for something several jobs update (a customer's lead list, the lead pool).
+// The second caller waits up to 6 seconds; a lock older than 20 seconds is ignored.
+export async function withLock(key, fn) {
+  const store = db();
+  for (let i = 0; i < 12; i++) { const l = await store.get(key); if (!l || Date.now() - l.at > 20e3) break; await new Promise((r) => setTimeout(r, 500)); }
+  await store.set(key, { at: Date.now() });
+  try { return await fn(); } finally { await store.del(key); }
+}
 export async function getAll(prefix) {
   const store = db();
   const keys = await store.keys(prefix);
@@ -87,7 +95,7 @@ export const clearCookie = 'rkc_admin=; Path=/; HttpOnly; SameSite=Strict; Max-A
    One record per email address. Free searches, profiles and Stripe payments
    all update the same record. */
 export const PLANS = { leads: { label: 'Leads only', every: 0 }, starter: { label: 'Starter', every: 7 }, professional: { label: 'Professional', every: 1 }, enterprise: { label: 'Enterprise', every: 1 } };
-export const PROFILE_FIELDS = ['contact_name', 'business_name', 'phone', 'website', 'industry', 'size', 'services', 'city', 'state', 'travel_radius', 'service_states', 'nationwide', 'certifications', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'naics', 'notes', 'team'];
+export const PROFILE_FIELDS = ['contact_name', 'business_name', 'phone', 'website', 'industry', 'size', 'services', 'city', 'state', 'service_area', 'travel_radius', 'service_states', 'nationwide', 'certifications', 'pref_min', 'pref_max', 'insurance_amount', 'bonding_capacity', 'experience', 'naics', 'notes', 'team'];
 
 export async function upsertCustomer(email, patch) {
   email = normEmail(email);

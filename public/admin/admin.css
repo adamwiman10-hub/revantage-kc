@@ -45,3 +45,5 @@ td .btn{white-space:nowrap}
 .sum span{font-size:12.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#94a3b8}.sum strong{font-size:26px;line-height:1.15;color:#fff}.sum small{font-size:12.5px}
 .sum-bad{box-shadow:inset 4px 0 0 #ef4444}.sum-bad strong{color:#fca5a5}.sum-good{box-shadow:inset 4px 0 0 #22c55e}
 .sum-list{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}.sum-list .chip{text-decoration:none}
+/* Live Demo */
+.demo-frame{display:block;width:100%;height:calc(100vh - 190px);min-height:620px;border:1px solid var(--line,#e2e8f0);border-radius:12px;background:#fff}

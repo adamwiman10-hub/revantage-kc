@@ -17,9 +17,9 @@
 // what they already have (assignidx:{email}). Status and amount are kept in
 // leadstate:{email}:{lead id}, shared with "Who to call".
 import crypto from 'node:crypto';
-import { db, getAll, normEmail, PLANS } from './core.mjs';
+import { db, getAll, normEmail, withLock, PLANS } from './core.mjs';
 import { leadsFor, tradesFor } from './emails.mjs';
-import { rankLeads, inMetro, leadCity } from './match.mjs';
+import { rankLeads, inMetro, leadCity, areaCities } from './match.mjs';
 import { attachContacts, loadContacts, leadPublishable } from './enrich.mjs';
 import { contactRank } from './reach.mjs';
 import { applySettings } from './settings.mjs';
@@ -29,7 +29,6 @@ export const PER_RUN = 20; // most new leads added to one customer by one daily 
 const BACKFILL_DAYS = 7;
 const BACKFILL_MAX = 3;
 const PLAN_ORDER = { enterprise: 0, professional: 1, starter: 2, leads: 3 }; // Enterprise gets first pick
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const paying = (c) => !!PLANS[c?.plan] && ['active', 'trialing', 'past_due'].includes(c?.status);
 export const ym = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }).slice(0, 7);
@@ -52,10 +51,11 @@ export function pickLeads(profile = {}, items = [], have = new Set(), n = 15, no
       .sort((a, b) => contactRank(b.lead) - contactRank(a.lead) || b.score - a.score)
       .slice(0, n).map((r) => r.lead);
   }
-  // No trade yet: Kansas City area leads that are easiest to act on, their city first, newest first.
+  // No trade yet: Kansas City area leads that are easiest to act on, their cities first, newest first.
   const home = String(profile.city || '').trim().toLowerCase();
+  const areas = areaCities(profile);
   return fresh.filter((l) => { const c = leadCity(l.address); return !c || inMetro(c); })
-    .map((l) => ({ l, here: home && leadCity(l.address).toLowerCase() === home ? 1 : 0 }))
+    .map((l) => { const c = leadCity(l.address).toLowerCase(); return { l, here: c && (c === home || areas.has(c)) ? 1 : 0 }; })
     .sort((a, b) => contactRank(b.l) - contactRank(a.l) || b.here - a.here || String(b.l.date || '').localeCompare(String(a.l.date || '')))
     .slice(0, n).map((x) => x.l);
 }
@@ -67,19 +67,16 @@ const snap = (l) => ({
   contact: l.contact ? { name: l.contact.name || '', company: l.contact.company || '', phone: l.contact.phone || '', email: l.contact.email || '' } : null,
 });
 
+// When the pool last changed: the daily pull, or an uploaded list (ingest.mjs).
+export const poolStamp = (p) => (p ? [p.fetchedAt || '', p.changedAt || ''].sort().pop() : '');
 export async function poolLeads() {
   const p = (await db().get('leads:public')) || {};
-  return { items: attachContacts(p.items || [], await loadContacts()), fetchedAt: p.fetchedAt || '' };
+  return { items: attachContacts(p.items || [], await loadContacts()), fetchedAt: poolStamp(p) };
 }
 const getIdx = async (email) => (await db().get(`assignidx:${email}`)) || { ids: [], months: {} };
 
 // Two things can assign at once (the webhook and the first dashboard visit): the second waits.
-async function withLock(email, fn) {
-  const k = `assignlock:${email}`;
-  for (let i = 0; i < 12; i++) { const l = await db().get(k); if (!l || Date.now() - l.at > 20e3) break; await sleep(500); }
-  await db().set(k, { at: Date.now() });
-  try { return await fn(); } finally { await db().del(k); }
-}
+const lockFor = (email, fn) => withLock(`assignlock:${email}`, fn);
 
 /* Adds leads to one customer's list (inside the lock). Skips ones they have; stops at their plan's cap. */
 async function addLeads(c, leads, { why = 'new', ignoreCap = false, now = Date.now() } = {}) {
@@ -106,23 +103,23 @@ async function addLeads(c, leads, { why = 'new', ignoreCap = false, now = Date.n
 
 /* Admin picked these leads by hand: add them too (no cap). */
 export async function assignByHand(c, leads) {
-  return withLock(c.email, () => addLeads(c, leads, { why: 'admin', ignoreCap: true }));
+  return lockFor(c.email, () => addLeads(c, leads, { why: 'admin', ignoreCap: true }));
 }
 
 /* Keeps one paying customer's list up to date. Safe to call on every dashboard load:
    - first time (or their trade or city changed): a first batch from the whole pool
    - after that: leads that came into the pool since they were last brought up to date
    pool = { items (contacts attached), fetchedAt }; loaded here if not given. */
-export async function syncCustomer(email, { pool, now = Date.now(), fetchFn } = {}) {
+export async function syncCustomer(email, { pool, now = Date.now(), fetchFn, perRun = PER_RUN } = {}) {
   await applySettings();
   const store = db();
   const c = await store.get(`cust:${normEmail(email)}`);
   if (!paying(c)) return { skipped: 'not paying', added: 0 };
   const key = seedKey(c.profile);
-  const at = pool?.fetchedAt ?? (await store.get('leads:public'))?.fetchedAt ?? '';
+  const at = pool?.fetchedAt ?? poolStamp(await store.get('leads:public'));
   const quick = await getIdx(c.email);
   if (quick.seed?.key === key && (quick.poolAt || '') >= at) return { skipped: 'up to date', added: 0 };
-  return withLock(c.email, async () => {
+  return lockFor(c.email, async () => {
     const before = await getIdx(c.email);
     const p = pool || await poolLeads();
     const first = before.seed?.key !== key;
@@ -130,7 +127,7 @@ export async function syncCustomer(email, { pool, now = Date.now(), fetchFn } = 
     const have = new Set(before.ids);
     const r = first
       ? await addLeads(c, pickLeads(c.profile, p.items, have, firstBatch(), now), { why: 'first', now })
-      : await addLeads(c, pickLeads(c.profile, p.items.filter((l) => (l.seen || '') > (before.poolAt || '')), have, PER_RUN, now), { why: 'new', now });
+      : await addLeads(c, pickLeads(c.profile, p.items.filter((l) => (l.seen || '') > (before.poolAt || '')), have, perRun, now), { why: 'new', now });
     // Homeowner requests only with the very first batch.
     const quotes = first && !before.seed ? await backfillQuotes(c, { now, fetchFn }).catch(() => []) : [];
     const idx = await getIdx(c.email);
@@ -165,7 +162,7 @@ async function backfillQuotes(c, { now = Date.now(), fetchFn } = {}) {
 
 /* After the daily public-records pull: every paying customer is brought up to date
    (new leads that fit them; a first batch for anyone who never had one). */
-export async function assignNewLeads({ items = [], fetchedAt = '' } = {}, { now = Date.now() } = {}) {
+export async function assignNewLeads({ items = [], fetchedAt = '' } = {}, { now = Date.now(), perRun } = {}) {
   await applySettings();
   const custs = (await getAll('cust:')).filter(paying).sort((a, b) => (PLAN_ORDER[a.plan] ?? 9) - (PLAN_ORDER[b.plan] ?? 9));
   if (!custs.length) return { customers: 0, added: 0, rows: [] };
@@ -173,7 +170,7 @@ export async function assignNewLeads({ items = [], fetchedAt = '' } = {}, { now 
   const rows = [];
   for (let i = 0; i < custs.length; i += 4) { // a few at a time, Enterprise first
     rows.push(...await Promise.all(custs.slice(i, i + 4).map(async (c) => {
-      try { const r = await syncCustomer(c.email, { pool, now }); return { email: c.email, added: r.added || 0, quotes: r.quotes || 0, first: !!r.first, capped: !!r.capped }; }
+      try { const r = await syncCustomer(c.email, { pool, now, perRun }); return { email: c.email, added: r.added || 0, quotes: r.quotes || 0, first: !!r.first, capped: !!r.capped }; }
       catch (e) { return { email: c.email, added: 0, error: String(e.message || e).slice(0, 200) }; }
     })));
   }

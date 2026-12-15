@@ -3,7 +3,7 @@
 // Accepts a normal form post (the page) or JSON (for testing with curl).
 import { json, redirect } from '../lib/core.mjs';
 import { db } from '../lib/core.mjs';
-import { getClient, captureLead, emailClient } from '../lib/clients.mjs';
+import { getClient, captureLead, emailClient, pageBlock } from '../lib/clients.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
 import { notifyPrefs, ownerOfPage, textContractor } from '../lib/leadnotify.mjs';
 
@@ -14,8 +14,8 @@ export default async (req) => {
   try { input = isJson ? await req.json() : Object.fromEntries(await req.formData()); } catch { return json({ error: 'Could not read the request' }, 400); }
   const c = await getClient(String(input.client_id || ''));
   if (!c || !c.active) return json({ error: 'Unknown client_id' }, 404);
-  // Billing hold: nothing is saved, emailed or sent to their CRM.
-  if (c.billingHold) return isJson ? json({ error: 'This page is not taking requests right now.' }, 503) : redirect(`/c/${c.slug}/`);
+  // Billing hold or the $19 plan (no lead page): nothing is saved, emailed or sent to their CRM.
+  if (await pageBlock(c)) return isJson ? json({ error: 'This page is not taking requests right now.' }, 503) : redirect(`/c/${c.slug}/`);
   const back = (ok) => isJson ? json(ok) : redirect(`/c/${c.slug}/thanks`);
   // Spam traps: the hidden field is filled in, or the form was sent within 3 seconds of loading.
   const ts = Number(input.timestamp);

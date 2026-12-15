@@ -1813,3 +1813,345 @@ test('every plan gets matching leads in /portal right after checkout; new leads 
     for (const k of await store.keys('leadcontact:t77-')) await store.del(k);
   }
 });
+
+test('lead upload helpers: CSV with quotes and odd headers, trade words, tags, $49+ plans first for quote requests, Starter alerts daily', async () => {
+  const { parseCsv, normTrade, tagOf, readLead } = await import('../netlify/lib/ingest.mjs');
+  const { pickCustomers } = await import('../netlify/lib/quotes.mjs');
+  const { alertDue } = await import('../netlify/lib/alerts.mjs');
+  const csv = '﻿Tag,Business Name,Phone Number,Category,Description\r\n\r\nLocal Prospect,"Lee, Rentals",913-204-7002,Lawn care,"Says ""call after 5""\nthen email"\r\nInbound Quote,,816-204-7003,Plumber,Leak\r\n';
+  const { headers, rows } = parseCsv(csv);
+  assert.deepEqual(headers, ['tag', 'company', 'phone', 'trade', 'details']);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].company, 'Lee, Rentals'); assert.equal(rows[0].details, 'Says "call after 5"\nthen email'); assert.equal(rows[1].trade, 'Plumber');
+  assert.equal(parseCsv('tag\tname\nInbound Quote\tPat').rows[0].name, 'Pat', 'tab separated works too');
+  assert.equal(normTrade('Plumber'), 'hvac'); assert.equal(normTrade('Lawn care'), 'landscaping'); assert.equal(normTrade('kitchen remodel'), 'construction');
+  assert.equal(normTrade('Plumbing, heating or cooling'), 'hvac'); assert.equal(normTrade('Commercial cleaning'), 'cleaning'); assert.equal(normTrade('ROOFING'), 'roofing');
+  assert.equal(normTrade('underwater basket weaving'), ''); assert.equal(normTrade('Other'), '');
+  assert.equal(tagOf('Inbound Quote'), 'quote'); assert.equal(tagOf('local prospect'), 'prospect'); assert.equal(tagOf('', 'prospect'), 'prospect'); assert.equal(tagOf('???'), '');
+  assert.match(readLead({ tag: 'Inbound Quote', name: 'Pat', phone: '913-204-7001', city: 'Olathe', trade: 'roofing', details: 'Leak', consent: 'no' }).error, /consent/);
+  assert.match(readLead({ tag: 'Inbound Quote', name: 'Pat', phone: '913-204-7001', city: 'Olathe', trade: 'roofing', details: 'Leak', consent: { given: true, text: 'ok', at: '2026-12-01' } }, { strictConsent: true }).error, /exact words/);
+  assert.equal(readLead({ tag: 'Inbound Quote', name: 'Pat', phone: '913-204-7001', city: 'Olathe', trade: 'roofing', details: 'Leak', consent: 'Yes' }).error, undefined);
+  assert.match(readLead({ tag: 'Local Prospect', company: 'X', city: 'Olathe', trade: 'roofing' }).error, /phone number or email/);
+  assert.match(readLead({ company: 'X', phone: '913-204-7001', city: 'Olathe', trade: 'roofing' }).error, /Tag must be/);
+  assert.equal(readLead({ company: 'X', phone: '913-204-7001', city: 'Olathe', trade: 'roofing' }, { tag: 'Local Prospect' }).tag, 'prospect', 'the upload default tag fills blanks');
+  // Quote requests: Enterprise, then the other $49+ plans, then Leads only (3 at most).
+  const cust = (email, plan, city) => ({ email, plan, status: 'active', profile: { industry: 'roofing', city, state: 'KS' } });
+  const q = { fields: { trade: 'roofing', address: '1 Main St, Olathe, KS' } };
+  const order = pickCustomers([cust('lite@x', 'leads', 'Olathe'), cust('pro@x', 'professional', 'Lenexa'), cust('ent@x', 'enterprise', 'Lenexa'), cust('st@x', 'starter', 'Olathe')], q).map((c) => c.email);
+  assert.deepEqual(order, ['ent@x', 'st@x', 'pro@x']);
+  assert.deepEqual(pickCustomers([cust('lite@x', 'leads', 'Olathe'), cust('pro@x', 'professional', 'Lenexa')], q).map((c) => c.email), ['pro@x', 'lite@x'], 'Leads only still gets a spot when there is room');
+  // Lead alert emails: Starter and up every day, Leads only weekly.
+  const now = new Date('2026-12-04T13:00:00Z').getTime();
+  const sent = '2026-12-03T12:00:00Z';
+  assert.equal(alertDue({ plan: 'starter', status: 'active', lastLeadAlertAt: sent }, now), true);
+  assert.equal(alertDue({ plan: 'leads', status: 'active', lastLeadAlertAt: sent }, now), false);
+});
+
+test('lead upload and webhook: Inbound Quotes and Local Prospects reach matching /portal subscribers right away, and survive the daily pull', async () => {
+  const store = db();
+  const { codeHash } = await import('../netlify/functions/my.mjs');
+  const { poolStamp } = await import('../netlify/lib/assign.mjs');
+  const { refreshLeads } = await import('../netlify/lib/leads.mjs');
+  const ingest = (await import('../netlify/functions/leads-ingest.mjs')).default;
+  const intake = await import('../netlify/lib/intake.mjs');
+  const oldPool = await store.get('leads:public');
+  const now = new Date().toISOString();
+  const pool0 = { fetchedAt: now, sources: {}, items: [{ id: 't78-permit', title: 'New home being built', type: 'New home being built', address: '1 Permit Rd, Olathe, KS', date: now, source: 'Olathe permits', trades: ['roofing'], seen: now }] };
+  await store.set('leads:public', pool0);
+  const custs = [['t78-ent@example.com', 'enterprise', 'Ent Roofing', 'roofing', 'Olathe'], ['t78-pro@example.com', 'professional', 'Pro Roofing', 'roofing', 'Overland Park'],
+    ['t78-lite@example.com', 'leads', 'Lite Roofing', 'roofing', 'Olathe'], ['t78-land@example.com', 'starter', 'Land Co', 'landscaping', 'Olathe']];
+  for (const [email, plan, business_name, industry, city] of custs) {
+    await store.set(`cust:${email}`, { email, plan, status: 'active', profile: { business_name, industry, city, state: 'KS' }, history: [] });
+    await store.set(`assignidx:${email}`, { ids: [], months: {}, seed: { key: `${industry}|${city.toLowerCase()}`, at: now }, poolAt: poolStamp(pool0) });
+  }
+  const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const upload = async (body) => { const r = await admin(new Request('https://x.test/api/admin/leads-upload', { method: 'POST', headers: { cookie, 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })); return { status: r.status, d: await r.json() }; };
+  const signIn = async (email) => {
+    await store.set(`mycode:${email}`, { h: codeHash(email, '111222'), exp: Date.now() + 600e3, tries: 0 });
+    const r = await my(new Request('https://x.test/api/my/code', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ email, code: '111222' }) }));
+    return (await my(new Request('https://x.test/api/my', { headers: { cookie: r.headers.get('set-cookie').split(';')[0], 'x-rkc': '1' } }))).json();
+  };
+  const csv = [
+    'Tag,Name,Business Name,Phone Number,Email,Address,City,State,Zip,Category,Description,Consent,Consent Text,List',
+    'Inbound Quote,Ann Quote,,913-204-7001,ann@example.com,12 Hail Ct,Olathe,KS,66061,Roofer,"Hail damage, ""urgent""",yes,I agree that local contractors may contact me about a quote.,Spring flyer',
+    'Local Prospect,Jo Lee,Lee Rentals LLC,913-204-7002,,500 Oak Ave,Olathe,KS,66061,Roofing,Manages 12 rentals,,,Olathe landlord list',
+    'Local Prospect,Sam Yard,Yard Pros Inc,,sam@yardpros.com,1 Lawn Way,Olathe,KS,66062,lawn care,Needs a mowing contract,,,Olathe landlord list',
+    'Inbound Quote,No Consent,,913-204-7003,,,Lenexa,KS,,Roofing,Leak,no,,x',
+    'Local Prospect,Bad Trade,Bad Co,913-204-7004,,,Olathe,KS,,underwater basket weaving,,,,x',
+    'Local Prospect,Jo Lee again,Lee Rentals LLC,(913) 204-7002,,500 Oak Ave,Olathe,KS,66061,roofing,dup row,,,x',
+  ].join('\n');
+  const realFetch = globalThis.fetch;
+  try {
+    assert.equal((await upload({ csv: 'just one line' })).status, 400, 'a header line and at least one row');
+    // 1. Check the file: every row explained, nothing saved.
+    const { status, d } = await upload({ csv, dry: true });
+    assert.equal(status, 200); assert.equal(d.dry, true);
+    assert.deepEqual(d.counts.quote, { ok: 1, duplicate: 0, error: 1, waiting: 0 }); assert.deepEqual(d.counts.prospect, { ok: 2, duplicate: 1, error: 1, waiting: 0 });
+    const row = (name) => d.results.find((r) => r.name === name);
+    assert.equal(row('Ann Quote').row, 2); assert.equal(row('Ann Quote').tag, 'Inbound Quote'); assert.equal(row('Ann Quote').trade, 'Roofing');
+    assert.equal(row('Ann Quote').sentTo[0], 'Ent Roofing', 'Enterprise first'); assert.ok(!row('Ann Quote').sentTo.includes('Lite Roofing'), '$49+ plans before Leads only');
+    assert.ok(['Ent Roofing', 'Pro Roofing', 'Lite Roofing'].every((n) => row('Lee Rentals LLC').sentTo.includes(n))); assert.ok(!row('Lee Rentals LLC').sentTo.includes('Land Co'));
+    assert.ok(row('Yard Pros Inc').sentTo.includes('Land Co')); assert.ok(!row('Yard Pros Inc').sentTo.includes('Ent Roofing'));
+    assert.match(row('No Consent').error, /consent/); assert.match(row('Bad Co').error, /trade/);
+    assert.equal(d.results.find((r) => r.row === 7).status, 'duplicate');
+    assert.equal((await store.get('leads:public')).items.length, 1, 'pool unchanged'); assert.equal(await store.get('quotedupe:9132047001:roofing'), null, 'no request saved');
+
+    // 2. Send: the quote goes out now, prospects land in matching dashboards.
+    const sent = (await upload({ csv, dry: false })).d;
+    assert.equal(sent.dry, false);
+    const ann = sent.results.find((r) => r.name === 'Ann Quote');
+    assert.equal(ann.status, 'sent'); assert.equal(ann.sentTo[0], 'Ent Roofing'); assert.ok(!ann.sentTo.includes('Lite Roofing'));
+    const sub = await store.get(`sub:${ann.id}`);
+    assert.equal(sub.source, 'Uploaded list: Spring flyer'); assert.equal(sub.status, 'new'); assert.match(sub.consent.text, /local contractors may contact me/);
+    assert.ok(await store.get(`quotelead:t78-ent@example.com:${ann.id}`)); assert.equal(await store.get(`quotelead:t78-lite@example.com:${ann.id}`), null);
+    const lee = sent.results.find((r) => r.name === 'Lee Rentals LLC'), yard = sent.results.find((r) => r.name === 'Yard Pros Inc');
+    assert.equal(lee.status, 'added'); assert.ok(lee.sentTo.includes('Lite Roofing')); assert.ok(yard.sentTo.includes('Land Co'));
+    assert.ok(sent.assigned.added >= 4);
+    const pool = await store.get('leads:public');
+    const item = pool.items.find((l) => l.id === lee.id);
+    assert.equal(item.tag, 'Local Prospect'); assert.equal(item.uploaded, true); assert.equal(item.source, 'Olathe landlord list'); assert.deepEqual(item.trades, ['roofing']);
+    assert.equal((await store.get(`leadcontact:${lee.id}`)).phone, '(913) 204-7002');
+    assert.ok(pool.changedAt > pool.fetchedAt); assert.equal(pool.sources.uploads.count, 2);
+    assert.ok((await store.get('assignidx:t78-ent@example.com')).ids.includes(lee.id));
+    assert.ok(!(await store.get('assignidx:t78-land@example.com')).ids.includes(lee.id));
+    // In /portal, tagged.
+    let p = await signIn('t78-lite@example.com');
+    const leeRow = p.requests.find((q) => q.leadId === lee.id);
+    assert.equal(leeRow.tag, 'Local Prospect'); assert.equal(leeRow.phone, '(913) 204-7002'); assert.equal(leeRow.source, 'Olathe landlord list'); assert.equal(leeRow.name, 'Lee Rentals LLC');
+    p = await signIn('t78-ent@example.com');
+    assert.equal(p.requests.find((q) => q.name === 'Ann Quote').tag, 'Inbound Quote');
+    // The same file again: nothing is sent twice.
+    const again = (await upload({ csv, dry: false })).d;
+    assert.equal(again.results.find((r) => r.name === 'Ann Quote').status, 'duplicate'); assert.equal(again.results.find((r) => r.name === 'Lee Rentals LLC').status, 'duplicate');
+    assert.equal((await store.get('assignidx:t78-ent@example.com')).ids.filter((x) => x === lee.id).length, 1);
+
+    // 3. The webhook: lead partner key required; same rules, webhook consent needs the exact words.
+    const { key } = await intake.createPartner('Zap Feed');
+    const post = (body, k = key) => ingest(new Request('https://x.test/api/leads/ingest', { method: 'POST', headers: { ...(k ? { authorization: `Bearer ${k}` } : {}), 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+    assert.equal((await post({ tag: 'Local Prospect' }, '')).status, 401);
+    assert.equal((await post({ tag: 'Local Prospect' }, 'rkcp_wrongwrongwrongwrongwrong')).status, 401);
+    assert.equal((await post({ tag: 'Local Prospect', company: 'No phone' })).status, 422);
+    const hook = await post({ source: 'Zap', leads: [
+      { tag: 'Local Prospect', company: 'Hook Roof Supply', phone: '816-204-7010', city: 'Olathe', state: 'KS', trade: 'roofing' },
+      { tag: 'Inbound Quote', name: 'Short Consent', phone: '816-204-7011', city: 'Olathe', trade: 'roofing', details: 'Gutters', consent: { given: true, text: 'ok', at: now } },
+      { tag: 'Inbound Quote', name: 'Web Quote', phone: '816-204-7012', city: 'Olathe', zip: '66061', trade: 'roofing', details: 'Roof leak over the garage', lead_id: 'z-1', consent: { given: true, text: 'I agree that up to 3 roofers may contact me.', at: now } },
+    ] });
+    assert.equal(hook.status, 200);
+    const h = await hook.json();
+    assert.equal(h.accepted, 2); assert.equal(h.errors, 1);
+    assert.deepEqual(h.results.map((x) => x.index), [0, 1, 2], 'index = position in the list');
+    assert.equal(h.results[0].status, 'added'); assert.match(h.results[1].error, /exact words/); assert.equal(h.results[2].status, 'sent'); assert.ok(h.results[2].sent_to >= 1);
+    const hookId = h.results[0].id;
+    assert.ok((await store.get('assignidx:t78-ent@example.com')).ids.includes(hookId), 'in their /portal list right away');
+    assert.equal((await store.get(`sub:${h.results[2].id}`)).source, 'Lead feed: Zap Feed');
+    assert.equal((await post({ leads: [{ tag: 'Inbound Quote', name: 'Web Quote', phone: '816-204-7012', city: 'Olathe', trade: 'roofing', details: 'Roof leak', lead_id: 'z-1', consent: { given: true, text: 'I agree that up to 3 roofers may contact me.', at: now } }] }).then((r) => r.json())).duplicates, 1);
+    assert.equal((await intake.partnerFor(new Request('https://x', { headers: { authorization: `Bearer ${key}` } }))).count, 2);
+
+    // 4. Out of time (a web request has about 10 seconds): quotes wait, prospects are done; a second round sends the rest.
+    const { ingestLeads } = await import('../netlify/lib/ingest.mjs');
+    const rows = [
+      { tag: 'Local Prospect', company: 'Budget Roof Co', phone: '913-204-7020', city: 'Olathe', state: 'KS', trade: 'roofing' },
+      { tag: 'Inbound Quote', name: 'Late One', phone: '913-204-7021', city: 'Olathe', trade: 'roofing', details: 'Missing shingles', consent: 'yes' },
+      { tag: 'Inbound Quote', name: 'Late Two', phone: '913-204-7022', city: 'Olathe', trade: 'roofing', details: 'Leaky skylight', consent: 'yes' },
+    ];
+    const first = await ingestLeads(rows, { budgetMs: -1 });
+    assert.equal(first.more, true); assert.deepEqual(first.results.map((x) => x.status), ['added', 'waiting', 'waiting']);
+    assert.equal(await store.get('quotedupe:9132047021:roofing'), null, 'not sent yet');
+    const second = await ingestLeads(rows, { quotesOnly: true });
+    assert.equal(second.more, false); assert.deepEqual(second.results.map((x) => x.status), ['sent', 'sent'], 'only the quotes, now sent');
+    assert.equal((await ingestLeads(rows, { quotesOnly: true })).results.every((x) => x.status === 'duplicate'), true, 'a third round sends nothing twice');
+
+    // 5. The next daily pull keeps uploaded leads (no public source has them).
+    globalThis.fetch = async () => { throw new Error('offline in tests'); };
+    const r = await refreshLeads();
+    const after = await store.get('leads:public');
+    assert.ok([lee.id, yard.id, hookId].every((id) => after.items.some((l) => l.id === id)), 'uploaded leads kept');
+    assert.equal(after.items.find((l) => l.id === lee.id).seen, item.seen, 'not "new" again');
+    assert.equal(after.sources.uploads.count, 4); assert.equal(r.count, after.items.length);
+  } finally {
+    globalThis.fetch = realFetch;
+    await store.set('leads:public', oldPool || { items: [], sources: {} });
+    for (const [email] of custs) { await store.del(`cust:${email}`); await store.del(`assignidx:${email}`); }
+  }
+});
+
+test('after checkout: /portal asks a short setup, prefilled from checkout; answers are saved, used for matching, shown to admin, and fill the $49+ lead page', async () => {
+  const store = db();
+  const { codeHash, cleanLink } = await import('../netlify/functions/my.mjs');
+  const { scoreLead } = await import('../netlify/lib/match.mjs');
+  const { pickCustomers } = await import('../netlify/lib/quotes.mjs');
+  const sess = (id, email, plan, fields) => ({ id: `cs_test_${id}xxxxxxxxxx`, object: 'checkout.session', mode: 'subscription', status: 'complete', customer: `cus_${id}`, subscription: `sub_${id}`,
+    amount_total: 4900, metadata: { plan }, customer_details: { email, name: 'Sky Owner' }, custom_fields: fields });
+  const signIn = async (email) => {
+    await store.set(`mycode:${email}`, { h: codeHash(email, '111222'), exp: Date.now() + 600e3, tries: 0 });
+    const r = await my(new Request('https://x.test/api/my/code', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ email, code: '111222' }) }));
+    return r.headers.get('set-cookie').split(';')[0];
+  };
+  const get = async (cookie) => (await my(new Request('https://x.test/api/my', { headers: { cookie } }))).json();
+  const setup = (cookie, b) => my(new Request('https://x.test/api/my/setup', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify(b) }));
+  const emails = ['sky@example.com', 'lite-setup@example.com', 'done@example.com'];
+  try {
+    // 1. Starter checkout with business name, trade and city: the setup is waiting, filled in.
+    await webhook(signed({ id: 'evt_t80a', type: 'checkout.session.completed', data: { object: sess('t80a', 'sky@example.com', 'starter', [{ key: 'businessname', text: { value: 'Sky Roofing' } }, { key: 'trade', dropdown: { value: 'roofing' } }, { key: 'city', text: { value: 'Olathe' } }]) } }));
+    const cookie = await signIn('sky@example.com');
+    let d = await get(cookie);
+    assert.ok(d.setup, 'shown to a new subscriber');
+    assert.deepEqual({ b: d.setup.prefill.business_name, t: d.setup.prefill.industry, c: d.setup.prefill.city }, { b: 'Sky Roofing', t: 'roofing', c: 'Olathe' });
+    assert.equal(d.setup.plan49, true); assert.equal(d.setup.hasPage, true);
+    assert.ok(d.setup.trades.some(([k]) => k === 'roofing') && !d.setup.trades.some(([k]) => k === 'facilities'), 'current trades only');
+    // 2. Checks: phone, area, services required; a link must look like one.
+    const ok = { business_name: 'Sky Roofing & Gutters', industry: 'roofing', city: 'Olathe', phone: '913 204 8899', service_area: 'Olathe, Lenexa and Shawnee', services: 'Roof replacement, storm damage repair; gutters', website: 'skyroofing.com', sms: true };
+    assert.match((await (await setup(cookie, { ...ok, phone: '12' })).json()).error, /10-digit phone/);
+    assert.match((await (await setup(cookie, { ...ok, service_area: '' })).json()).error, /cities you cover/);
+    assert.match((await (await setup(cookie, { ...ok, website: 'not a link' })).json()).error, /does not look right/);
+    assert.match((await (await setup(cookie, { ...ok, industry: 'facilities' })).json()).error, /trade/);
+    assert.equal((await setup(new Request('https://x').headers.get('cookie') || 'rkc_my=bad', ok)).status, 401, 'signed in only');
+    // 3. Save.
+    const r = await setup(cookie, ok);
+    assert.equal(r.status, 200);
+    const res = await r.json();
+    assert.match(res.page, /\/c\/sky-roofing/);
+    const c = await store.get('cust:sky@example.com');
+    assert.equal(c.profile.business_name, 'Sky Roofing & Gutters'); assert.equal(c.profile.state, 'KS');
+    assert.equal(c.profile.service_area, 'Olathe, Lenexa and Shawnee'); assert.equal(c.profile.website, 'https://skyroofing.com/');
+    assert.equal(c.profile.services, 'Roof replacement, storm damage repair; gutters'); assert.equal(c.profile.phone, '(913) 204-8899', 'no phone before, so this one is kept');
+    assert.deepEqual({ sms: c.notify.sms, to: c.notify.smsTo, email: c.notify.email }, { sms: true, to: '(913) 204-8899', email: true }); assert.ok(c.notify.smsConsentAt);
+    assert.ok(c.onboardedAt); assert.ok(c.history.some((h) => /Finished setup in \/portal/.test(h.text)));
+    const pg = await store.get(`client:${c.clientSlug}`);
+    assert.deepEqual(pg.services, ['Roof replacement', 'storm damage repair', 'gutters']); assert.deepEqual(pg.areas, ['Olathe', 'Lenexa and Shawnee']);
+    assert.equal(pg.name, 'Sky Roofing & Gutters');
+    d = await get(cookie);
+    assert.equal(d.setup, null, 'not asked again'); assert.equal(d.notify.smsTo, '(913) 204-8899');
+    // Admin sees the answers on the customer record.
+    const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+    const ac = login.headers.get('set-cookie').split(';')[0];
+    const view = await (await admin(new Request('https://x.test/api/admin/customer?email=sky%40example.com', { headers: { cookie: ac } }))).json();
+    assert.ok(view.customer.onboardedAt); assert.equal(view.customer.profile.service_area, 'Olathe, Lenexa and Shawnee'); assert.equal(view.customer.notify.smsTo, '(913) 204-8899');
+    // 4. Leads only ($19): saved the same way, with no lead page; texts stay off without the tick.
+    await webhook(signed({ id: 'evt_t80b', type: 'checkout.session.completed', data: { object: sess('t80b', 'lite-setup@example.com', 'leads', [{ key: 'businessname', text: { value: 'Lite Lawn' } }]) } }));
+    const lc = await signIn('lite-setup@example.com');
+    d = await get(lc);
+    assert.equal(d.setup.prefill.industry, '', 'no trade given at checkout'); assert.equal(d.setup.plan49, false);
+    const lr = await (await setup(lc, { ...ok, business_name: 'Lite Lawn', industry: 'landscaping', phone: '816-204-5544', sms: false, website: '' })).json();
+    assert.equal(lr.page, null);
+    const lite = await store.get('cust:lite-setup@example.com');
+    assert.equal(lite.notify.sms, false); assert.equal(lite.notify.smsTo, '(816) 204-5544'); assert.equal(lite.profile.industry, 'landscaping');
+    assert.equal(lite.clientSlug, undefined, 'the $19 Leads plan gets no lead page');
+    // 5. Someone who already filled in the full profile is not asked; nor is the admin's read-only view.
+    await store.set('cust:done@example.com', { email: 'done@example.com', plan: 'professional', status: 'active', profile: { business_name: 'Done Co', industry: 'concrete', services: 'driveways', city: 'Lenexa' }, history: [] });
+    assert.equal((await get(await signIn('done@example.com'))).setup, null);
+    assert.equal((await (await my(new Request('https://x.test/api/my?as=lite-setup%40example.com', { headers: { cookie: ac } }))).json()).setup, null);
+    // 6. The service area counts: leads and quote requests in those cities rank like their home city.
+    const lead = { id: 'x', type: 'Hail reported', trades: ['roofing'], address: '1 Main St, Shawnee, KS', date: new Date().toISOString() };
+    assert.equal(scoreLead({ industry: 'roofing', city: 'Olathe', service_area: 'Lenexa, Shawnee' }, lead).parts.find((x) => x.factor === 'Location').points, 25);
+    assert.equal(scoreLead({ industry: 'roofing', city: 'Olathe' }, lead).parts.find((x) => x.factor === 'Location').points, 22);
+    const cu = (email, area) => ({ email, plan: 'starter', status: 'active', profile: { industry: 'roofing', city: 'Olathe', service_area: area } });
+    assert.equal(pickCustomers([cu('a@x', ''), cu('b@x', 'Shawnee')], { fields: { trade: 'roofing', address: '9 Elm, Shawnee, KS' } })[0].email, 'b@x');
+    assert.equal(cleanLink('https://www.google.com/maps/place/Sky+Roofing'), 'https://www.google.com/maps/place/Sky+Roofing');
+  } finally {
+    for (const e of emails) { const c = await store.get(`cust:${e}`); if (c?.clientSlug) await store.del(`client:${c.clientSlug}`); await store.del(`cust:${e}`); }
+  }
+});
+
+test('lead pages: none on the $19 Leads plan, one on $49+ with a link to copy; moving down hides it at once, moving up makes one', async () => {
+  const store = db();
+  const pageFn = (await import('../netlify/functions/client-page.mjs')).default;
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  const { codeHash } = await import('../netlify/functions/my.mjs');
+  const { provisionCustomer } = await import('../netlify/lib/provision.mjs');
+  const { deleteClient, planHasPage, pageBlock } = await import('../netlify/lib/clients.mjs');
+  const { upsertCustomer } = await import('../netlify/lib/core.mjs');
+  const signIn = async (email) => {
+    await store.set(`mycode:${email}`, { h: codeHash(email, '111222'), exp: Date.now() + 600e3, tries: 0 });
+    const r = await my(new Request('https://x.test/api/my/code', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rkc': '1' }, body: JSON.stringify({ email, code: '111222' }) }));
+    return r.headers.get('set-cookie').split(';')[0];
+  };
+  const get = async (cookie) => (await my(new Request('https://x.test/api/my', { headers: { cookie } }))).json();
+  const emails = ['tier19@example.com', 'tier49@example.com'];
+  try {
+    assert.deepEqual(['leads', 'starter', 'professional', 'enterprise'].map(planHasPage), [false, true, true, true]);
+    // $19 checkout: no page, nothing to copy in /portal.
+    const p19 = await provisionCustomer('tier19@example.com', { custom_fields: [{ key: 'businessname', text: { value: 'Tier Nineteen Lawn' } }] }, { plan: 'leads', sendWelcome: false });
+    assert.equal(p19.page, null); assert.equal(p19.noPage, 'plan');
+    assert.equal((await store.get('cust:tier19@example.com')).clientSlug, undefined);
+    assert.equal((await get(await signIn('tier19@example.com'))).page, null);
+    // Starter checkout: the page is made and /portal has its link.
+    const p49 = await provisionCustomer('tier49@example.com', { custom_fields: [{ key: 'businessname', text: { value: 'Tier Fortynine Roofing' } }] }, { plan: 'starter', sendWelcome: false });
+    const slug = p49.page.slug;
+    const c49 = await signIn('tier49@example.com');
+    assert.match((await get(c49)).page.url, /\/c\/tier-fortynine-roofing\/$/);
+    assert.equal((await pageFn(new Request(`https://x.test/c/${slug}/`))).status, 200);
+    const send = () => leadFn(new Request('https://x.test/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: slug, name: 'Kim', phone: '913-204-7788', tcpa_consent: true }) }));
+    assert.equal((await send()).status, 200);
+    // Down to $19: the page shows "currently unavailable" and takes no leads; old requests stay in their list.
+    await upsertCustomer('tier49@example.com', { plan: 'leads' });
+    assert.equal(await pageBlock(await store.get(`client:${slug}`)), 'plan');
+    const gone = await pageFn(new Request(`https://x.test/c/${slug}/`));
+    assert.equal(gone.status, 404); assert.match(await gone.text(), /currently unavailable/);
+    assert.equal((await send()).status, 503);
+    const dd = await get(c49);
+    assert.equal(dd.page, null); assert.ok(dd.requests.some((q) => q.source === 'Your lead page' && q.name === 'Kim'), 'requests from the page stay');
+    // Admin sees why.
+    const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+    const ac = login.headers.get('set-cookie').split(';')[0];
+    const list = await (await admin(new Request('https://x.test/api/admin/customers', { headers: { cookie: ac } }))).json();
+    assert.equal(list.rows.find((r) => r.email === 'tier49@example.com').leadPage.planHidden, true);
+    assert.equal((await (await admin(new Request('https://x.test/api/admin/customer?email=tier49%40example.com', { headers: { cookie: ac } }))).json()).leadPage.block, 'plan');
+    // Back up to Starter: the same page is live again.
+    await upsertCustomer('tier49@example.com', { plan: 'starter' });
+    assert.equal((await pageFn(new Request(`https://x.test/c/${slug}/`))).status, 200);
+    // $19 customer upgrades in Stripe: their page is made then.
+    await store.set('stripe-sub:sub_t81up', { email: 'tier19@example.com' });
+    const up = await webhook(signed({ id: 'evt_t81up', type: 'customer.subscription.updated', data: { object: { id: 'sub_t81up', customer: 'cus_t81up', status: 'active', items: { data: [{ price: { unit_amount: 4900, recurring: { interval: 'month' } }, quantity: 1 }] } } } }));
+    assert.equal(up.status, 200);
+    const t19 = await store.get('cust:tier19@example.com');
+    assert.equal(t19.plan, 'starter'); assert.ok(t19.clientSlug, 'page made on upgrade');
+    assert.equal((await store.get(`client:${t19.clientSlug}`)).name, 'Tier Nineteen Lawn');
+    assert.match((await get(await signIn('tier19@example.com'))).page.url, /\/c\/tier-nineteen-lawn\/$/);
+  } finally {
+    for (const e of emails) { const c = await store.get(`cust:${e}`); if (c?.clientSlug) await deleteClient(c.clientSlug).catch(() => {}); await store.del(`cust:${e}`); }
+    for (const k of ['stripe-sub:sub_t81up', 'stripe-event:evt_t81up']) await store.del(k);
+  }
+});
+
+test('Live Demo: admin only, sample leads made for the prospect, and a /c/ preview that cannot send anything', async () => {
+  const store = db();
+  const { demoData, demoProspect } = await import('../netlify/lib/demo.mjs');
+  const leadFn = (await import('../netlify/functions/client-lead.mjs')).default;
+  // Signed out, or signed in only as a customer: nothing.
+  for (const p of ['demo?business=Sky', 'demo-page?business=Sky']) {
+    assert.equal((await admin(new Request(`https://x.test/api/admin/${p}`))).status, 401);
+    assert.equal((await admin(new Request(`https://x.test/api/admin/${p}`, { headers: { cookie: 'rkc_my=someone' } }))).status, 401);
+  }
+  const login = await admin(new Request('https://x.test/api/admin/login', { method: 'POST', headers: { 'x-rkc': '1', 'content-type': 'application/json' }, body: JSON.stringify({ password: 'correct horse' }) }));
+  const ac = login.headers.get('set-cookie').split(';')[0];
+  const before = (await store.keys('')).length;
+  const x = await (await admin(new Request('https://x.test/api/admin/demo?business=Sky%20Roofing&trade=roofing&city=Olathe&plan=starter', { headers: { cookie: ac } }))).json();
+  assert.deepEqual(x.prospect, { business: 'Sky Roofing', trade: 'roofing', city: 'Olathe', plan: 'starter' });
+  const d = x.data;
+  assert.equal(d.business, 'Sky Roofing'); assert.equal(d.planKey, 'starter'); assert.equal(d.industry, 'Roofing');
+  assert.match(d.page.url, /\/c\/sky-roofing\/$/); assert.match(d.page.preview, /^\/api\/admin\/demo-page\?/);
+  assert.ok(d.requests.some((q) => q.tag === 'Inbound Quote') && d.requests.some((q) => q.tag === 'Local Prospect'));
+  assert.ok(['new', 'called', 'quoted', 'won'].every((s) => d.requests.some((q) => q.status === s)), 'every stage has a lead');
+  const phones = [...d.requests, ...x.incoming].map((q) => q.phone);
+  assert.ok(phones.every((p) => /^\(\d{3}\) 555-01\d\d$/.test(p)), 'fictional 555-01xx numbers only');
+  assert.equal(d.stats.total, d.requests.length); assert.equal(d.stats.newCount, d.requests.filter((q) => q.status === 'new').length);
+  assert.ok(x.incoming.length >= 5 && x.incoming.every((q) => q.tag === 'Inbound Quote'));
+  assert.ok(x.services.includes('Roof replacement'));
+  // The $19 plan in the demo has no lead page and no contracts; bad input is cleaned up; same prospect, same sample.
+  const lite = demoData({ business: 'Lite Lawn', trade: 'landscaping', city: 'Lenexa', plan: 'leads' });
+  assert.equal(lite.data.page, null); assert.deepEqual(lite.data.contracts, []);
+  const odd = demoProspect({ business: '<b>Bad</b>'.repeat(30), trade: 'nope', plan: 'gold' });
+  assert.equal(odd.trade, 'roofing'); assert.equal(odd.plan, 'professional'); assert.ok(odd.business.length <= 80 && !/[<>]/.test(odd.business));
+  const now = Date.now();
+  assert.deepEqual(demoData({ business: 'A', trade: 'hvac', city: 'Liberty' }, { now }).data.requests, demoData({ business: 'A', trade: 'hvac', city: 'Liberty' }, { now }).data.requests);
+  // The /c/ preview: their name and services, not indexed, and its form and call button go nowhere.
+  const pr = await admin(new Request('https://x.test/api/admin/demo-page?business=Sky%20Roofing&trade=roofing&city=Olathe', { headers: { cookie: ac } }));
+  assert.equal(pr.status, 200); assert.match(pr.headers.get('content-type'), /text\/html/); assert.match(pr.headers.get('x-robots-tag'), /noindex/);
+  const html = await pr.text();
+  assert.match(html, /Preview of Sky Roofing's lead page/); assert.match(html, /Roof replacement/);
+  assert.match(html, /action="#"/); assert.match(html, /name="client_id" value=""/); assert.match(html, /sendBeacon=function\(\)\{return true\}/);
+  assert.equal((await leadFn(new Request('https://x.test/api/client-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: '', name: 'Kim', phone: '913-204-7788', tcpa_consent: true }) }))).status, 404);
+  assert.equal((await store.keys('')).length, before, 'the demo saves nothing');
+});

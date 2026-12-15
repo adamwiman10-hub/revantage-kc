@@ -1,6 +1,7 @@
-// Sends private-work lead alerts to paying customers. Leads only and Starter
-// get them weekly; Professional and Enterprise every day there is something
-// new. Each lead goes to a customer once (remembered in leadsent:<email>).
+// Sends private-work lead alerts to paying customers. Leads only ($19) gets
+// them weekly (its leads are in /portal every day); Starter, Professional and
+// Enterprise ($49+) every day there is something new. Each lead goes to a
+// customer once (remembered in leadsent:<email>).
 import { publishableLeads, leadPublishable } from './enrich.mjs';
 import { db, getAll, PLANS } from './core.mjs';
 import { leadsFor, buildLeadAlert, unsubUrl } from './emails.mjs';
@@ -11,7 +12,7 @@ import { contactRank } from './reach.mjs';
 const MAX = 15;
 const FRESH_DAYS = 10;
 export const MIN_SCORE = 55;
-const everyDays = (plan) => (plan === 'leads' || plan === 'starter' ? 7 : 1);
+const everyDays = (plan) => (plan === 'leads' ? 7 : 1);
 
 export function pendingFor(c, items, sentIds, now = Date.now()) {
   const cutoff = now - FRESH_DAYS * 86400e3;

@@ -13,11 +13,11 @@ import { notifyPrefs, textingReady } from '../lib/leadnotify.mjs';
 import { normPhone } from '../lib/clients.mjs';
 import { canSendGmail, sendGmail } from '../lib/mailer.mjs';
 import { stripeOn, stripeApi, priceFor, planOfSession } from '../lib/stripe.mjs';
-import { provisionCustomer } from '../lib/provision.mjs';
-import { syncCustomer, assignedFor, tradeKnown, ASSIGNED_ID } from '../lib/assign.mjs';
+import { provisionCustomer, CITY_STATE } from '../lib/provision.mjs';
+import { syncCustomer, assignedFor, tradeKnown, ASSIGNED_ID, poolStamp } from '../lib/assign.mjs';
 import { notifyOwner } from '../lib/notify.mjs';
-import { INDUSTRY_LABELS, score, rankLeads } from '../lib/match.mjs';
-import { getClient, statsFor, leadsFor as pageLeads } from '../lib/clients.mjs';
+import { INDUSTRY_LABELS, TRADE_CHOICES, score, rankLeads } from '../lib/match.mjs';
+import { getClient, saveClient, statsFor, leadsFor as pageLeads, planHasPage } from '../lib/clients.mjs';
 import { recentAwards, subLeadsFor } from '../lib/awards.mjs';
 
 const DAYS = 30;
@@ -41,6 +41,20 @@ const site = (req) => (process.env.SITE_URL || new URL(req.url).origin).replace(
 async function body(req) { try { return await req.json(); } catch { return {}; } }
 export const codeHash = (email, code) => crypto.createHmac('sha256', key()).update(`code|${email}|${code}`).digest('base64url');
 const paid = (c) => !!PLANS[c.plan] && ['active', 'trialing', 'past_due'].includes(c.status);
+
+/* ---- first visit after checkout: a short setup (see route 'setup') ----
+   Shown to paying customers who haven't finished it and whose profile has no trade or services yet
+   (people who filled in the full profile form already are not asked again). */
+const PLAN_49 = new Set(['starter', 'professional', 'enterprise']);
+export const needsSetup = (c) => paid(c) && !c.onboardedAt && !(tradeKnown(c.profile || {}) && String(c.profile?.services || '').trim());
+// "example.com", "https://…", or a Google Business / Maps link. Empty is fine (the question is optional).
+export function cleanLink(v) {
+  let u = String(v ?? '').trim().slice(0, 300);
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+  try { const x = new URL(u); return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(x.hostname) ? x.href : null; } catch { return null; }
+}
+const listOf = (v, n, each) => String(v || '').split(/[,;\n]+/).map((x) => x.trim().slice(0, each)).filter(Boolean).slice(0, n);
 
 export default async (req) => {
   const url = new URL(req.url);
@@ -155,29 +169,34 @@ export default async (req) => {
     const items = pool.filter((l) => leadPublishable(l) || ownerable(l));
     // Their lead list is kept up to date: a first batch on the first visit after checkout (usually the
     // webhook did it already), then new leads that fit them as they come in.
-    if (!as) await syncCustomer(email, { pool: { items: pool, fetchedAt: pub.fetchedAt || '' } }).catch((e) => console.error('assign', e.message));
+    if (!as) await syncCustomer(email, { pool: { items: pool, fetchedAt: poolStamp(pub) } }).catch((e) => console.error('assign', e.message));
     const ownerUsed = (await store.get(`ownerclicks:${email}:${statMonth()}`))?.n || 0;
     const states = new Map((await getAll(`leadstate:${email}:`)).map((x) => [x.id, x]));
     const mine = leadsFor(c.profile, items).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const s = site(req);
     // Their lead page: quote requests, visits and calls.
     let page = null;
-    const cl = c.clientSlug ? await getClient(c.clientSlug) : null;
+    const cl0 = c.clientSlug ? await getClient(c.clientSlug) : null;
+    // The $19 Leads plan has no lead page: it stays hidden (here and on the web) until they move up.
+    const cl = cl0 && planHasPage(c.plan) ? cl0 : null;
+    // Quote requests and missed calls from their page, newest first (kept in their list even on $19).
+    const fromPage = cl0 ? (await pageLeads(cl0.slug, 5000)).filter((l) => (l.event === 'lead' || l.event === 'missed_call') && !l.test) : [];
+    const pageRequests = fromPage.map((l) => ({ id: l.id, at: l.at, name: l.event === 'missed_call' ? 'Missed call' : l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address || [l.missed?.city, l.missed?.state].filter(Boolean).join(', '), message: l.fields.message, source: l.event === 'missed_call' ? 'Missed call' : 'Your lead page', tag: 'Inbound Quote', status: l.status || 'new', amount: l.amount || '' }));
     if (cl) {
       const st = await statsFor(cl.slug, 30, now);
       const byDay = new Map(st.rows.map((r) => [r.day, r]));
       const series = Array.from({ length: 14 }, (_, i) => { const d = new Date(now - (13 - i) * 86400e3).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); const r = byDay.get(d) || {}; return { day: d, views: r.views || 0, leads: (r.leads || 0) + (r.calls || 0) }; });
-      // Quote requests and missed calls from their page, newest first.
-      const all = (await pageLeads(cl.slug, 5000)).filter((l) => (l.event === 'lead' || l.event === 'missed_call') && !l.test);
+      const all = fromPage;
       const wk = (a, b) => all.filter((l) => { const t = now - new Date(l.at).getTime(); return t >= a * 86400e3 && t < b * 86400e3; }).length;
       page = {
         url: `${s}/c/${cl.slug}/`, live: cl.active !== false, hidden: !!cl.hidden, crm: !!cl.webhook, sendTo: cl.email || '',
         views: st.views, calls: st.calls, leads30: st.leads, thisWeek: wk(0, 7), lastWeek: wk(7, 14), series,
-        requests: all.map((l) => ({ id: l.id, at: l.at, name: l.event === 'missed_call' ? 'Missed call' : l.fields.name, phone: l.fields.phone, email: l.fields.email, service: l.fields.service, address: l.fields.address || [l.missed?.city, l.missed?.state].filter(Boolean).join(', '), message: l.fields.message, source: l.event === 'missed_call' ? 'Missed call' : 'Your lead page', status: l.status || 'new', amount: l.amount || '' })),
+        requests: pageRequests,
       };
     }
+    // Every row is tagged: Inbound Quote (a person asked for a quote) or Local Prospect (a lead we found).
     // Homeowners who asked Revantage KC for quotes and were sent to this customer.
-    const homeowners = (await getAll(`quotelead:${email}:`)).map((q) => ({ id: q.id, at: q.at, name: q.fields?.name, phone: q.fields?.phone, email: q.fields?.email, service: q.trade || q.fields?.trade, address: q.fields?.address, message: q.fields?.details, source: 'Revantage KC', status: q.status || 'new', amount: q.amount || '' }));
+    const homeowners = (await getAll(`quotelead:${email}:`)).map((q) => ({ id: q.id, at: q.at, name: q.fields?.name, phone: q.fields?.phone, email: q.fields?.email, service: q.trade || q.fields?.trade, address: q.fields?.address, message: q.fields?.details, source: 'Revantage KC', tag: 'Inbound Quote', status: q.status || 'new', amount: q.amount || '' }));
     // Leads we matched to them automatically (assign.mjs). Phone and email are the latest we have.
     const poolById = new Map(pool.map((l) => [l.id, l]));
     const matched = (await assignedFor(email)).items.map((a) => {
@@ -185,9 +204,9 @@ export default async (req) => {
       const ct = l.contact || a.lead?.contact || {};
       const st = states.get(a.leadId) || {};
       return { id: a.id, leadId: a.leadId, kind: 'match', at: a.at, name: ct.company || ct.name || companyOf(l)?.name || l.title || l.type || 'Lead', phone: ct.phone || '', email: ct.email || '',
-        service: l.type || '', address: l.address || '', url: l.url || '', source: l.source || 'Revantage KC', status: st.status || (st.contacted ? 'called' : 'new'), amount: st.amount || '' };
+        service: l.type || '', address: l.address || '', url: l.url || '', source: l.source || 'Revantage KC', tag: 'Local Prospect', status: st.status || (st.contacted ? 'called' : 'new'), amount: st.amount || '' };
     });
-    const routed = [...(page?.requests || []), ...homeowners, ...matched].sort((a, b) => b.at.localeCompare(a.at));
+    const routed = [...pageRequests, ...homeowners, ...matched].sort((a, b) => b.at.localeCompare(a.at));
     const requests = routed.slice(0, 300);
     if (page) page.requests = page.requests.slice(0, 50);
     // Top cards: every lead sent to them, this calendar month (Kansas City time), and the ones not called yet.
@@ -212,6 +231,12 @@ export default async (req) => {
     };
     return json({
       contact, month, page, requests, stats, notify, planKey: c.plan, tradeKnown: tradeKnown(c.profile || {}),
+      // The after-checkout setup, filled in with what they gave at checkout.
+      setup: !as && needsSetup(c) ? {
+        plan49: PLAN_49.has(c.plan), hasPage: !!cl, trades: TRADE_CHOICES,
+        prefill: { business_name: c.profile?.business_name || '', industry: tradeKnown(c.profile || {}) ? c.profile.industry : '', city: c.profile?.city || '',
+          phone: c.notify?.smsTo || c.profile?.phone || '', service_area: c.profile?.service_area || '', services: c.profile?.services || '', website: c.profile?.website || '' },
+      } : null,
       email, business: c.profile?.business_name || '', name: c.profile?.contact_name || '',
       plan: PLANS[c.plan]?.label || null, status: c.status, paid: paid(c),
       industry: INDUSTRY_LABELS[c.profile?.industry] || '',
@@ -231,6 +256,45 @@ export default async (req) => {
         return biz && { winner: a.winner, amount: a.amount, at: a.at, title: a.opp.title, agency: a.opp.agency, city: a.opp.city, state: a.opp.state, phone: biz.phone, email: biz.email, website: biz.website, person: biz.person, jobTitle: biz.title, verified: biz.verified, verifiedAt: biz.verifiedAt };
       }).filter(Boolean).slice(0, 10) : [],
     });
+  }
+
+  /* ---- after-checkout setup: business name, trade and city (from checkout) plus 4 questions ----
+     Saved on their customer record: profile (business_name, industry, city, state, service_area,
+     services, website, phone if they had none) and notify.smsTo (the number for lead alert texts;
+     texts only go out if they ticked the box). $49+ plans: their /c/ page shows the services and cities. */
+  if (route === 'setup' && m === 'POST') {
+    if (!paid(c)) return json({ error: 'Not found' }, 404);
+    const b = await body(req);
+    const one = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+    const f = { business_name: one(b.business_name, 120), industry: String(b.industry || ''), city: one(b.city, 80), service_area: one(b.service_area, 300), services: String(b.services ?? '').trim().slice(0, 2000) };
+    const ph = normPhone(b.phone);
+    const website = cleanLink(b.website);
+    const bad = !f.business_name ? 'Enter your business name.' : !TRADE_CHOICES.some(([k]) => k === f.industry) ? 'Choose your trade.' : !f.city ? 'Enter the city your business is in.'
+      : !ph ? 'Enter a 10-digit phone number for lead alerts.' : !f.service_area ? 'List the cities you cover.' : !f.services ? 'List your top services.'
+      : website === null ? 'That website or Google link does not look right. Leave it empty if you have none.' : '';
+    if (bad) return json({ error: bad }, 400);
+    const p = c.profile || {};
+    const now = new Date().toISOString();
+    const profile = { ...f, website, state: CITY_STATE[f.city.toLowerCase()] || p.state || 'MO', ...(p.phone ? {} : { phone: ph.pretty }) };
+    // Texts need their OK for this number; email alerts stay as they were.
+    const prev = c.notify || {};
+    const same = !!prev.sms && prev.smsTo === ph.pretty;
+    const sms = !!b.sms || same;
+    const notify = { ...prev, email: prev.email !== false, sms, smsTo: ph.pretty, smsConsentAt: sms ? (same && prev.smsConsentAt) || now : prev.smsConsentAt || null };
+    let pageUrl = null;
+    if (PLAN_49.has(c.plan) && c.clientSlug) {
+      const cl = await getClient(c.clientSlug);
+      if (cl) {
+        try {
+          const changed = (k) => profile[k] !== p[k];
+          const pg = await saveClient({ slug: cl.slug, name: changed('business_name') ? profile.business_name : cl.name, city: changed('city') ? profile.city : cl.city, state: changed('city') ? profile.state : cl.state,
+            niche: changed('industry') && profile.industry !== 'other' ? INDUSTRY_LABELS[profile.industry] : cl.niche, services: listOf(profile.services, 12, 80), areas: listOf(profile.service_area, 12, 40) });
+          pageUrl = `${site(req)}/c/${pg.slug}/`;
+        } catch (e) { console.error('setup page', e.message); }
+      }
+    }
+    await upsertCustomer(email, { profile, notify, onboardedAt: now, event: `Finished setup in /portal: ${INDUSTRY_LABELS[profile.industry]} in ${profile.city}, covers ${profile.service_area}; alerts to ${ph.pretty}${sms ? ' (texts on)' : ''}${pageUrl ? '; lead page updated' : ''}` });
+    return json({ ok: true, page: pageUrl });
   }
 
   /* ---- how they hear about new leads: email and/or text ---- */

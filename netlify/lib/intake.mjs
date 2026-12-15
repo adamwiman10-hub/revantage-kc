@@ -100,8 +100,10 @@ export async function tooMany(ip, limit = 6) {
 
 /* ---------- the intake itself ---------- */
 // fields: name, phone, email, city, zip, address, trade, details, budget, start_date, contact_method, who, timeline
-// meta:   { source, partner, partnerLeadId, consent: { given, text, at, ip, userAgent, url }, photos: [File] }
-export async function acceptQuote(raw, meta, { tradeLabel = '', fetchFn } = {}) {
+// meta:   { source, partner, partnerLeadId, imported, consent: { given, text, at, ip, userAgent, url }, photos: [File] }
+//         imported: from an uploaded list (ingest.mjs), so no text-message check (nobody is on the page)
+// route:  passed on to routeQuote (customers and recent counts, when sending many at once)
+export async function acceptQuote(raw, meta, { tradeLabel = '', fetchFn, route = {} } = {}) {
   const f = { ...raw };
   const phone = normPhone(f.phone);
   if (!phone) return { error: 'Please enter a 10-digit phone number so contractors can call you back.', status: 422 };
@@ -135,7 +137,7 @@ export async function acceptQuote(raw, meta, { tradeLabel = '', fetchFn } = {}) 
     source: meta.source || 'Website', ...(meta.partner ? { partner: meta.partner, partnerLeadId: String(meta.partnerLeadId || '').slice(0, 100) } : {}),
     consent: { text: String(c.text || CONSENT_TEXT).slice(0, 1000), at: c.at || new Date().toISOString(), ip: String(c.ip || '').slice(0, 64), userAgent: String(c.userAgent || '').slice(0, 300), url: String(c.url || '').slice(0, 300) } };
   if (meta.photos?.length) sub.photos = await savePhotos(meta.photos, sub.id);
-  const verifying = verifyOn() && !meta.partner;
+  const verifying = verifyOn() && !meta.partner && !meta.imported;
   if (verifying) {
     sub.status = 'unverified';
     try { await startVerify(phone.e164, fetchFn); } catch (e) { sub.status = 'new'; sub.verifyError = String(e.message || e).slice(0, 200); }
@@ -144,7 +146,7 @@ export async function acceptQuote(raw, meta, { tradeLabel = '', fetchFn } = {}) 
   await store.set(dupKey, { id: sub.id, at: sub.created });
   if (meta.partner && meta.partnerLeadId) await store.set(`partnerlead:${meta.partner}:${String(meta.partnerLeadId).slice(0, 100)}`, { id: sub.id, at: sub.created });
   if (sub.status === 'unverified') return { sub, verify: true, token: verifyToken(sub.id) };
-  sub.sentTo = await routeQuote(sub, { tradeLabel }).catch(() => []);
+  sub.sentTo = await routeQuote(sub, { tradeLabel, ...route }).catch(() => []);
   await store.set(`sub:${sub.id}`, sub);
   return { sub };
 }

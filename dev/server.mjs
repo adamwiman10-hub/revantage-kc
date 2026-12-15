@@ -23,6 +23,7 @@ const routes = {
   '/api/photo': (await import('../netlify/functions/photo.mjs')).default,
   '/api/verify-phone': (await import('../netlify/functions/verify-phone.mjs')).default,
   '/api/partner/leads': (await import('../netlify/functions/partner.mjs')).default,
+  '/api/leads/ingest': (await import('../netlify/functions/leads-ingest.mjs')).default,
   '/.netlify/functions/enrich-background': (await import('../netlify/functions/enrich-background.mjs')).default,
 };
 const admin = (await import('../netlify/functions/admin.mjs')).default;
