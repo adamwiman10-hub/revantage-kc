@@ -13,7 +13,7 @@ export default async () => {
   }
   try {
     const r = await refreshLeads();
-    await db().set('log:leads-daily', { at: new Date().toISOString(), ok: true, count: r.count });
+    await db().set('log:leads-daily', { at: new Date().toISOString(), ok: true, count: r.count, assigned: r.assigned ? { customers: r.assigned.customers, added: r.assigned.added, error: r.assigned.error } : null });
   } catch (e) {
     await db().set('log:leads-daily', { at: new Date().toISOString(), ok: false, error: String(e.message || e) });
   }

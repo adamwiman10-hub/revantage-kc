@@ -6,6 +6,7 @@ import { db, json, normEmail, upsertCustomer, safeEqual, id, getAll } from '../l
 import { setBillingHold, HOLD_STATUSES } from '../lib/clients.mjs';
 import { provisionCustomer } from '../lib/provision.mjs';
 import { AMOUNTS } from '../lib/stripe.mjs';
+import { seedCustomer } from '../lib/assign.mjs';
 import { findByRef } from '../lib/core.mjs';
 
 export function verify(raw, header, secret, now = Date.now()) {
@@ -60,6 +61,7 @@ export default async (req) => {
   const store = db();
   if (await store.get(`stripe-event:${event.id}`)) return json({ ok: true, duplicate: true });
   const o = event.data?.object || {};
+  let firstBatch = '';
 
   if (event.type === 'checkout.session.completed' && o.mode === 'subscription') {
     const email = normEmail(o.customer_details?.email || o.customer_email);
@@ -78,11 +80,12 @@ export default async (req) => {
       if (ref && !cur?.referredBy) { const r = await findByRef(String(ref).toLowerCase()); if (r && r.email !== email) await upsertCustomer(email, { referredBy: r.email, event: `Referred by ${r.email}` }); }
       // No manual step: their lead page is made now and a welcome email goes out.
       const prov = await provisionCustomer(email, o, { site: (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, ''), plan }).catch((e) => ({ error: String(e.message || e) }));
+      firstBatch = email;
       const sid = id();
       await store.set(`sub:${sid}`, { id: sid, kind: 'payment', label: 'New subscription', created: new Date().toISOString(), status: 'new', email, fields: { plan, amount: (o.amount_total || 0) / 100 } });
       const site = (process.env.SITE_URL || new URL(req.url).origin).replace(/\/$/, '');
       const dollars = (o.amount_total || 0) / 100;
-      await notifyOwner(`New paying customer: ${plan || 'unknown'} plan, $${dollars} a month`, [['Email', email], ['Name', o.customer_details?.name], ['Plan', plan], ['Amount', `$${dollars} per month`], ['Lead page', prov.page ? `${site}/c/${prov.page.slug}/ (made automatically)` : `Not made: ${prov.error || 'unknown'}`], ['Welcome email', prov.welcome?.ok ? 'Sent' : prov.welcome?.error || 'Not sent (Gmail not set up)']], `${site}/admin/#customer:${encodeURIComponent(email)}`);
+      await notifyOwner(`New paying customer: ${plan || 'unknown'} plan, $${dollars} a month`, [['Email', email], ['Name', o.customer_details?.name], ['Plan', plan], ['Amount', `$${dollars} per month`], ['Lead page', prov.page ? `${site}/c/${prov.page.slug}/ (made automatically)` : `Not made: ${prov.error || 'unknown'}`], ['Welcome email', prov.welcome?.ok ? 'Sent' : prov.welcome?.error || 'Not sent (Gmail not set up)'], ['Leads in their dashboard', 'Added automatically: leads that fit their trade and city, then new ones every morning']], `${site}/admin/#customer:${encodeURIComponent(email)}`);
     }
   } else if (SUB_EVENTS.has(event.type)) {
     // Find the customer by subscription, or by their Stripe customer id.
@@ -101,6 +104,9 @@ export default async (req) => {
     }
   }
   await store.set(`stripe-event:${event.id}`, { at: new Date().toISOString(), type: event.type });
+  // Last, so a slow first batch can't make Stripe send the event again: their dashboard starts
+  // full of leads that fit their trade and city (assign.mjs). Their first visit does it too, as a backup.
+  if (firstBatch) await seedCustomer(firstBatch).catch((e) => console.error('first batch', e.message));
   return json({ ok: true });
 };
 export const config = { path: '/api/stripe-webhook' };

@@ -11,6 +11,11 @@ export const SETTINGS = {
   OWNER_AUTO: { label: 'Also look up property owners automatically every morning (costs more)', type: 'bool', on: 'yes', off: 'no' },
   SKIPTRACE_DAILY_MAX: { label: 'Most automatic owner lookups per day', type: 'number', def: 25 },
   GOOGLE_KEEP_HOURS: { label: 'Hours a Google phone is shown before it is refreshed', type: 'number', def: 24 },
+  AUTO_FIRST_BATCH: { label: 'Leads put in a new customer\'s dashboard right after checkout', type: 'number', def: 15 },
+  AUTO_LEADS_CAP_LEADS: { label: 'Most matched leads added per month: Leads only plan (0 = no limit)', type: 'number', def: 0 },
+  AUTO_LEADS_CAP_STARTER: { label: 'Most matched leads added per month: Starter plan (0 = no limit)', type: 'number', def: 0 },
+  AUTO_LEADS_CAP_PROFESSIONAL: { label: 'Most matched leads added per month: Professional plan (0 = no limit)', type: 'number', def: 0 },
+  AUTO_LEADS_CAP_ENTERPRISE: { label: 'Most matched leads added per month: Enterprise plan (0 = no limit)', type: 'number', def: 0 },
 };
 
 const original = {}; // the Netlify values, before any saved setting

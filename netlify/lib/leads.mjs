@@ -470,8 +470,15 @@ export async function refreshLeads() {
   const items = [...storms, ...opDev, ...olPlan, ...opRent, ...permits, ...op, ...olathe, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   for (const i of items) i.strength = leadStrength({ type: i.type });
+  // When each lead first came into the pool (assign.mjs adds new ones to customers' dashboards).
+  const prevSeen = new Map(prev.items.map((i) => [i.id, i.seen || prev.fetchedAt || i.date || '']));
+  for (const i of items) i.seen = prevSeen.get(i.id) || nowIso;
   // Phones and emails are added by the contact enrichment job (enrich.mjs), not here.
-  const data = { fetchedAt: new Date().toISOString(), items, sources };
+  const data = { fetchedAt: nowIso, items, sources };
   await db().set('leads:public', data);
-  return { count: items.length, sources };
+  // New leads go straight into the dashboards of the paying customers they fit (assign.mjs).
+  let assigned;
+  try { assigned = await (await import('./assign.mjs')).assignNewLeads(data); }
+  catch (e) { assigned = { error: String(e.message || e).slice(0, 300) }; }
+  return { count: items.length, sources, assigned };
 }

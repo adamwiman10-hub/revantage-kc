@@ -398,6 +398,8 @@ export default async (req) => {
       const r = await sendLeadAlert(c, leads, site);
       const name = c.profile?.business_name || c.email;
       for (const l of leads) await store.set(`leadmark:${l.id}`, { id: l.id, sentTo: name, note: 'Emailed from Find matches', at: r.at });
+      // They show in the customer's dashboard lead list too.
+      await (await import('../lib/assign.mjs')).assignByHand(c, attachContacts(leads, await loadContacts())).catch(() => {});
       return json({ ok: true, count: leads.length, ...r });
     }
     if (route === 'quote-send' && m === 'POST') {
@@ -415,6 +417,9 @@ export default async (req) => {
       const mark = { id: q.id, sentTo, note: 'Emailed with contact details', at: new Date().toISOString() };
       await store.set(`leadmark:${q.id}`, mark);
       await upsertCustomer(c.email, { event: `Quote request sent: ${TRADES[q.fields?.trade] || 'job'} in ${q.fields?.address || ''}` });
+      // It shows in the customer's dashboard lead list, and counts toward the 3-contractor limit.
+      if (!(await store.get(`quotelead:${c.email}:${q.id}`))) await store.set(`quotelead:${c.email}:${q.id}`, { id: q.id, to: c.email, at: mark.at, fields: q.fields, trade: TRADES[q.fields?.trade] || '', status: 'new', email: { ok: true } });
+      if (!(q.sentTo || []).some((x) => x.email === c.email)) await store.set(`sub:${q.id}`, { ...q, sentTo: [...(q.sentTo || []), { email: c.email, name, ok: true }] });
       return json({ ok: true, mark });
     }
     if (route === 'lead-mark' && m === 'POST') {

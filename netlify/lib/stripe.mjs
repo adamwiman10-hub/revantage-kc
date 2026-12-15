@@ -76,6 +76,9 @@ export async function createCheckout({ plan, site, email = '', ref = '' }, { fet
   if (!price) return null;
   const params = {
     mode: 'subscription',
+    // Stripe turns Managed Payments on by default for new accounts, and then refuses
+    // products with no tax code. Our payment links have it off, so match them.
+    managed_payments: { enabled: 'false' },
     line_items: [{ price, quantity: 1 }],
     success_url: `${site}/portal?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${site}/pricing.html`,
