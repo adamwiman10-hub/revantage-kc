@@ -116,6 +116,7 @@ export function costOf(stats) {
   }
   return { by, total: Math.round(total * 100) / 100 };
 }
+import { withResearched } from './leadcontacts.mjs';
 import { skipOn, skipProvider, skipCost, skipDailyMax, showDnc, addrKey, parseAddress, bestPhone } from './skiptrace.mjs';
 export { addrKey, parseAddress };
 export const budget = () => Number(env('ENRICH_MONTHLY_BUDGET')) || 10;
@@ -478,9 +479,10 @@ export async function enrichCompany(co, { stats = {}, cfg = { off: {} }, force =
 /* ---------- applying contacts to leads ---------- */
 export async function loadContacts() {
   await applySettings();
-  const [recs, manual, addrs, owners, research] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:'), getAll('owner:'), getAll('research:')]);
+  // leadcontacts: researched contacts from Admin → Import contacts. leadresearch: (Admin-only suggestions) is never read here.
+  const [recs, manual, addrs, owners, research, imported] = await Promise.all([getAll('contact:'), getAll('leadcontact:'), getAll('addrbiz:'), getAll('owner:'), getAll('research:'), getAll('leadcontacts:').catch(() => [])]);
   return { byKey: new Map(recs.map((r) => [r.key, r])), byLead: new Map(manual.map((m) => [m.leadId, m])), byAddr: new Map(addrs.map((r) => [r.key, r])), byOwner: new Map(owners.map((o) => [o.key, o])),
-    byResearch: new Map(research.filter((r) => r.leadId).map((r) => [r.leadId, r])) };
+    byResearch: new Map(research.filter((r) => r.leadId).map((r) => [r.leadId, r])), byImport: new Map(imported.filter((r) => r.leadId).map((r) => [r.leadId, r])) };
 }
 // A researched contact shown to customers: high or medium confidence, or a low one the admin approved. Never a rejected one.
 export const researchShown = (k) => !!k && !!k.company && k.review !== 'rejected' && (k.confidence !== 'low' || k.review === 'approved');
@@ -491,8 +493,10 @@ const linkMeta = (k, r) => (k ? { relationship: k.relationship || '', confidence
 // and the number to call on the lead itself (lead.phone, lead.website), which /portal shows as a tap-to-call link.
 // This happens each time leads are read, never saved into leads:public, so a Google number is only shown while it is fresh.
 const withPhone = (l) => (l.contact?.phone ? { ...l, phone: l.contact.phone, website: l.contact.website || l.website || '' } : l);
+// Researched contacts (leadcontacts.mjs) are added as lead.contacts: only confirmed or admin-approved ones.
 export function attachContacts(items, book, now = Date.now()) {
-  return attachEach(items, book, now).map(withPhone);
+  const imp = book.byImport || new Map();
+  return attachEach(items, book, now).map((l) => withResearched(l, imp.get(l.id))).map(withPhone);
 }
 function attachEach(items, { byKey, byLead, byAddr = new Map(), byOwner = new Map(), byResearch = new Map() }, now) {
   return items.map((l) => {
@@ -548,7 +552,7 @@ export function hasContact(l) {
   const c = l.contact;
   if (!c) return false;
   const phone = !!normPhone(c.phone); const email = validBizEmail(c.email);
-  if (c.source === 'admin') return phone || email;
+  if (c.source === 'admin' || c.source === 'research-import') return phone || email;
   if (COMMERCIAL.test(`${l.type} ${l.title}`)) return phone || email;
   return phone; // builders and developers need a phone
 }

@@ -11,6 +11,8 @@ export default async () => {
   try {
     await applySettings({ force: true });
     await dailyPull();
+    // Apify searches started in Admin that finished while nobody was watching.
+    await (await import('../lib/apify.mjs')).importPending().catch(() => null);
   } catch (e) {
     await db().set('log:gplaces-daily', { at: new Date().toISOString(), ok: false, error: String(e.message || e) });
   }

@@ -16,6 +16,8 @@ export const SETTINGS = {
   GOOGLE_MONTHLY_CAP: { label: 'Stop Google lookups at this many a month, for each kind (Google gives 1,000 free of each)', type: 'number', def: 950 },
   GOOGLE_DAILY_PULL: { label: 'New commercial businesses the morning job pulls from Google each day (0 = off)', type: 'number', def: 25 },
   GOOGLE_DAILY_PULL_REQUESTS: { label: 'Most Google searches the morning pull may use each day (each returns up to 20 businesses)', type: 'number', def: 4 },
+  APIFY_MONTHLY_LIMIT: { label: 'Apify (any-search import) monthly spending limit, in dollars ($5 is Apify\'s free monthly credit)', type: 'number', def: 5 },
+  APIFY_COST_PER_1000: { label: 'Apify price per 1,000 places, in dollars (for the cost estimate)', type: 'number', def: 4 },
   GOOGLE_KEEP_HOURS: { label: 'Hours a Google phone is shown before it is refreshed', type: 'number', def: 24 },
   AUTO_FIRST_BATCH: { label: 'Leads put in a new customer\'s dashboard right after checkout', type: 'number', def: 15 },
   AUTO_LEADS_CAP_LEADS: { label: 'Most matched leads added per month: Leads only plan (0 = no limit)', type: 'number', def: 0 },

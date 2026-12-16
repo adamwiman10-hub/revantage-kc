@@ -51,7 +51,7 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('submit', async (e) => { e.preventDefault(); await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); });
 
 /* ---------- routing ---------- */
-const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers, enrichment, bulk, demo };
+const views = { today, inbox, customers, opportunities, leads, emails, visitors, prospects, winners, clients: customers, enrichment, cimport, bulk, demo };
 async function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'today';
   const [name, arg, extra] = h.split(':');
@@ -596,7 +596,9 @@ async function bulk() {
     <div id="b-combos" class="small"></div>
     <div id="b-log" class="small" style="margin-top:10px"></div>
     <div id="b-results"></div>
-  </section>`;
+  </section>
+  <section class="panel" id="apify"><h2>Search anything (Apify)</h2><p class="muted">Loading…</p></section>`;
+  apifyPanel();
   const $cat = $('#b-cat'), $area = $('#b-area'), $zip = $('#b-zip');
   const areaVal = () => ($area.value === 'zip' ? `zip-${$zip.value.trim()}` : $area.value);
   const showUsage = (u) => { $('#gusage-wrap').innerHTML = usagePanel(u, d.daily); };
@@ -651,12 +653,205 @@ async function bulk() {
   });
 }
 
+/* Apify any-search import (inside Bulk Pull KC Leads) */
+const money2 = (n) => `$${Number(n || 0).toFixed(2)}`;
+async function apifyPanel() {
+  const box = $('#apify'); if (!box) return;
+  let d;
+  try { d = await api('apify'); } catch (e) { box.innerHTML = `<h2>Search anything (Apify)</h2><div class="flash flash-error">${esc(e.message)}</div>`; return; }
+  let u = d.usage;
+  function spendHtml(u) { return `<div class="gu"><div class="row between"><strong>Apify spending this month</strong><span><b>${esc(money2(u.spent))}</b> / ${esc(money2(u.limit))} limit</span></div>
+      <div class="gmeter"><span style="width:${Math.min(100, Math.round((100 * (u.spent + u.pending)) / (u.limit || 1)))}%" class="${u.left <= 0 ? 'bad' : (u.spent + u.pending) / (u.limit || 1) >= 0.75 ? 'warn' : ''}"></span></div>
+      <p class="small muted" style="margin:4px 0 0">${esc(money2(u.left))} left${u.pending ? ` (${esc(money2(u.pending))} held for a search still running)` : ''} · ${esc(u.runs)} search${u.runs === 1 ? '' : 'es'}, ${esc(u.places)} places found, ${esc(u.added)} added. Change the limit in Settings.</p></div>`; }
+  const runRow = (r) => `<li><strong>"${esc(r.query)}"</strong> in ${esc(r.areaLabel)} · ${r.imported ? `${esc(r.added || 0)} new of ${esc(r.found || 0)} found${r.dupes ? `, ${esc(r.dupes)} already had` : ''} · ${esc(money2(r.spent))}` : `<span class="chip chip-info">${esc(r.status === 'READY' ? 'starting' : String(r.status || '').toLowerCase())}</span>`}${r.status && !['SUCCEEDED', 'READY', 'RUNNING'].includes(r.status) ? ` <span class="err">(${esc(r.status.toLowerCase())})</span>` : ''} · ${esc(ago(r.startedAt))}</li>`;
+  box.innerHTML = `<h2>Search anything (Apify)</h2>
+    <p class="hint">Type any search and pick a city. Apify's Google Maps Scraper finds the businesses (usually 1 to 3 minutes), and every open KC business with a phone that you don't already have is imported as a lead. Apify phones are kept; they don't disappear after a day like the Google search phones above.</p>
+    ${d.keySet ? '' : '<div class="flash flash-error">Add APIFY_API_TOKEN in Netlify (Site configuration, Environment variables, mark it secret), then deploy.</div>'}
+    <div id="a-usage">${spendHtml(u)}</div>
+    <form id="a-form" class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end;margin-top:10px">
+      <div class="field" style="margin:0;flex:1 1 220px"><label for="a-q">Search for</label><input id="a-q" maxlength="80" placeholder="property management, auto body shop, dentist office…" required></div>
+      <div class="field" style="margin:0"><label for="a-area">City</label><select id="a-area">${d.areas.map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join('')}<option value="zip">ZIP code…</option></select></div>
+      <div class="field" style="margin:0" id="a-zip-f" hidden><label for="a-zip">ZIP code</label><input id="a-zip" inputmode="numeric" maxlength="5" placeholder="64081" style="width:90px"></div>
+      <div class="field" style="margin:0"><label for="a-max">How many</label><select id="a-max">${[100, 200, 300, d.maxPerRun].map((n) => `<option value="${n}"${n === 100 ? ' selected' : ''}>up to ${n}</option>`).join('')}</select></div>
+      <div class="field" style="margin:0"><label for="a-cat">Lead type (who gets it)</label><select id="a-cat">${d.leadTypes.map((c) => `<option value="${esc(c.id)}"${c.id === 'other' ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select></div>
+      <button class="btn btn-primary" id="a-go" type="submit"${d.keySet ? '' : ' disabled'}>IMPORT FROM APIFY</button>
+    </form>
+    <p class="small" id="a-est" style="margin:6px 0 0"></p>
+    <div id="a-status" class="small" style="margin-top:10px" aria-live="polite"></div>
+    <div id="a-results"></div>
+    ${d.runs.length ? `<h3 style="margin-top:14px">Recent Apify searches</h3><ul class="plain small">${d.runs.map(runRow).join('')}</ul>` : ''}`;
+  const est = () => { const n = Number($('#a-max').value); const cost = (n / 1000) * u.per1000 + 0.01; $('#a-est').textContent = `About ${money2(cost)} for up to ${n} places (${money2(u.per1000)} per 1,000). Apify stops at ${money2(Math.min(u.left, Math.max(cost, 0.05)))}, so it can't go past your limit.`; return cost; };
+  est(); $('#a-max').addEventListener('change', est);
+  $('#a-area').addEventListener('change', () => { $('#a-zip-f').hidden = $('#a-area').value !== 'zip'; });
+  $('#a-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const area = $('#a-area').value === 'zip' ? `zip-${$('#a-zip').value.trim()}` : $('#a-area').value;
+    if ($('#a-area').value === 'zip' && !/^\d{5}$/.test($('#a-zip').value.trim())) { toast('Type a 5-digit ZIP code.', true); return; }
+    const q = $('#a-q').value.trim(), where = $('#a-area').value === 'zip' ? `ZIP ${$('#a-zip').value.trim()}` : $('#a-area').selectedOptions[0].textContent;
+    if (!confirm(`Search Apify for "${q}" in ${where}?\n\nAbout ${money2(est())} of the ${money2(u.left)} left on your Apify limit this month.`)) return;
+    const go = $('#a-go'), st = $('#a-status'); go.disabled = true; $('#a-results').innerHTML = '';
+    try {
+      const { run, usage } = await api('apify/start', { method: 'POST', body: { query: q, area, max: Number($('#a-max').value), cat: $('#a-cat').value } });
+      if (usage) { u = usage; $('#a-usage').innerHTML = spendHtml(u); }
+      const t0 = Date.now();
+      let r = run;
+      while (!r.imported) {
+        st.innerHTML = `<span class="chip chip-info">Searching</span> Apify is looking up "${esc(q)}" in ${esc(where)} on Google Maps… ${Math.round((Date.now() - t0) / 1000)} s. You can leave this page: the results are imported when you come back.`;
+        await new Promise((ok) => setTimeout(ok, 5000));
+        if (!document.body.contains(st)) return; // the page changed: imported on the next visit
+        const res = await api(`apify/run?id=${encodeURIComponent(run.id)}`); r = res.run;
+        if (res.usage) { u = res.usage; $('#a-usage').innerHTML = spendHtml(u); }
+      }
+      const list = r.businesses || [];
+      st.innerHTML = `<strong>Done:</strong> ${esc(r.added)} new business${r.added === 1 ? '' : 'es'} imported from ${esc(r.found)} found${r.dupes ? ` · ${esc(r.dupes)} already had` : ''}${r.noPhone ? ` · ${esc(r.noPhone)} no phone` : ''}${r.outside ? ` · ${esc(r.outside)} outside KC` : ''}${r.closed ? ` · ${esc(r.closed)} closed` : ''} · cost ${esc(money2(r.spent))}.${r.status !== 'SUCCEEDED' ? ` <span class="err">Apify stopped early (${esc(r.status.toLowerCase())}); what it found was imported.</span>` : ''}`;
+      $('#a-results').innerHTML = list.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Business</th><th>Phone</th><th>Type</th><th>Address</th></tr></thead><tbody>${list.map((p) => `<tr><td>${p.website ? `<a href="${esc(p.website)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}</td><td><a href="tel:${esc(p.phone.replace(/\D/g, ''))}">${esc(p.phone)}</a></td><td>${esc(p.category)}</td><td>${esc(p.address)}</td></tr>`).join('')}</tbody></table></div>` : '';
+    } catch (err) { st.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+    go.disabled = false;
+  });
+}
+
 start().catch(() => showLogin());
 
 /* ---------- leads: quote requests and public-record leads ---------- */
 // Likely need: the owner was ordered to fix something or a problem was reported.
 // Possible need: something new is happening that usually leads to hiring.
 const LIKELY_RE = /order|reported|backup|leak|sidewalk|inspection|violation|overgrown|trash on|rats|dangerous|damaged|cleanout|smell|torn down|demolition|hail|tornado|wind damage|flooding|heavy snow|ice storm/i;
+/* ---------- Import researched contacts (contactimport.mjs) ---------- */
+const CI_STATUS = { uploaded: ['Uploaded', 'chip-info'], 'dry-run': ['Dry run done', 'chip-info'], applied: ['Applied', 'chip-good'], 'rolled-back': ['Undone', 'chip-neutral'] };
+const CI_CHECK = { found: ['Found on source', 'chip-good'], 'not found': ['Not on source', 'chip-bad'], unreachable: ["Couldn't read source", 'chip-warn'], none: ['—', 'chip-neutral'] };
+const CI_ST = { confirmed: ['Shown', 'chip-good'], approved: ['Approved', 'chip-good'], held: ['Held', 'chip-warn'], rejected: ['Rejected', 'chip-bad'], ok: ['Linked', 'chip-good'] };
+const ciChip = (map, v, title) => { const [t, c] = map[v] || [v || '—', 'chip-neutral']; return `<span class="chip ${c}"${title ? ` title="${esc(title)}"` : ''}>${esc(t)}</span>`; };
+const ciSrc = (urls) => (urls || []).map((u) => { const url = typeof u === 'string' ? u : u.url; let h = ''; try { h = new URL(url).hostname.replace(/^www\./, ''); } catch {} return /^https?:/.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(h)}</a>` : ''; }).filter(Boolean).join(' · ');
+const ciTel = (p) => (p ? `<a href="tel:+1${esc(p.replace(/\D/g, '').slice(-10))}">${esc(p)}</a>` : '');
+async function cimport(batch) {
+  const d = await api('cimport');
+  const cur = batch || d.imports[0]?.batch || '';
+  main.innerHTML = `
+  <div class="page-head"><h1>Import researched contacts</h1><p class="muted">Upload a research file (JSON). Each record is matched to a lead you already have (same city and record ID, then the address and unit). Phones and emails are rechecked on their source pages before any customer sees them. The file stays private in your database, never on the public site or in the code.</p></div>
+  <section class="panel"><h2>1. Upload the file</h2>
+    <form id="ci-up" class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><div class="field" style="margin:0"><label for="ci-file">Research file (.json)</label><input id="ci-file" type="file" accept=".json,application/json" required></div><button class="btn btn-primary" type="submit">Upload</button></form>
+    ${d.imports.length ? `<p class="small" style="margin-top:10px">Imports: ${d.imports.map((i) => `<a href="#cimport:${esc(i.batch)}"${i.batch === cur ? ' aria-current="true"' : ''}>${esc(i.batch)}</a> ${ciChip(CI_STATUS, i.status)}`).join(' · ')}</p>` : ''}
+  </section>
+  <div id="ci-body"></div>
+  <section class="panel" id="ci-held"><h2>Held for review</h2><p class="muted">Loading…</p></section>
+  <section class="panel"><h2>Next research batch</h2><p class="muted">Permit and planning leads that still have no researched contact, in the same file format. Fill it in, then upload it above: matching records are updated and nothing is added twice. Homeowner complaints are left out on purpose.</p><a class="btn btn-secondary" href="/api/admin/cimport/request" download>Download research request (JSON)</a></section>
+  ${d.resources.length ? `<section class="panel"><h2>City records offices (research only)</h2><p class="muted">For looking up permits and plans. Never shown to customers and never sales contacts.</p><ul class="plain">${d.resources.map((r) => `<li><strong>${esc(r.name)}</strong>${r.phone ? ` · ${ciTel(r.phone)}` : ''}${r.email ? ` · <a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ''}${r.sourceUrls?.length ? ` · ${ciSrc(r.sourceUrls)}` : ''}</li>`).join('')}</ul></section>` : ''}`;
+  $('#ci-up').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = $('#ci-file').files[0]; if (!f) return;
+    const b = e.submitter; b.disabled = true;
+    try {
+      if (f.size > 2e6) throw new Error('That file is too big (over 2 MB).');
+      const r = await api('cimport/upload', { method: 'POST', body: { file: await f.text() } });
+      toast(`Uploaded ${r.import.batch}: ${r.import.counts.matches} records, ${r.import.counts.contacts} contacts.`);
+      if (location.hash === `#cimport:${r.import.batch}`) route(); else location.hash = `cimport:${r.import.batch}`;
+    } catch (err) { toast(err.message, true); }
+    b.disabled = false;
+  });
+  ciHeld();
+  if (cur) ciBody(cur);
+}
+async function ciBody(batch) {
+  const box = $('#ci-body'); if (!box) return;
+  let r;
+  try { r = await api(`cimport/report?batch=${encodeURIComponent(batch)}`); } catch (e) { box.innerHTML = `<div class="flash flash-error">${esc(e.message)}</div>`; return; }
+  const checked = r.toCheck.filter((c) => c.check).length;
+  const t = r.report?.totals;
+  box.innerHTML = `
+  <section class="panel"><h2>${esc(r.batch)} ${ciChip(CI_STATUS, r.status)}</h2>
+    <p class="muted">Researched ${esc(r.researchDate || 'date not given')} · uploaded ${esc(fmt(r.uploadedAt, true))} · ${esc(r.counts.matches)} records · ${esc(r.counts.contacts)} contacts, ${esc(r.counts.toCheck)} of them may be shown to customers${r.counts.offices ? ` · ${esc(r.counts.offices)} city records offices (Admin only)` : ''}.${r.appliedAt ? ` Applied ${esc(fmt(r.appliedAt, true))}.` : ''}${r.rolledBackAt ? ` Undone ${esc(fmt(r.rolledBackAt, true))}.` : ''}</p>
+  </section>
+  <section class="panel"><h2>2. Recheck the sources</h2>
+    <p class="muted">Opens each contact's source pages and looks for the phone and the email on them. Found → may be shown. Not found or unreadable → held for you to review. ${esc(checked)} of ${esc(r.toCheck.length)} checked.</p>
+    <button class="btn btn-primary" id="ci-check" type="button">${checked ? 'Recheck all sources' : 'Recheck sources'}</button> <span id="ci-check-log" class="small"></span>
+    <div class="table-wrap" style="margin-top:10px"><table class="table"><thead><tr><th>Contact</th><th>Phone</th><th>Email</th><th>Source pages</th></tr></thead><tbody id="ci-checks">${r.toCheck.map(ciCheckRow).join('')}</tbody></table></div>
+  </section>
+  <section class="panel"><h2>3. Dry run</h2>
+    <p class="muted">Shows exactly what would change. Nothing is saved to leads.</p>
+    <button class="btn btn-primary" id="ci-dry" type="button">Run dry run</button>
+    <div id="ci-report">${r.report ? ciReport(r.report) : ''}</div>
+  </section>
+  <section class="panel"><h2>4. Apply</h2>
+    <p class="muted">Saves a backup of every lead record it changes, then writes the contacts. Customers see only contacts marked Shown or Approved. You can undo it.</p>
+    <button class="btn btn-primary" id="ci-apply" type="button" ${r.report ? '' : 'disabled'}>Apply to database</button>
+    ${r.canUndo ? '<button class="btn btn-secondary" id="ci-undo" type="button">Undo this import</button>' : ''}
+    <div id="ci-applied" class="small" style="margin-top:8px">${r.applied ? `Last applied ${esc(fmt(r.applied.at, true))}: ${esc(r.applied.written)} records written.` : ''}</div>
+  </section>`;
+  $('#ci-check').addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const ids = r.toCheck.map((c) => c.id); const log = $('#ci-check-log');
+    try {
+      for (let i = 0; i < ids.length; i += r.perCall || 4) {
+        log.textContent = `Checking ${Math.min(i + (r.perCall || 4), ids.length)} of ${ids.length}…`;
+        const out = await api('cimport/check', { method: 'POST', body: { batch, ids: ids.slice(i, i + (r.perCall || 4)) } });
+        for (const x of out.results) { const c = r.toCheck.find((y) => y.id === x.id); if (c) c.check = x; }
+        $('#ci-checks').innerHTML = r.toCheck.map(ciCheckRow).join('');
+      }
+      log.textContent = 'Done. Run the dry run to see what this means.';
+    } catch (err) { log.textContent = err.message; }
+    b.disabled = false;
+  });
+  $('#ci-dry').addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { const out = await api('cimport/dryrun', { method: 'POST', body: { batch } }); $('#ci-report').innerHTML = ciReport(out.report); $('#ci-apply').disabled = false; toast('Dry run done. Nothing was changed.'); }
+    catch (err) { toast(err.message, true); }
+    b.disabled = false;
+  });
+  $('#ci-apply').addEventListener('click', async (e) => {
+    if (!confirm('Apply this import? A backup is saved first, and you can undo it.')) return;
+    const b = e.currentTarget; b.disabled = true;
+    try { const out = await api('cimport/apply', { method: 'POST', body: { batch } }); toast(`Applied: ${out.applied.written} records written.`); ciBody(batch); ciHeld(); }
+    catch (err) { toast(err.message, true); b.disabled = false; }
+  });
+  $('#ci-undo')?.addEventListener('click', async (e) => {
+    if (!confirm('Undo this import? Every lead record it changed goes back to how it was before.')) return;
+    const b = e.currentTarget; b.disabled = true;
+    try { const out = await api('cimport/rollback', { method: 'POST', body: { batch } }); toast(`Undone: ${out.restored} records put back.`); ciBody(batch); ciHeld(); }
+    catch (err) { toast(err.message, true); b.disabled = false; }
+  });
+}
+function ciCheckRow(c) {
+  const k = c.check;
+  return `<tr><td><strong>${esc(c.name)}</strong></td><td>${c.phone ? `${esc(c.phone)}<br>${k ? ciChip(CI_CHECK, k.phone) : '<span class="muted small">not checked</span>'}` : '—'}</td>
+    <td>${c.email ? `${esc(c.email)}<br>${k ? ciChip(CI_CHECK, k.email) : '<span class="muted small">not checked</span>'}` : '—'}</td>
+    <td class="small">${(k?.pages || c.sources).map((p) => `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.host)}</a>${k ? (p.ok ? ' ✓' : ` <span class="err">(${esc(p.why)})</span>`) : ''}`).join('<br>')}</td></tr>`;
+}
+function ciReport(rep) {
+  const t = rep.totals;
+  const stat = (n, label, cls = '') => `<div class="stat ${cls}"><b>${esc(n)}</b><span>${esc(label)}</span></div>`;
+  const line = (c) => `<li><strong>${esc(c.name)}</strong>${c.about ? ` · ${esc(c.about)}` : ''} <span class="muted">(${esc(c.role)}, ${esc(c.rating)}/10)</span>${c.action === 'add' ? '' : ` <span class="muted">· ${esc(c.action)}</span>`}<br>
+    ${c.phone ? `📞 ${esc(c.phone)} ${ciChip(CI_ST, c.phoneStatus, c.phoneWhy)}` : ''} ${c.email ? `✉️ ${esc(c.email)} ${ciChip(CI_ST, c.emailStatus, c.emailWhy)}` : ''} ${c.linkStatus === 'held' ? `<span class="chip chip-warn" title="${esc(c.linkWhy)}">Link held</span>` : ''}
+    ${[c.phoneWhy, c.emailWhy, c.linkWhy].filter(Boolean).map((w) => `<br><span class="small muted">${esc(w)}</span>`).join('')}</li>`;
+  return `<p class="small muted" style="margin-top:10px">Dry run ${esc(fmt(rep.at, true))}</p>
+  <div class="stats">${stat(`${t.matched} of ${t.records}`, 'records matched to a lead', 'good')}${stat(t.unmatched, 'not matched (skipped)', t.unmatched ? 'warn' : '')}${stat(t.phonesAdded, 'phones customers will see')}${stat(t.emailsAdded, 'emails customers will see')}${stat(t.leadsWithBoth, 'leads with a phone and an email')}${stat(t.held, 'held for your review', t.held ? 'warn' : '')}${stat(t.dupesPrevented + t.merged, 'duplicates prevented')}${stat(t.internal, 'Admin-only research suggestions')}</div>
+  <div class="table-wrap" style="margin-top:12px"><table class="table"><thead><tr><th>Record</th><th>Lead</th><th>Contacts customers may see</th><th>Admin only</th></tr></thead><tbody>
+  ${rep.records.map((x) => `<tr><td><strong>${esc(x.recordId)}</strong><br><span class="small muted">${esc(x.jurisdiction)} · ${esc(x.label)}</span></td>
+    <td>${x.status === 'matched' ? `<span class="chip chip-good">Matched</span><br><span class="small">${esc(x.leadAddress || '')}</span>` : `<span class="chip ${x.status === 'conflict' ? 'chip-bad' : 'chip-warn'}">${esc(x.status === 'missing' ? 'No such lead' : x.status === 'conflict' ? 'Conflict' : x.status === 'ambiguous' ? 'More than one lead' : 'Skipped')}</span><br><span class="small">${esc(x.why)}</span>`}</td>
+    <td>${x.contacts.length ? `<ul class="plain">${x.contacts.map(line).join('')}</ul>` : '<span class="muted small">None</span>'}${(x.notes || []).map((n) => `<div class="small muted">${esc(n)}</div>`).join('')}</td>
+    <td class="small">${x.internal?.length ? x.internal.map((i) => esc(i.name)).join('<br>') : '—'}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+async function ciHeld() {
+  const box = $('#ci-held'); if (!box) return;
+  let h;
+  try { h = (await api('cimport/held')).held; } catch (e) { box.innerHTML = `<h2>Held for review</h2><div class="flash flash-error">${esc(e.message)}</div>`; return; }
+  const what = { phone: 'Phone', email: 'Email', link: 'Link to the project' };
+  box.innerHTML = `<h2>Held for review (${esc(h.length)})</h2><p class="muted">Customers do not see these yet. Open the sources, then approve to show it on every lead it is saved for, or reject to hide it for good. No calls or emails are sent.</p>
+  ${h.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Contact</th><th>Held</th><th>Why</th><th>Leads</th><th></th></tr></thead><tbody>${h.map((g, i) => `<tr>
+    <td><strong>${esc(g.name)}</strong>${g.about ? ` · ${esc(g.about)}` : ''}<br><span class="small muted">${esc(g.role)} · ${esc(g.rating)}/10</span>${g.notes ? `<br><span class="small">${esc(g.notes)}</span>` : ''}<br><span class="small">${ciSrc(g.sources)}</span></td>
+    <td>${esc(what[g.channel])}<br>${g.channel === 'phone' ? ciTel(g.value) : g.channel === 'email' ? `<a href="mailto:${esc(g.value)}">${esc(g.value)}</a>` : ''}</td>
+    <td class="small">${esc(g.why)}</td>
+    <td class="small">${g.records.map((x) => `${esc(x.ref)}${x.address ? ` · ${esc(x.address)}` : ''}`).join('<br>')}</td>
+    <td style="white-space:nowrap"><button class="btn btn-secondary" type="button" data-ci-ok="${i}">Approve</button> <button class="btn btn-secondary" type="button" data-ci-no="${i}">Reject</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nothing is waiting.</p>'}`;
+  box.querySelectorAll('[data-ci-ok],[data-ci-no]').forEach((b) => b.addEventListener('click', async () => {
+    const g = h[Number(b.dataset.ciOk ?? b.dataset.ciNo)]; const decision = 'ciOk' in b.dataset ? 'approved' : 'rejected';
+    if (decision === 'rejected' && !confirm('Hide this from customers for good?')) return;
+    b.disabled = true;
+    try { const r = await api('cimport/review', { method: 'POST', body: { key: g.key, channel: g.channel, decision } }); toast(`${decision === 'approved' ? 'Approved' : 'Rejected'} on ${r.changed} lead${r.changed === 1 ? '' : 's'}.`); ciHeld(); }
+    catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
+}
+
 const strengthOf = (l) => l.strength || (LIKELY_RE.test(l.type || '') ? 'likely' : 'possible');
 const strengthChip = (l) => strengthOf(l) === 'likely' ? '<span class="chip chip-good" title="The owner was ordered to fix something or a problem was reported">Likely need</span>' : '<span class="chip chip-neutral" title="Something new is happening that usually leads to hiring">Possible need</span>';
 let leadStrengthFilter = '';
@@ -768,11 +963,14 @@ async function leads(pick) {
   uploadPanel();
   $('#lm-form').addEventListener('submit', (e) => { e.preventDefault(); if (!$('#lm-cust').value) return toast('Choose a customer first.', true); leadMatches($('#lm-cust').value); });
   if (pick) leadMatches(pick);
+  let shown = 200; // rows on screen; "Show all" lifts it
   const draw = () => {
     const q = $('#lq2').value.toLowerCase();
     const list = items.filter((i) => (!leadTrade || i.trades.includes(leadTrade)) && (!leadStrengthFilter || strengthOf(i) === leadStrengthFilter) && (!q || `${i.title} ${i.address} ${i.detail}`.toLowerCase().includes(q)));
-    $('#lcount2').textContent = `Showing ${Math.min(list.length, 200)} of ${list.length}`;
-    $('#leadrows').innerHTML = list.slice(0, 200).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td>${i.uploaded ? '<span class="chip chip-neutral">Local Prospect</span> ' : strengthChip(i)} <strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
+    $('#lcount2').innerHTML = `Showing ${Math.min(list.length, shown)} of ${list.length}${list.length > shown ? ` · <button class="btn btn-secondary btn-sm" type="button" id="l-more">Show 200 more</button> <button class="btn btn-secondary btn-sm" type="button" id="l-all">Show all ${list.length}</button>` : ''}`;
+    $('#l-more')?.addEventListener('click', () => { shown += 200; draw(); });
+    $('#l-all')?.addEventListener('click', () => { shown = Infinity; draw(); });
+    $('#leadrows').innerHTML = list.slice(0, shown).map((i) => { const who = fits(i.trades); return `<tr class="${mk(i.id) ? 'done' : ''}"><td>${i.uploaded ? '<span class="chip chip-neutral">Local Prospect</span> ' : strengthChip(i)} <strong>${esc(i.title)}</strong><br><span class="muted small">${esc(i.detail)} · ${esc(i.ref)}</span><br><span class="small">${esc(i.tip)}</span>${who.length ? `<br><span class="small">Customers who fit: ${who.map((c) => esc(c.name)).join(', ')}</span>` : ''}${markBox(i.id)}</td><td>${esc(fmt(i.date))}</td><td><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.address)}" target="_blank" rel="noopener">${esc(i.address)}</a></td><td class="small">${esc(i.trades.map((t) => INDUSTRY[t] || t).join(', '))}</td></tr>`; }).join('') || '<tr><td colspan="4">No leads loaded. Press Update now.</td></tr>';
     wire();
   };
   const wire = () => {

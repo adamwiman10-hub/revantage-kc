@@ -78,6 +78,16 @@ const cityOfAddr = (a) => (String(a || '').match(/,\s*([^,]+),\s*(MO|KS)\b/) || 
 const askFor = (c) => /opening here|business on the permit|licensed at this address|owner|leasing|property management/i.test(c.relationship || '') ? 'Ask for the owner or manager about the build-out'
   : /developer/i.test(c.relationship || '') ? 'Ask who is managing construction and taking bids' : /architect|engineer|agent/i.test(c.relationship || '') ? 'Ask which contractor is building it'
   : 'Ask for the estimator or project manager';
+// Researched contacts (Admin → Import contacts): who they are, how to reach them, and that we have not called them yet.
+const RC_KIND = { direct: 'Direct contact', buyer: 'Buyer or bids desk', leasing: 'Leasing', office: 'Office' };
+const rcBadges = (x) => `<div class="rc-b"><span class="rc-role">${esc(x.role)}</span>${RC_KIND[x.kind] ? `<span class="rc-kind">${esc(RC_KIND[x.kind])}</span>` : ''}${x.rating ? `<span class="rc-score" title="Outreach priority: how useful this contact is likely to be for reaching the project. It does not mean the project is approved or taking bids.">Priority ${esc(x.rating)}/10</span>` : ''}</div>`;
+const rcSources = (x) => (x.sources || []).filter((s) => /^https?:/.test(s.url)).map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.host)}</a>`).join(', ');
+const rcNote = (x) => `<span class="src">${x.tested ? 'Contacted by Revantage KC' : 'Published contact, not yet called or emailed by us'}${x.checkedAt ? ` · found on its source ${esc(day(x.checkedAt))}` : ''}${(x.sources || []).length ? ` · Source: ${rcSources(x)}` : ''}</span>`;
+const rcTel = (p) => `tel:+1${String(p || '').replace(/\D/g, '').slice(-10)}`;
+const rcCard = (x) => `<div class="rc"><div class="co">${esc(x.name)}${x.about ? ` <span>· ${esc(x.about)}</span>` : ''}</div>${rcBadges(x)}
+  ${x.phone ? `<div><a class="rc-tel" href="${esc(rcTel(x.phone))}">📞 ${esc(x.phone)}</a> <span class="rc-l">${esc(x.phoneLabel)}</span></div>` : ''}
+  ${x.email ? `<div><a class="em" href="mailto:${esc(x.email)}">✉️ ${esc(x.email)}</a> <span class="rc-l">${esc(x.emailLabel)}</span></div>` : ''}
+  ${x.ask ? `<span class="rc-ask">${esc(x.ask)}</span>` : ''}${rcNote(x)}</div>`;
 const leadVerified = (c) => !!(c.phone || c.email) && (['high', 'medium'].includes(c.confidence) || c.source === 'admin');
 function leadCard(l, i) {
   const c = l.contact || {};
@@ -86,7 +96,7 @@ function leadCard(l, i) {
   const phoneHref = c.phone ? `tel:+1${c.phone.replace(/\D/g, '').slice(-10)}` : '';
   const value = l.value || l.valuation || '';
   const listing = /^gp-/.test(l.id || '') && /^https:\/\/www\.google\.com\/maps\//.test(l.url || ''); // a business pulled from Google (bulkpull.mjs)
-  const record = listing ? l.url : /^https?:/.test(c.sourceUrl || '') ? c.sourceUrl : /^https?:/.test(l.caseUrl || l.url || '') ? l.caseUrl || l.url : '';
+  const record = listing ? l.url : !c.imported && /^https?:/.test(c.sourceUrl || '') ? c.sourceUrl : /^https?:/.test(l.caseUrl || l.url || '') ? l.caseUrl || l.url : '';
   const recordLabel = listing ? 'View Google listing' : c.method === 'planning' ? 'View planning agenda' : /permit/i.test(`${l.source} ${c.method}`) ? 'View original permit' : 'View original record';
   const conf = CONF[c.confidence];
   const data = `data-phone="${c.phone ? 1 : 0}" data-email="${c.email ? 1 : 0}" data-verified="${leadVerified(c) ? 1 : 0}" data-dm="${c.decision && (c.phone || c.email) ? 1 : 0}" data-value="${esc(Number(value) || 0)}" data-trades="${esc((l.trades || []).join(' '))}" data-city="${esc(cityOfAddr(l.address))}" data-date="${esc(l.date || '')}"`;
@@ -99,16 +109,18 @@ function leadCard(l, i) {
   <div class="who">
     ${c.company || c.name ? '<div class="wh">Who to contact</div>' : ''}
     ${c.company ? `<div class="co">${esc(c.company)}</div>` : ''}
-    ${c.name ? `<div class="pn">${esc(c.name)}${c.title ? ` <span>· ${esc(c.title)}</span>` : ''}</div>` : c.title ? `<div class="pn"><span>${esc(c.title)}</span></div>` : c.company && !c.residential ? `<div class="pn"><span>${esc(askFor(c))}</span></div>` : ''}
-    ${c.relationship ? `<div class="rel">${esc(c.relationship)}</div>` : ''}
-    ${c.phone ? `<a class="big-tel" href="${esc(phoneHref)}">📞 ${esc(c.phone)}</a>` : ''}
-    ${c.email ? `<a class="em" href="mailto:${esc(c.email)}">✉️ ${esc(c.email)}</a>` : ''}
+    ${c.imported ? (c.title ? `<div class="pn"><span>${esc(c.title)}</span></div>` : '') : c.name ? `<div class="pn">${esc(c.name)}${c.title ? ` <span>· ${esc(c.title)}</span>` : ''}</div>` : c.title ? `<div class="pn"><span>${esc(c.title)}</span></div>` : c.company && !c.residential ? `<div class="pn"><span>${esc(askFor(c))}</span></div>` : ''}
+    ${c.imported ? rcBadges(c) : c.relationship ? `<div class="rel">${esc(c.relationship)}</div>` : ''}
+    ${c.phone ? (c.imported ? `<div><a class="big-tel" href="${esc(phoneHref)}">📞 ${esc(c.phone)}</a> <span class="rc-l">${esc(c.phoneLabel || '')}</span></div>` : `<a class="big-tel" href="${esc(phoneHref)}">📞 ${esc(c.phone)}</a>`) : ''}
+    ${c.email ? (c.imported ? `<div><a class="em" href="mailto:${esc(c.email)}">✉️ ${esc(c.email)}</a> <span class="rc-l">${esc(c.emailLabel || '')}</span></div>` : `<a class="em" href="mailto:${esc(c.email)}">✉️ ${esc(c.email)}</a>`) : ''}
+    ${c.imported && c.ask ? `<span class="rc-ask">${esc(c.ask)}</span>` : ''}
     ${c.website ? `<a class="em" href="${esc(c.website)}" target="_blank" rel="noopener">🌐 ${esc(c.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : ''}
     ${c.residential ? `<span class="ver" style="color:#92400e">🏠 Homeowner from property records. Call only: no texts, no autodialers or recorded messages.${c.dnc ? ' ⚠ This number is on the National Do Not Call list: do not cold call it.' : ' Check the Do Not Call list before calling.'}</span>` : ''}
-    ${c.verified ? `<span class="ver">✔ ${esc(c.verified)}${c.verifiedAt ? ` · checked ${esc(day(c.verifiedAt))}` : ''}${c.listing ? ' · Google Maps' : ''}</span>` : ''}
+    ${c.imported ? rcNote(c) : c.verified ? `<span class="ver">✔ ${esc(c.verified)}${c.verifiedAt ? ` · checked ${esc(day(c.verifiedAt))}` : ''}${c.listing ? ' · Google Maps' : ''}</span>` : ''}
     ${conf && (c.company || c.name) ? `<span class="conf conf-${esc(c.confidence)}" title="${esc(conf[1])}">Confidence: ${esc(conf[0])} · ${esc(conf[1])}${c.sourceLabel ? ` (${esc(c.sourceLabel)})` : ''}</span>` : ''}
     ${c.company && !c.phone && !c.email && !c.residential ? '<span class="src">Phone and email are being looked up. This lead updates by itself.</span>' : ''}
   </div>
+  ${l.contacts?.length ? `<button class="btn b3 rc-more" type="button" data-rc-more aria-expanded="false">View additional contacts (${l.contacts.length})</button><div class="rc-list" hidden>${l.contacts.map(rcCard).join('')}</div>` : ''}
   <div class="btns">
     ${c.phone ? `<a class="btn b1" href="${esc(phoneHref)}">CALL NOW</a>` : ''}
     ${!c.phone && l.canOwner && ownerInfo ? `<button class="btn b1" type="button" data-owner ${ownerInfo.left ? '' : 'disabled'}>GET OWNER'S PHONE</button><span class="src" style="align-self:center">${ownerInfo.left ? `${esc(ownerInfo.left)} of ${esc(ownerInfo.perMonth)} left this month` : 'No owner lookups left this month'}</span>` : ''}
@@ -375,6 +387,10 @@ function wire(d) {
   root.querySelector('[data-more-btn]')?.addEventListener('click', (e) => { root.dataset.allShown = '1'; root.querySelectorAll('[data-more]').forEach((x) => (x.hidden = false)); e.target.remove(); });
   root.querySelectorAll('[data-lf]').forEach((x) => { if (!x.dataset.wired) { x.dataset.wired = '1'; x.addEventListener('change', () => applyLeadFilters(root)); } });
   applyLeadFilters(root);
+  root.querySelectorAll('[data-rc-more]').forEach((b) => { if (b.dataset.wired) return; b.dataset.wired = '1'; b.addEventListener('click', () => {
+    const list = b.nextElementSibling; const open = list.hidden; list.hidden = !open; b.setAttribute('aria-expanded', String(open));
+    b.textContent = open ? 'Hide additional contacts' : `View additional contacts (${list.children.length})`;
+  }); });
   root.querySelectorAll('[data-lead] [data-save], [data-lead] [data-contacted]').forEach((b) => b.addEventListener('click', async () => {
     const card = b.closest('[data-lead]'); const l = d.leads.find((x) => x.id === card.dataset.lead); if (!l) return;
     const body = 'save' in b.dataset ? { saved: b.dataset.save === '1' } : { contacted: b.dataset.contacted === '1' };
