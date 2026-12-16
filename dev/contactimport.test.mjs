@@ -297,3 +297,42 @@ test('admin routes: upload, check, dry run, apply, review, undo and the research
   assert.ok(undo.restored > 0);
   assert.equal((await call('cimport/apply', { method: 'POST', body: { batch: 'test-batch-1' } })).status, 401);
 });
+
+test('a pasted table becomes an import: rows match by record ID, Hold waits for review, Research stays in Admin, unknown rows are listed', async () => {
+  const T = (rows) => ['Score\tRecord\tLead\tConnection\tContact\tPhone\tEmail\tCaution or purpose\tSource 1\tSource 2', ...rows.map((r) => r.join('\t'))].join('\n');
+  const { file, rows, skipped } = C.fromTable(T([
+    ['9', 'CPBC-2026-00001', '100 E 10th St', 'Builder', 'Alpha Builders • Estimating', '999-201-0001', 'bids@alpha.test', 'Ask for estimating.', 'https://src1.test/contact', ''],
+    ['9', 'CPBC-2026-00001', '100 E 10th St', 'Hold', 'Old Email Co • Office', '999-201-0006', '', 'Older filing.', 'https://src6.test/contact', ''],
+    ['2', '311 #3500001', '3004 Benton Blvd', 'Research', 'Some LLC', '', '', 'Applicant only.', 'https://src9.test/', ''],
+    ['8', 'CPBC-2026-00003', '4150 N Mulberry Dr', 'Referral', 'Alpha Builders • Estimating', '999-201-0001', 'bids@alpha.test', '', 'https://src1b.test/', ''],
+    ['8', 'CPBR-2026-07777', '77 W Future St', 'Builder', 'Future Homes', '999-201-0077', '', '', 'https://src77.test/', ''],
+    ['8', 'ZZZ-1', 'Nowhere', 'Builder', 'Lost Co', '999-201-0078', '', '', '', ''],
+  ]), LEADS, { date: '2026-12-16' });
+  assert.equal(rows, 6);
+  assert.deepEqual(skipped.map((s) => s.record), ['ZZZ-1'], 'only the row with no city or lead is skipped');
+  assert.equal(file.contacts.length, 4, 'the same contact on two records is one contact');
+  const alpha = file.contacts.find((c) => c.contact.startsWith('Alpha'));
+  assert.equal(alpha.source_urls.length, 2, 'sources from both rows are kept');
+  const m1 = file.matches.find((m) => m.record_id === 'CPBC-2026-00001');
+  assert.equal(m1.address, '100 E 10th St');
+  assert.equal(file.contacts.find((c) => c.id === m1.candidate_contact_ids[1]).priority, 4, 'Hold rows are rated 4, so they wait for review');
+  const m311 = file.matches.find((m) => m.record_type === '311');
+  assert.equal(m311.internal_only_ids.length, 1, 'Research rows stay in Admin');
+  const later = file.matches.find((m) => m.record_id === 'CPBR-2026-07777');
+  assert.equal(later.jurisdiction, 'Kansas City, MO', 'a newer permit is kept for the dry run to confirm');
+  const p = C.plan({ file: C.parseFile(file), items: LEADS });
+  assert.equal(p.totals.matched, 3); assert.equal(p.totals.missing, 1);
+  assert.throws(() => C.fromTable('Contact,Phone\nA,1', LEADS), /tab-separated/);
+  assert.throws(() => C.fromTable('Contact\tPhone\nA\t1', LEADS), /Record column/);
+});
+
+test('a contact merged from a later file never brings a phone another contact on the lead already shows', async () => {
+  const mk = (batch, contacts) => C.parseFile({ batch, research_date: '2026-12-16', contacts, matches: [{ jurisdiction: 'Kansas City, MO', record_id: 'CPBC-2026-00001', record_type: 'permit_or_planning', address: '100 E 10th St', candidate_contact_ids: contacts.map((c) => c.id), internal_only_ids: [] }] });
+  const found = (f) => new Map([...f.contacts.values()].map((c) => [c.id, { id: c.id, hash: C.contactHash(c), checkedAt: 'x', phone: c.phone ? 'found' : 'none', email: c.email ? 'found' : 'none' }]));
+  const f1 = mk('m1', [contact(1, 'Zeta Hospital • Supplier desk', '+19992010050', 'supply@zeta.test'), contact(2, 'Zeta Hospital • Vendor desk', null, 'vendor@zeta.test')]);
+  const p1 = C.plan({ file: f1, items: LEADS, checks: found(f1) });
+  const f2 = mk('m2', [contact(1, 'Zeta Hospital • Vendor desk', '+19992010050', 'vendor@zeta.test')]);
+  const p2 = C.plan({ file: f2, items: LEADS, checks: found(f2), existing: new Map(p1.writes) });
+  const links = new Map([...p1.writes, ...p2.writes]).get('leadcontacts:kcp-CPBC-2026-00001').links;
+  assert.equal(links.filter((l) => l.phone === '(999) 201-0050').length, 1);
+});

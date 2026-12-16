@@ -178,7 +178,7 @@ export const normRef = (s) => String(s || '').toUpperCase().trim().replace(/^(PE
 export function leadIndex(items) {
   const idx = new Map();
   for (const l of items || []) {
-    const jur = JUR_OF_PREFIX[prefixOf(l)];
+    const jur = l.later || JUR_OF_PREFIX[prefixOf(l)];
     if (!jur) continue;
     for (const r of new Set([normRef(String(l.id).slice(prefixOf(l).length + 1)), normRef(l.ref)])) {
       if (!r) continue;
@@ -362,7 +362,10 @@ export function plan({ file, items, existing = new Map(), checks = new Map(), ph
     const listed = [];
     for (const k of fresh) {
       const same = rec.links.find((o) => sameContact(o, k));
-      if (same) { Object.assign(same, mergeLink(same, k)); listed.push(same.key); t.merged++; r.contacts.push({ ...view(same), action: 'already saved, updated' }); continue; }
+      if (same) {
+        // a channel another contact on this lead already has is not copied onto this one
+        for (const ch of ['phone', 'email']) if (k[ch] && k[ch] !== same[ch] && rec.links.some((o) => o !== same && o[ch] === k[ch])) { k[ch] = ''; k[`${ch}Status`] = ''; t.dupesPrevented++; }
+        Object.assign(same, mergeLink(same, k)); listed.push(same.key); t.merged++; r.contacts.push({ ...view(same), action: 'already saved, updated' }); continue; }
       for (const ch of ['phone', 'email']) {
         if (k[ch] && rec.links.some((o) => o[ch] === k[ch])) { r.notes.push(`${k.name}: ${ch} ${k[ch]} is already on another contact for this lead, not added twice`); k[ch] = ''; k[`${ch}Status`] = ''; t.dupesPrevented++; }
       }
@@ -588,4 +591,78 @@ export async function researchRequest({ limit = 200 } = {}) {
     matches: rows.map((l) => ({ jurisdiction: JUR_NAME[JUR_OF_PREFIX[prefixOf(l)]], record_id: normRef(l.ref || String(l.id).slice(prefixOf(l).length + 1)), record_type: 'permit_or_planning',
       label: str(l.title, 120), address: streetPart(l.address), candidate_contact_ids: [], internal_only_ids: [] })),
   };
+}
+
+/* ---------- pasting a table (Admin → Import contacts → Paste a table) ---------- */
+// Turns a table copied from a spreadsheet (tab-separated, first row = headers) into the same
+// import file. Each row is one contact on one record. The record ID finds the lead; a row whose
+// ID matches no lead, or more than one, is listed as skipped and never guessed.
+// Columns are found by their header words: Score, Record, Lead, Connection (or Match/Use),
+// Contact (or Company + Person + Job title), Phone, Email, Notes (or Caution/Purpose), Source 1…N.
+// Connection "Hold" (or Review) waits for admin approval; "Research" or "Records" stays admin-only.
+const HEAD = [
+  ['score', /^(score|priority|rating)\b/i], ['record', /^record( id)?$|^record id|^permit|^case/i], ['lead', /^(lead|project)\b/i],
+  ['conn', /^(connection|match|use|status)\b/i], ['contact', /^contact$/i], ['company', /^company/i], ['person', /^(person|buyer)/i], ['title', /^(job )?title|^role/i],
+  ['phone', /phone/i], ['email', /e-?mail/i], ['notes', /^(notes?|caution|purpose)|caution or purpose/i],
+];
+const jurOfRecord = (r) => { const t = String(r || '').trim().toUpperCase();
+  return /^311\b/.test(t) || /^C[A-Z]{3}-\d{4}-/.test(t) ? 'kcmo' : /^(PDP|DEV|PLT|REZ|SUP)\d{4}-|^PROP-|^BLD-/.test(t) ? 'op' : /^(BR|RZ|PR|FP|PAR|LDP|BC)\d\d-/.test(t) ? 'olathe' : /^C?\d{5,6}$/.test(t) ? 'raymore' : ''; };
+export function fromTable(text, items, { date = nowIso().slice(0, 10) } = {}) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').filter((l) => l.trim());
+  if (lines.length < 2) throw new Error('Paste the whole table, with its header row on top.');
+  if (!lines[0].includes('\t')) throw new Error('Copy the table straight from the spreadsheet (the columns must be tab-separated).');
+  if (lines.length > 3000) throw new Error('Too many rows for one paste (3,000 max).');
+  const head = lines[0].split('\t').map((h) => h.trim());
+  const col = {};
+  head.forEach((h, i) => { if (!h) return; if (/^source\b(?! set)|^url/i.test(h)) (col.src ||= []).push(i); else for (const [k, re] of HEAD) if (col[k] == null && re.test(h)) { col[k] = i; break; } });
+  if (col.record == null) throw new Error('The table needs a Record column (the permit or case ID) so rows can be matched to leads.');
+  if (col.contact == null && col.company == null) throw new Error('The table needs a Contact or Company column.');
+  const byRef = new Map();
+  for (const l of items || []) {
+    const pre = prefixOf(l); if (!JUR_OF_PREFIX[pre]) continue;
+    for (const r of new Set([normRef(String(l.id).slice(pre.length + 1)), normRef(l.ref)])) if (r) { const a = byRef.get(r) || []; if (!a.includes(l)) a.push(l); byRef.set(r, a); }
+  }
+  const contacts = new Map(), recs = new Map(), skipped = [];
+  lines.slice(1).forEach((line, n) => {
+    const v = line.split('\t'); const g = (k) => (col[k] == null ? '' : str(v[col[k]], 1000));
+    const rec = g('record'), lead = g('lead');
+    const found = byRef.get(normRef(rec)) || [];
+    // Not in the lead list yet (a newer permit): kept when the ID shows the city and the Lead column is a
+    // street address, so the dry run can still confirm it against the live lead; otherwise skipped.
+    const later = !found.length && jurOfRecord(rec) && /^\d+\s+\S/.test(lead) ? { id: `?${jurOfRecord(rec)}-${normRef(rec)}`, ref: rec, title: lead, address: lead, later: jurOfRecord(rec) } : null;
+    if (later) found.push(later);
+    if (!rec || found.length !== 1) { skipped.push({ row: n + 2, record: rec, lead, why: !rec ? 'No record ID' : found.length ? `${found.length} leads share this ID` : 'No lead has this record ID' }); return; }
+    const conn = g('conn').toLowerCase();
+    const label = g('contact') || [g('company'), g('person'), g('title')].filter(Boolean).join(' • ');
+    const phone = g('phone'), email = g('email').toLowerCase();
+    if (!label || (!phone && !email && !/research|record/.test(conn))) { skipped.push({ row: n + 2, record: rec, lead, why: 'No contact, phone or email' }); return; }
+    const score = Math.round(Number(g('score')));
+    const office = /research|record/.test(conn);
+    const rating = office ? 2 : /hold|review/.test(conn) ? 4 : Math.max(5, Math.min(10, Number.isFinite(score) && score > 0 ? score : 7));
+    const k = `${label.toLowerCase()}|${digits(phone)}|${email}`;
+    let c = contacts.get(k);
+    const urls = (col.src || []).map((i) => str(v[i], 600)).filter(http);
+    if (!c) { c = { id: contacts.size + 1, priority: rating, context: lead, contact: label, phone: phone || null, email: email || null, notes: g('notes') || (office ? 'Research lead only.' : ''), source_urls: urls.slice(0, 8), phone_tested: false, email_tested: false, records_office: office }; contacts.set(k, c); }
+    else { if (rating > c.priority && !c.records_office) c.priority = rating; c.source_urls = [...new Set([...c.source_urls, ...urls])].slice(0, 8); }
+    const l = found[0]; const list = recs.get(l.id) || { l, ids: [] };
+    if (!list.ids.includes(c.id)) list.ids.push(c.id);
+    recs.set(l.id, list);
+  });
+  const byId = new Map([...contacts.values()].map((c) => [c.id, c]));
+  const matches = [...recs.values()].map(({ l, ids }) => {
+    const jur = l.later || JUR_OF_PREFIX[prefixOf(l)];
+    const sorted = [...ids].sort((a, b) => (byId.get(b).priority > 4) - (byId.get(a).priority > 4) || ids.indexOf(a) - ids.indexOf(b));
+    return { jurisdiction: JUR_NAME[jur], record_id: l.ref || String(l.id).slice(prefixOf(l).length + 1), record_type: prefixOf(l) === 'kc311' || /^311/.test(l.ref) ? '311' : 'permit_or_planning',
+      label: String(l.title || '').replace(/^[^:]*:\s*/, ''), address: streetPart(l.address), candidate_contact_ids: sorted.filter((id) => !byId.get(id).records_office), internal_only_ids: sorted.filter((id) => byId.get(id).records_office) };
+  });
+  if (!matches.length) throw new Error(`None of the ${lines.length - 1} rows matched a lead by record ID.`);
+  const file = { batch: `table-${date.replace(/-/g, '')}-${sha(text).slice(0, 6)}`, research_date: date, instructions: 'Pasted in Admin from a research table.', contacts: [...contacts.values()], matches };
+  return { file, rows: lines.length - 1, skipped };
+}
+
+// Admin route: converts the pasted table and uploads it like a file.
+export async function uploadTable(text) {
+  const items = (await db().get('leads:public'))?.items || [];
+  const { file, rows, skipped } = fromTable(text, items);
+  return { import: await upload(JSON.stringify(file)), rows, skipped };
 }
