@@ -727,9 +727,14 @@ async function cimport(batch) {
   const d = await api('cimport');
   const cur = batch || d.imports[0]?.batch || '';
   main.innerHTML = `
-  <div class="page-head"><h1>Import researched contacts</h1><p class="muted">Upload a research file (JSON). Each record is matched to a lead you already have (same city and record ID, then the address and unit). Phones and emails are rechecked on their source pages before any customer sees them. The file stays private in your database, never on the public site or in the code.</p></div>
+  <div class="page-head"><h1>Import researched contacts</h1><p class="muted">Upload a research file (JSON) or paste a table from a spreadsheet. Each record is matched to a lead you already have (same city and record ID, then the address and unit). Phones and emails are rechecked on their source pages before any customer sees them. The file stays private in your database, never on the public site or in the code.</p></div>
   <section class="panel"><h2>1. Upload the file</h2>
     <form id="ci-up" class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><div class="field" style="margin:0"><label for="ci-file">Research file (.json)</label><input id="ci-file" type="file" accept=".json,application/json" required></div><button class="btn btn-primary" type="submit">Upload</button></form>
+    <details style="margin-top:14px"${d.imports.length ? '' : ' open'}><summary><strong>Or paste a table</strong> (copied from Google Sheets or Excel)</summary>
+      <form id="ci-tab" style="margin-top:10px"><div class="field"><label for="ci-paste">Select the whole table in your spreadsheet, including the header row, copy it, and paste it here. Columns it reads: Record (the permit or case ID), Lead, Contact (or Company, Person and Job title), Phone, Email, Notes or Caution, Score, Connection, and Source 1, Source 2… "Hold" in Connection waits for your approval; "Research" stays in Admin only.</label>
+      <textarea id="ci-paste" rows="7" style="width:100%;font-family:ui-monospace,monospace;font-size:12px" placeholder="Score	Record	Lead	Connection	Contact	Phone	Email	Notes	Source 1" required></textarea></div>
+      <button class="btn btn-primary" type="submit">Read the table</button></form>
+      <div id="ci-tab-out"></div></details>
     ${d.imports.length ? `<p class="small" style="margin-top:10px">Imports: ${d.imports.map((i) => `<a href="#cimport:${esc(i.batch)}"${i.batch === cur ? ' aria-current="true"' : ''}>${esc(i.batch)}</a> ${ciChip(CI_STATUS, i.status)}`).join(' · ')}</p>` : ''}
   </section>
   <div id="ci-body"></div>
@@ -745,6 +750,18 @@ async function cimport(batch) {
       const r = await api('cimport/upload', { method: 'POST', body: { file: await f.text() } });
       toast(`Uploaded ${r.import.batch}: ${r.import.counts.matches} records, ${r.import.counts.contacts} contacts.`);
       if (location.hash === `#cimport:${r.import.batch}`) route(); else location.hash = `cimport:${r.import.batch}`;
+    } catch (err) { toast(err.message, true); }
+    b.disabled = false;
+  });
+  $('#ci-tab').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = e.submitter; b.disabled = true; const out = $('#ci-tab-out'); out.innerHTML = '';
+    try {
+      const r = await api('cimport/table', { method: 'POST', body: { table: $('#ci-paste').value } });
+      toast(`Read ${r.rows} rows: ${r.import.counts.matches} records, ${r.import.counts.contacts} contacts.`);
+      if (r.skipped.length) {
+        out.innerHTML = `<div class="flash flash-error" style="margin-top:10px"><strong>${r.skipped.length} row${r.skipped.length === 1 ? '' : 's'} skipped:</strong><ul class="plain">${r.skipped.slice(0, 40).map((x) => `<li>Row ${x.row}: ${esc(x.record || '(no record)')} ${esc(x.lead)} · ${esc(x.why)}</li>`).join('')}</ul><a class="btn btn-secondary" href="#cimport:${esc(r.import.batch)}">Continue to step 2</a></div>`;
+      } else if (location.hash === `#cimport:${r.import.batch}`) route(); else location.hash = `cimport:${r.import.batch}`;
     } catch (err) { toast(err.message, true); }
     b.disabled = false;
   });

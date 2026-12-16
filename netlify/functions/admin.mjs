@@ -299,6 +299,7 @@ export default async (req) => {
       const C = await import('../lib/contactimport.mjs');
       try {
         if (route === 'cimport' && m === 'GET') return json({ imports: await C.imports(), held: (await C.held()).length, resources: await C.resources(), perCall: C.CHECK_PER_CALL });
+        if (route === 'cimport/table' && m === 'POST') { const b = await body(req); return json(await C.uploadTable(String(b.table || '').slice(0, 2e6))); }
         if (route === 'cimport/upload' && m === 'POST') { const b = await body(req); return json({ import: await C.upload(typeof b.file === 'string' ? b.file : JSON.stringify(b.file ?? '')) }); }
         if (route === 'cimport/report' && m === 'GET') return json(await C.importReport(url.searchParams.get('batch')));
         if (route === 'cimport/check' && m === 'POST') { const b = await body(req); return json({ results: await C.runChecks(String(b.batch || ''), Array.isArray(b.ids) ? b.ids : []) }); }
