@@ -19,19 +19,22 @@ function localStore(dir) {
     },
   };
 }
+// Netlify gives each request a fresh Blobs token, and a token expires. A function that stays warm
+// would keep an old one ("Failed to decode token: Token expired"), so the store is opened again
+// for every call: getStore only reads the current request's settings, no network.
 function blobStore() {
-  const s = getStore({ name: 'revantage', consistency: 'strong' });
+  const s = () => getStore({ name: 'revantage', consistency: 'strong' });
   return {
-    get: (k) => s.get(k, { type: 'json' }),
-    set: (k, v) => s.setJSON(k, v),
-    del: (k) => s.delete(k),
-    async keys(prefix) { const { blobs } = await s.list({ prefix }); return blobs.map((b) => b.key); },
+    get: (k) => s().get(k, { type: 'json' }),
+    set: (k, v) => s().setJSON(k, v),
+    del: (k) => s().delete(k),
+    async keys(prefix) { const { blobs } = await s().list({ prefix }); return blobs.map((b) => b.key); },
   };
 }
-let _db;
+let _local;
 export function db() {
-  if (!_db) _db = process.env.RKC_LOCAL_STORE ? localStore(process.env.RKC_LOCAL_STORE) : blobStore();
-  return _db;
+  if (process.env.RKC_LOCAL_STORE) return (_local ||= localStore(process.env.RKC_LOCAL_STORE));
+  return blobStore();
 }
 // One writer at a time for something several jobs update (a customer's lead list, the lead pool).
 // The second caller waits up to 6 seconds; a lock older than 20 seconds is ignored.
