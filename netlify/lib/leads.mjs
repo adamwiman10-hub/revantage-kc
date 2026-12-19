@@ -30,27 +30,19 @@ const PERMIT_RULES = [
   [(r) => /Building \(Commercial\)/i.test(r.permit_type) && /New|Addition/i.test(r.work_class), 'Commercial construction', ['concrete', 'construction', 'electrical', 'hvac', 'roofing', 'masonry', 'excavation', 'landscaping', 'cleaning', 'cabinets'], 'New commercial building or addition. The builder will need subcontractors, and the owner will need cleanup and grounds work at the end.'],
   [(r) => /Building \(Commercial\)/i.test(r.permit_type) && /Renovation|Remodel|Alteration|Interior|Site Improvement/i.test(r.work_class), 'Commercial remodel', ['construction', 'electrical', 'hvac', 'concrete', 'cleaning', 'cabinets'], 'A commercial space is being remodeled or the site improved. Ask the owner or builder who is doing the trade work.'],
   [(r) => /Building \(Residential\)/i.test(r.permit_type) && /(Single Family|Townhouse|Duplex|Two Family) - New/i.test(r.work_class), 'New home being built', ['concrete', 'landscaping', 'cleaning', 'construction', 'electrical', 'hvac', 'roofing', 'cabinets'], 'A new home is going up. Builders hire out flatwork, fences, landscaping and final cleaning.'],
-  [(r) => /Certificate of Occupancy \(Residential\)/i.test(r.work_class) && !/Temporary/i.test(r.permit_type), 'New home finished', ['cleaning', 'landscaping', 'construction', 'pest', 'security'], 'This home just passed its final inspection. New owners often need move-in cleaning, landscaping, a fence or a security system.'],
   [(r) => /Building \(Residential\)/i.test(r.permit_type) && /Addition/i.test(r.work_class), 'Home addition', ['concrete', 'roofing', 'electrical', 'hvac', 'cleaning', 'cabinets'], 'A home addition. The general contractor may need subs, and the owner will need cleanup at the end.'],
   [(r) => /Building \(Residential\)/i.test(r.permit_type) && /Swimming Pool/i.test(r.work_class), 'Pool going in', ['construction', 'concrete', 'landscaping', 'electrical'], 'A pool is being installed. Pools need a code-compliant fence, plus patio, landscaping and electrical work.'],
   [(r) => /Demolition \(Residential\)/i.test(r.permit_type) && /Complete/i.test(r.work_class), 'House being torn down', ['excavation', 'waste', 'concrete', 'construction'], 'A house is coming down. The lot will need hauling, grading and often a new build.'],
-  [(r) => /Short Term Rental/i.test(r.permit_type), 'New short-term rental', ['cleaning', 'landscaping', 'pest', 'hvac'], 'This address just registered as a short-term rental (like Airbnb). Hosts need cleaning between guests, lawn care and quick repairs.'],
   [(r) => /CPLD - Infrastructure/i.test(r.permit_type) && /^Major/i.test(r.work_class), 'Site development', ['excavation', 'concrete', 'landscaping', 'construction'], 'Streets, utilities or site work for a new development. The developer will need grading, concrete and landscaping crews.'],
 ];
 
 // 311 rules by sub type (or type): [test, lead type, trades, tip]
 const ISSUE_RULES = [
   [(r) => /Sewer Backup/i.test(r.issue_sub_type), 'Sewer backup reported', ['hvac'], 'A sewer backup was reported here. If the problem is on the private line, the owner needs a plumber.'],
-  [(r) => /Street\/Yard Leak|Pipeline Repair Referral/i.test(r.issue_sub_type), 'Water line leak', ['hvac', 'excavation'], 'A water leak was reported. In Kansas City the line from the meter to the house is the owner\'s to fix.'],
   [(r) => /Damaged Sidewalk/i.test(r.issue_sub_type), 'Damaged sidewalk', ['concrete'], 'A damaged sidewalk was reported. Some repairs fall to the property owner.'],
-  [(r) => /Rental Property/i.test(r.issue_sub_type), 'Rental inspection requested', ['construction', 'hvac', 'electrical', 'pest'], 'A rental inspection was requested. Landlords often need repairs to pass.'],
   [(r) => /Other Property Maintenance|Open to Entry/i.test(r.issue_sub_type), 'Property maintenance violation', ['construction', 'roofing'], 'The city was told this property needs repairs. The owner may be ordered to fix it.'],
-  [(r) => /^Weeds$/i.test(r.issue_sub_type), 'Overgrown property', ['landscaping'], 'Weeds or tall grass were reported. The owner can be fined if it is not cut.'],
-  [(r) => /Litter and Trash/i.test(r.issue_sub_type), 'Trash on property', ['waste', 'landscaping'], 'Trash on the property was reported. The owner needs it cleaned up.'],
-  [(r) => /Rats/i.test(r.issue_sub_type), 'Rats reported', ['pest'], 'Rats were reported at or near this address.'],
   [(r) => /Dangerous\/Damaged Structure/i.test(r.issue_sub_type), 'Damaged building reported', ['construction', 'roofing', 'masonry', 'excavation'], 'Someone reported this building as damaged or unsafe. The owner will need repairs or demolition.'],
   [(r) => /Landlord Set Out/i.test(r.issue_sub_type), 'Rental cleanout', ['waste', 'cleaning'], 'A landlord set out a tenant\'s belongings. The unit usually needs a cleanout, hauling and cleaning before the next tenant.'],
-  [(r) => /Sewer Odor/i.test(r.issue_sub_type), 'Sewer smell reported', ['hvac'], 'A sewer smell was reported. If it comes from the building, the owner needs a plumber.'],
 ];
 
 // Overland Park permit rules: [test, lead type, trades, tip]
@@ -148,11 +140,16 @@ export function issueLeads(rows) {
 // Dangerous Buildings List (ax3m-jhxx): open cases where the owner must repair
 // or tear down. Cases already handed to a city demolition contractor are left
 // out, since the owner is no longer hiring.
+// Cases open more than two years are left out too: an owner who has not acted
+// by then is not likely to hire anyone now.
 const OWNER_STAGES = /Ongoing|On Hold|By Owner/i;
-export function dangerousLeads(rows) {
+export const DANGER_MAX_DAYS = 730;
+export function dangerousLeads(rows, now = Date.now()) {
   const out = [];
+  const cutoff = new Date(now - DANGER_MAX_DAYS * 864e5).toISOString();
   for (const r of rows) {
     if (!r.address || !OWNER_STAGES.test(r.statusofcase || '')) continue;
+    if (r.case_opened && String(r.case_opened) < cutoff) continue;
     out.push({
       id: `kcdb-${r.casenumber}`, source: 'KCMO dangerous buildings', type: 'Dangerous building', title: 'Dangerous building: owner must repair or demolish',
       trades: ['construction', 'roofing', 'excavation', 'waste', 'masonry'],
@@ -207,8 +204,6 @@ export function opDevLeads(features, now = Date.now()) {
 const OPCODE_RULES = [
   [(a) => a.Type_ === 'Structure' && !/Address Numbers/i.test(a.Violation), 'Repair order', ['construction', 'roofing', 'masonry', 'hvac'], 'The city told the owner to repair this building. They need a contractor before the deadline.'],
   [(a) => /Sidewalks and Driveways/i.test(a.Violation), 'Driveway or sidewalk repair order', ['concrete'], 'The city told the owner to fix a driveway or sidewalk.'],
-  [(a) => /Weeds|Tree and Shrub/i.test(a.Violation), 'Yard cleanup order', ['landscaping'], 'The city told the owner to cut grass, weeds or trees. They can be fined if it is not done.'],
-  [(a) => /Nuisance|Exterior Storage|Sanitation/i.test(a.Violation), 'Property cleanup order', ['waste', 'landscaping', 'cleaning'], 'The city told the owner to clean up junk or trash on the property. Hauling usually solves it.'],
 ];
 export function opCodeLeads(features) {
   const seen = new Set();
@@ -396,21 +391,6 @@ export function stormLeads(features, now = Date.now()) {
   });
 }
 
-// Overland Park rental registrations. The layer has no dates, so the newest
-// case numbers are taken and dated the day we first see them.
-export function opRentalLeads(features) {
-  return features.filter(({ attributes: a }) => a.MainAddressLine1 && /Issued|Active/i.test(a.PermitStatus || 'Issued')).map(({ attributes: a }) => ({
-    id: `oprent-${a.CaseNumber}`, source: 'Overland Park rental registrations', type: 'New rental property',
-    trades: ['cleaning', 'landscaping', 'pest', 'hvac', 'construction'],
-    tip: 'This property was just registered as a rental. Landlords need make-ready cleaning, lawn care, pest control and repairs between tenants.',
-    title: `New rental property${a.RentalPropertyType ? `: ${a.RentalPropertyType.toLowerCase()}` : ''}`,
-    address: `${titleCase(a.MainAddressLine1)}, Overland Park, KS`,
-    date: null, ref: a.CaseNumber,
-    detail: [a.RentalPropertyType, a.NumberRentalBuildings > 1 && `${a.NumberRentalBuildings} buildings`].filter(Boolean).join(' · '),
-    url: a.EPlaceLink || 'https://www.opkansas.org/',
-  }));
-}
-
 export const UPLOAD_DAYS = 30;
 // Changes the lead pool one writer at a time (the daily pull and uploaded lists).
 // fn gets the current pool and returns the new one, which is saved and returned.
@@ -469,10 +449,6 @@ export async function refreshLeads() {
     if (!r.ok) throw new Error(`${u.host} answered ${r.status}`);
     return stormLeads((await r.json()).features || []);
   });
-  const opRent = await run('oprent', 'Overland Park rental registrations', async () => opRentalLeads(await arcgis(`${OP_BASE}/Registered_Rental_Property/FeatureServer/0/query`, {
-    where: `CaseNumber LIKE 'RENT${new Date().getFullYear()}-%'`, outFields: 'CaseNumber,PermitStatus,RentalPropertyType,NumberRentalBuildings,MainAddressLine1,EPlaceLink',
-    orderByFields: 'CaseNumber DESC', resultRecordCount: '40',
-  })));
   const olathe = await run('olathe', 'Olathe permits', async () => olatheLeads(await arcgis(`${OLATHE_BASE}/0/query`, {
     where: `ISSUEDATE >= CURRENT_TIMESTAMP - ${DAYS}`, outFields: 'PERMITNUMBER,PermitType,PermitWorkclass,DESCRIPTION,ISSUEDATE,ADDRESS,VALUE',
     orderByFields: 'ISSUEDATE DESC', resultRecordCount: '1000',
@@ -482,13 +458,13 @@ export async function refreshLeads() {
     orderByFields: 'E_APP_DATE DESC', resultRecordCount: '300',
   })));
   const byName = { 'KCMO permits': permits, 'KCMO 311': issues, 'Overland Park permits': op, 'KCMO dangerous buildings': danger,
-    'Overland Park development plans': opDev, 'Overland Park code cases': opCode, 'Raymore permits': ray, 'Weather Service storm reports': storms, 'Overland Park rental registrations': opRent, 'Olathe permits': olathe, 'Olathe development plans': olPlan };
+    'Overland Park development plans': opDev, 'Overland Park code cases': opCode, 'Raymore permits': ray, 'Weather Service storm reports': storms, 'Olathe permits': olathe, 'Olathe development plans': olPlan };
   for (const s of Object.values(sources)) if (!s.ok) s.count = byName[s.name].length;
   const prevDate = new Map(prev.items.map((i) => [i.id, i.date]));
   const nowIso = new Date().toISOString();
-  for (const i of [...opDev, ...opRent, ...olPlan]) if (!i.date) i.date = (prevDate.get(i.id) && prevDate.get(i.id) <= nowIso && prevDate.get(i.id)) || nowIso;
+  for (const i of [...opDev, ...olPlan]) if (!i.date) i.date = (prevDate.get(i.id) && prevDate.get(i.id) <= nowIso && prevDate.get(i.id)) || nowIso;
   const seen = new Set();
-  const items = [...storms, ...opDev, ...olPlan, ...opRent, ...permits, ...op, ...olathe, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
+  const items = [...storms, ...opDev, ...olPlan, ...permits, ...op, ...olathe, ...ray, ...issues, ...opCode, ...danger].filter((i) => !seen.has(i.id) && seen.add(i.id))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   for (const i of items) i.strength = leadStrength({ type: i.type });
   // When each lead first came into the pool (assign.mjs adds new ones to customers' dashboards).
