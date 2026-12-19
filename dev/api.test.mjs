@@ -382,6 +382,17 @@ test('dangerous buildings: keeps owner-stage cases, skips ones the city is demol
   ]);
   assert.equal(l.length, 2);
   assert.match(l[0].detail, /Hanover Place/); assert.equal(l[1].address, '2 Oak St, Kansas City, MO 64127');
+  const old = dangerousLeads([
+    { casenumber: '2019-00001', address: '9 Old St', statusofcase: 'Ongoing Case', case_opened: '2019-03-01T00:00:00.000' },
+    { casenumber: '2026-00001', address: '8 New St', statusofcase: 'Ongoing Case', case_opened: '2026-06-01T00:00:00.000' },
+  ], Date.parse('2026-12-19'));
+  assert.deepEqual(old.map((x) => x.address.split(',')[0]), ['8 New St'], 'cases open over two years are left out');
+});
+test('311: trash, weeds, rats, leaks and rental inspections are not leads', async () => {
+  const { issueLeads } = await import('../netlify/lib/leads.mjs');
+  const subs = ['Litter and Trash', 'Weeds', 'Rats', 'Street/Yard Leak or Repair Issue', 'Rental Property', 'Sewer Odor', 'Other Property Maintenance Issues'];
+  const l = issueLeads(subs.map((s, i) => ({ reported_issue: String(i), incident_address: `${i} Main St Kansas City 64106`, issue_sub_type: s, current_status: 'new' })));
+  assert.deepEqual(l.map((x) => x.type), ['Property maintenance violation']);
 });
 
 const unsubscribe = (await import('../netlify/functions/unsubscribe.mjs')).default;
@@ -528,7 +539,7 @@ test('new private lead sources: OP plans and code cases, Raymore, KCMO homes and
     { permit_number: 'B', permit_type: 'CPPU - Certificate of Occupancy', work_class: 'Certificate of Occupancy (Commercial)', main_address_line1: '2 B St' },
     { permit_number: 'C', permit_type: 'CPPU - Building (Residential)', work_class: 'Single Family - New', main_address_line1: '3 C St' },
   ]);
-  assert.deepEqual(kc.map((l) => l.type), ['New short-term rental', 'Commercial space about to open', 'New home being built']);
+  assert.deepEqual(kc.map((l) => l.type), ['Commercial space about to open', 'New home being built'], 'short-term rentals are homeowners, not jobs');
 });
 
 const { scoreLead, rankLeads, leadCity } = await import('../netlify/lib/match.mjs');
