@@ -4,7 +4,7 @@ import { db } from '../lib/core.mjs';
 import { jobToken } from './enrich-background.mjs';
 
 export default async () => {
-  const site = process.env.URL || 'https://revantagekc.netlify.app';
+  const site = process.env.URL || 'https://revantagekc.us.com';
   try {
     const r = await fetch(`${site}/.netlify/functions/enrich-background?task=daily&max=120`, { method: 'POST', headers: { 'x-rkc-job': jobToken() } });
     await db().set('log:enrich-start', { at: new Date().toISOString(), ok: r.status === 202, status: r.status });

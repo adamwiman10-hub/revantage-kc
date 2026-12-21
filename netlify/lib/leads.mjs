@@ -18,7 +18,7 @@
 import { db, withLock } from './core.mjs';
 import { leadStrength } from './emails.mjs';
 
-const UA = 'RevantageKC/1.0 (leads for Kansas City small businesses; +https://revantagekc.netlify.app)';
+const UA = 'RevantageKC/1.0 (leads for Kansas City small businesses; +https://revantagekc.us.com)';
 const API = 'https://data.kcmo.org/resource';
 const DAYS = 21;
 

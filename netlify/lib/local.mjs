@@ -8,7 +8,7 @@
 import { db } from './core.mjs';
 import { guessNaics } from './guess.mjs';
 
-const UA = 'RevantageKC/1.0 (bid listings for Kansas City small businesses; +https://revantagekc.netlify.app)';
+const UA = 'RevantageKC/1.0 (bid listings for Kansas City small businesses; +https://revantagekc.us.com)';
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11, january: 0, february: 1, march: 2, april: 3, june: 5, july: 6, august: 7, september: 8, october: 9, november: 10, december: 11 };
 
 const decode = (s) => String(s || '')

@@ -29,7 +29,7 @@ export const alertDue = (c, now = Date.now()) =>
 export async function runLeadAlerts({ site, dry = false, only = '', force = false } = {}) {
   const store = db();
   const items = await publishableLeads((await store.get('leads:public'))?.items);
-  site = (site || process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, '');
+  site = (site || process.env.SITE_URL || 'https://revantagekc.us.com').replace(/\/$/, '');
   const address = process.env.MAILING_ADDRESS || '';
   const out = [];
   for (const c of await getAll('cust:')) {
@@ -52,7 +52,7 @@ export async function runLeadAlerts({ site, dry = false, only = '', force = fals
 /* Emails these leads to one customer and remembers them as sent. */
 export async function sendLeadAlert(c, leads, site) {
   const store = db();
-  site = (site || process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, '');
+  site = (site || process.env.SITE_URL || 'https://revantagekc.us.com').replace(/\/$/, '');
   const unsub = unsubUrl(site, 'alerts', c.email);
   const mail = buildLeadAlert({ customer: c, leads, site, unsub, address: process.env.MAILING_ADDRESS || '' });
   await sendGmail({ to: c.email, subject: mail.subject, html: mail.html, text: mail.text, unsubscribe: unsub });

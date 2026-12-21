@@ -38,7 +38,7 @@ import { companyOf, cityOf, stateOf } from './reach.mjs';
 import { applySettings } from './settings.mjs';
 import { oscLookup, oscKey, oscTermsOk, oscCost, oscFree, oscLimit } from './outscraper.mjs';
 
-const UA = 'RevantageKC/1.0 (business contact finder; +https://revantagekc.netlify.app)';
+const UA = 'RevantageKC/1.0 (business contact finder; +https://revantagekc.us.com)';
 const env = (k) => process.env[k] || '';
 export const month = (d = new Date()) => d.toISOString().slice(0, 7);
 const nowIso = () => new Date().toISOString();

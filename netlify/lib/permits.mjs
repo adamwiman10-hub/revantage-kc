@@ -13,7 +13,7 @@
 // Overland Park's and Olathe's permit portals ask browsers to pass a bot check,
 // so their permit contact lists are not read automatically.
 
-const UA = 'RevantageKC/1.0 (contact research for Kansas City contractors; +https://revantagekc.netlify.app)';
+const UA = 'RevantageKC/1.0 (contact research for Kansas City contractors; +https://revantagekc.us.com)';
 const timeout = (ms) => AbortSignal.timeout(ms);
 const clean = (s, n = 120) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 

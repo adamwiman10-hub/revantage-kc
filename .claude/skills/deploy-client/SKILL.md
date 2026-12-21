@@ -13,7 +13,7 @@ If any of the four is missing, or the webhook URL is not an https:// URL, stop a
 
 How this project is built:
 - Plain HTML pages in `public/`, Netlify Functions v2 in `netlify/functions/`, shared code in `netlify/lib/`, data in Netlify Blobs.
-- Pushing to `origin main` deploys to production on Netlify at https://revantagekc.netlify.app.
+- Pushing to `origin main` deploys to production on Netlify at https://revantagekc.us.com.
 - The repo is public. Never commit secrets, and never ask for keys or passwords in chat. Secrets go only in Netlify environment variables.
 
 The shared client funnel is already built. Reuse it; do not copy files per client:
@@ -40,6 +40,6 @@ Steps:
    - Commit and push to `origin main`. Netlify deploys it.
 
 4. **Output**
-   - The live page: `https://revantagekc.netlify.app/c/{slug}/`
+   - The live page: `https://revantagekc.us.com/c/{slug}/`
    - Their private numbers page link (from Admin → Customers → the customer; send it only to the client)
    - The test `curl` command shown on that same admin page

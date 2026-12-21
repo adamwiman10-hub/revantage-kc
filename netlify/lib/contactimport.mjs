@@ -35,7 +35,7 @@ import { normPhone, validBizEmail, companyKey, sameBusiness, robotsAllows } from
 const nowIso = () => new Date().toISOString();
 const MAX_FILE = 2e6;
 export const CHECK_PER_CALL = 4;
-const UA = 'RevantageKC/1.0 (business contact finder; +https://revantagekc.netlify.app)';
+const UA = 'RevantageKC/1.0 (business contact finder; +https://revantagekc.us.com)';
 const str = (v, n = 500) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const http = (u) => /^https?:\/\/[^\s]+$/i.test(String(u || ''));
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };

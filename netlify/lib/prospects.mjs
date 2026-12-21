@@ -4,7 +4,7 @@
 // name, trade and business address. No personal contact details.
 import { db, getAll } from './core.mjs';
 
-const UA = 'RevantageKC/1.0 (outreach list for Kansas City small businesses; +https://revantagekc.netlify.app)';
+const UA = 'RevantageKC/1.0 (outreach list for Kansas City small businesses; +https://revantagekc.us.com)';
 const URL_ = 'https://data.kcmo.org/resource/pnm4-68wg.json';
 
 // The city's business types (NAICS descriptions) for each trade we serve.
