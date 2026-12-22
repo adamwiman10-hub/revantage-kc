@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { esc } from './core.mjs';
 import { INDUSTRY_LABELS } from './match.mjs';
 import { reachHtml, reachText } from './reach.mjs';
+import { fitTrades, projectKey } from './tradefit.mjs';
 
 const C = { ink: '#0f172a', text: '#334155', muted: '#64748b', line: '#e2e8f0', accent: '#0369a1', soft: '#f0f9ff' };
 const KC_STATES = new Set(['MO', 'KS']);
@@ -38,7 +39,12 @@ export function tradesFor(profile = {}) {
 }
 export function leadsFor(profile, items) {
   const t = tradesFor(profile);
-  return t.size ? items.filter((l) => (l.trades || []).some((x) => t.has(x))) : [];
+  if (!t.size) return [];
+  const own = (l) => (l.trades || []).some((x) => t.has(x));
+  const hit = items.filter((l) => fitTrades(l).some((x) => t.has(x)));
+  // One card per project: skip a widened general upload when its trade copy is also in the list.
+  const copies = new Set(hit.filter((l) => l.uploaded && own(l)).map(projectKey));
+  return hit.filter((l) => own(l) || !l.uploaded || !copies.has(projectKey(l)));
 }
 
 /* ---------- open public jobs for the weekly email ---------- */
