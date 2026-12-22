@@ -23,6 +23,7 @@ import { rankLeads, inMetro, leadCity, areaCities } from './match.mjs';
 import { attachContacts, loadContacts, leadPublishable } from './enrich.mjs';
 import { contactRank } from './reach.mjs';
 import { applySettings } from './settings.mjs';
+import { byLikelyWin } from './leadorder.mjs';
 
 export const MIN_SCORE = 55; // the same bar as the lead alert emails
 export const PER_RUN = 20; // most new leads added to one customer by one daily pull
@@ -48,7 +49,7 @@ export function pickLeads(profile = {}, items = [], have = new Set(), n = 15, no
   if (tradeKnown(profile)) {
     // Fits their trade (and city, see scoreLead); leads with someone to call first.
     return rankLeads(profile, leadsFor(profile, fresh), now).filter((r) => r.score >= MIN_SCORE)
-      .sort((a, b) => contactRank(b.lead) - contactRank(a.lead) || b.score - a.score)
+      .sort((a, b) => (contactRank(b.lead) > 0) - (contactRank(a.lead) > 0) || byLikelyWin(a, b))
       .slice(0, n).map((r) => r.lead);
   }
   // No trade yet: Kansas City area leads that are easiest to act on, their cities first, newest first.
