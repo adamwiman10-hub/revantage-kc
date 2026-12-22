@@ -19,6 +19,7 @@ import { notifyOwner } from '../lib/notify.mjs';
 import { INDUSTRY_LABELS, TRADE_CHOICES, score, rankLeads } from '../lib/match.mjs';
 import { getClient, saveClient, statsFor, leadsFor as pageLeads, planHasPage } from '../lib/clients.mjs';
 import { recentAwards, subLeadsFor } from '../lib/awards.mjs';
+import { byLikelyWin, byAskingFirst } from '../lib/leadorder.mjs';
 
 const DAYS = 30;
 const key = () => `my|${process.env.SESSION_SECRET || ''}`;
@@ -206,7 +207,7 @@ export default async (req) => {
       return { id: a.id, leadId: a.leadId, kind: 'match', at: a.at, name: ct.company || ct.name || companyOf(l)?.name || l.title || l.type || 'Lead', phone: l.phone || ct.phone || '', email: ct.email || '',
         service: l.type || '', address: l.address || '', url: l.url || '', source: l.source || 'Revantage KC', tag: 'Local Prospect', status: st.status || (st.contacted ? 'called' : 'new'), amount: st.amount || '' };
     });
-    const routed = [...pageRequests, ...homeowners, ...matched].sort((a, b) => b.at.localeCompare(a.at));
+    const routed = [...pageRequests, ...homeowners, ...matched].sort(byAskingFirst);
     const requests = routed.slice(0, 300);
     if (page) page.requests = page.requests.slice(0, 50);
     // Top cards: every lead sent to them, this calendar month (Kansas City time), and the ones not called yet.
@@ -219,7 +220,7 @@ export default async (req) => {
     };
     const np = notifyPrefs(c);
     const notify = { email: np.email, emailTo: cl?.email || email, sms: np.sms, smsTo: np.smsTo || c.profile?.phone || '', textingReady: textingReady(cl) };
-    const ranked = rankLeads(c.profile || {}, mine, now).map((r) => ({ ...r, contact: contactRank(r.lead) })).sort((a, b) => b.contact - a.contact || b.score - a.score);
+    const ranked = rankLeads(c.profile || {}, mine, now).map((r) => ({ ...r, contact: contactRank(r.lead) })).sort(byLikelyWin);
     const monthAgo = now - 30 * 86400e3;
     const recentLeads = mine.filter((l) => l.date && new Date(l.date).getTime() >= monthAgo);
     const month = {
