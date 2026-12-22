@@ -2,4 +2,4 @@ User-agent: *
 Disallow: /admin/
 Disallow: /api/
 
-Sitemap: https://revantagekc.netlify.app/sitemap.xml
+Sitemap: https://revantagekc.us.com/sitemap.xml

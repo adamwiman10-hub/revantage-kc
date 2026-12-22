@@ -177,7 +177,7 @@ After deploying, open Google Search Console (search.google.com/search-console), 
    - name: **Revantage KC**
    - category: **Business management consultant** or **Consultant**
 3. Choose **"I deliver goods and services to my customers"** and add the Kansas City metro as your service area. That keeps your home address hidden.
-4. Add your phone number and website: `https://revantagekc.netlify.app`.
+4. Add your phone number and website: `https://revantagekc.us.com`.
 5. Complete Google's verification, usually a video or a phone call.
 6. Add a short description, your photo or logo, and ask your first happy customers for a review.
 

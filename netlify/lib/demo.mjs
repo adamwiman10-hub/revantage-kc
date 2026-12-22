@@ -175,7 +175,7 @@ export function demoPage(q, { site = '' } = {}) {
   const { cities } = demoData(P);
   const c = { slug: '', name: P.business, city: P.city, state: stateOf(P.city), niche: P.trade === 'other' ? 'Home services' : INDUSTRY_LABELS[P.trade], phone: `(${areaCode(P.city)}) 555-0100`,
     headline: '', intro: '', services: T.svc, badges: [], areas: cities, hidden: true };
-  const host = (site || '').replace(/^https?:\/\//, '') || 'revantagekc.netlify.app';
+  const host = (site || '').replace(/^https?:\/\//, '') || 'revantagekc.us.com';
   const bar = `<div style="position:sticky;top:0;z-index:60;background:#0f172a;color:#fde68a;font:600 14px/1.45 system-ui,sans-serif;padding:9px 14px;text-align:center">👀 Preview of ${esc(P.business)}'s lead page at <span style="text-decoration:underline">${esc(host)}/c/${esc(slugify(P.business) || 'your-business')}/</span>. Sample only: nothing on this page is sent.</div>`;
   const done = JSON.stringify(`<h2>✅ Request received (demo)</h2><p>On the live page, this request goes straight to ${esc(P.business)} by text and email, and shows up in their Revantage KC dashboard within seconds.</p>`).replace(/</g, '\\u003c');
   const guard = `<script>(function(){try{navigator.sendBeacon=function(){return true}}catch(e){}

@@ -120,7 +120,7 @@ export function buildQuoteLead({ customer, quote, tradeLabel = '' }) {
   const biz = customer.profile?.business_name || 'your business';
   const first = String(f.name || '').trim().split(/\s+/)[0] || 'them';
   const telNum = String(f.phone || '').replace(/[^\d+]/g, '');
-  const site = (process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, '');
+  const site = (process.env.SITE_URL || 'https://revantagekc.us.com').replace(/\/$/, '');
   const BUDGET = { u1k: 'Under $1,000', '1to5k': '$1,000 to $5,000', '5to15k': '$5,000 to $15,000', '15to50k': '$15,000 to $50,000', o50k: 'Over $50,000', unsure: 'Not sure yet' };
   const start = f.start_date ? new Date(`${f.start_date}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '';
   const rows = [['Name', f.name], ['Phone', f.phone], ['Email', f.email], ['Best way to reach', { call: 'Phone call', text: 'Text message', email: 'Email' }[f.contact_method]], ['Needs', tradeLabel || f.trade], ['Job', f.details], ['Where', f.address], ['Budget', BUDGET[f.budget]], ['Start', start], ['For', WHO[f.who] || f.who], ['When', WHEN[f.timeline] || f.timeline], ['Source', quote.source && quote.source !== 'Website' ? quote.source : '']].filter(([, v]) => v);

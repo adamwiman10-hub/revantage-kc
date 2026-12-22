@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const SITE = 'https://revantagekc.netlify.app';
+const SITE = 'https://revantagekc.us.com';
 
 export const TRADES = [
   { slug: 'concrete-contractors', name: 'Concrete and driveway contractors', short: 'concrete', example: 'Replace a cracked 20 by 24 foot driveway and the front walk.', job: 'driveways, patios, sidewalks and parking lots' },

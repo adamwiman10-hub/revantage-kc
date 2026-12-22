@@ -57,7 +57,7 @@ export async function routeQuote(sub, opts = {}) {
 
 // One homeowner request to one customer: email and/or text (their choice) and
 // a row in their dashboard's lead list.
-export async function deliverQuote(c, sub, { tradeLabel = '', send = sendGmail, canSend = canSendGmail, site = (process.env.SITE_URL || 'https://revantagekc.netlify.app').replace(/\/$/, ''), fetchFn } = {}) {
+export async function deliverQuote(c, sub, { tradeLabel = '', send = sendGmail, canSend = canSendGmail, site = (process.env.SITE_URL || 'https://revantagekc.us.com').replace(/\/$/, ''), fetchFn } = {}) {
   const mail = buildQuoteLead({ customer: c, quote: sub, tradeLabel });
   let email = { ok: false, error: 'Email sending is not set up' };
   if (!notifyPrefs(c).email) email = { ok: false, skipped: true, error: 'Email alerts turned off in their dashboard' };
