@@ -1,3 +1,4 @@
+import { fitTrades } from './tradefit.mjs';
 // Scores an opportunity against a customer profile, using the factors and
 // points published on how-it-works.html. Unknown information earns half
 // credit and is labelled unknown; a recorded barrier caps the score at 40.
@@ -245,7 +246,8 @@ export function scoreLead(profile = {}, lead, now = Date.now()) {
   const parts = [];
   const add = (factor, max, points, status, note) => parts.push({ factor, max, points, status, note });
   const mine = [p.industry, ...(LEAD_ALIAS[p.industry] || [])].filter(Boolean);
-  const idx = Math.min(...mine.map((t) => (lead.trades || []).indexOf(t)).filter((i) => i >= 0), 99);
+  const lt = fitTrades(lead);
+  const idx = Math.min(...mine.map((t) => lt.indexOf(t)).filter((i) => i >= 0), 99);
   const label = (INDUSTRY_LABELS[p.industry] || 'your trade').toLowerCase();
   if (!p.industry) add('Trade', 40, 15, 'unknown', 'No main industry on their profile');
   else if (idx < 3) add('Trade', 40, 40, 'good', `Main trade for this job: ${label}`);
